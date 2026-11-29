@@ -16,7 +16,7 @@ import { build, isBuilt } from "./scripts/build.mjs";
 import { domainMatcher, installObfuscation } from "./src/server/obfuscation.mjs";
 import { syncRouter } from "./src/server/sync.js";
 import { rateLimit } from "./src/server/ratelimit.js";
-import { patchRuntime } from "./src/server/runtime-patches.mjs";
+import { patchRuntime, PATCHES as RUNTIME_PATCHES } from "./src/server/runtime-patches.mjs";
 import { readFileSync } from "node:fs";
 import { installDev } from "./src/server/dev.mjs";
 import { Readable } from "node:stream";
@@ -122,8 +122,11 @@ const runtime = new Map([
 const obfuscation = installObfuscation(app, { publicPath, runtime });
 if (!obfuscation) {
   const runtimeStatic = { maxAge: 3600000 }; // 1 hour: these change whenever the packages are bumped
-  const scramjetJs = patchRuntime("/scramjet/scramjet.js", readFileSync(join(scramjetPath, "scramjet.js"), "utf8"));
-  app.get("/scramjet/scramjet.js", (req, res) => res.set("Cache-Control", "public, max-age=3600").type("js").send(scramjetJs));
+  // Runtime files with speed fixes (src/server/runtime-patches.mjs), patched once here.
+  for (const url of Object.keys(RUNTIME_PATCHES)) {
+    const body = patchRuntime(url, readFileSync(runtime.get(url), "utf8"));
+    app.get(url, (req, res) => res.set("Cache-Control", "public, max-age=3600").type("js").send(body));
+  }
   app.use("/scramjet/", express.static(scramjetPath, runtimeStatic));
   app.use("/controller/", express.static(controllerPath, runtimeStatic));
   app.use("/epoxy/", express.static(epoxyPath, runtimeStatic));

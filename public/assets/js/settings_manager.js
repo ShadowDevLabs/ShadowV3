@@ -3,7 +3,12 @@ class SettingsManager {
     this.user = user || "shadow";
     this.dbName = dbName || "settingsDB";
     this.storeName = `${this.user}-settings` || "fluid-settings";
-    this.dbPromise = this.initDB();
+    // One connection per database for the whole page: there are dozens of SettingsManagers.
+    const key = `${this.dbName}\0${this.storeName}`;
+    SettingsManager.connections ??= new Map();
+    if (!SettingsManager.connections.has(key)) SettingsManager.connections.set(key, this.initDB());
+    this.dbPromise = SettingsManager.connections.get(key);
+    this.dbPromise.then((db) => (this.db = db), () => {});
   }
 
   initDB() {
@@ -17,10 +22,7 @@ class SettingsManager {
         }
       };
 
-      request.onsuccess = (e) => {
-        this.db = e.target.result;
-        resolve(this.db);
-      };
+      request.onsuccess = (e) => resolve(e.target.result);
 
       request.onerror = (e) => {
         console.error("Settings database error:", e.target.errorCode);
@@ -51,10 +53,12 @@ class SettingsManager {
   async set(key, value) {
     try {
       const db = await this.dbPromise;
-      const oldValue = await this.get(key);
       return new Promise((resolve, reject) => {
+        // The old value (for the "settings" event) and the write in one transaction.
         const transaction = db.transaction([this.storeName], "readwrite");
         const store = transaction.objectStore(this.storeName);
+        let oldValue;
+        store.get(key).onsuccess = (e) => (oldValue = e.target.result);
         const request = store.put(value, key);
         request.onsuccess = () => {
           resolve();
@@ -62,7 +66,7 @@ class SettingsManager {
             bubbles: true,
             detail: {
               key: key,
-              newValue: value,  // Updated here
+              newValue: value,
               oldValue: oldValue,
               database: this.dbName,
               success: true,
@@ -85,23 +89,33 @@ class SettingsManager {
     }
   }
 
+  /**
+   * Reads go to IndexedDB every time (another frame may have just written), but the ones asked
+   * for together share one transaction: the shell asks for dozens of settings as it starts.
+   */
+  get(key) {
+    return new Promise((resolve, reject) => {
+      const batch = (this.batch ??= []);
+      batch.push({ key, resolve, reject });
+      if (batch.length === 1) this.dbPromise.then(() => queueMicrotask(() => this.readBatch()), () => this.readBatch());
+    });
+  }
 
-  async get(key) {
+  async readBatch() {
+    const batch = this.batch;
+    this.batch = null;
+    if (!batch) return;
     try {
       const db = await this.dbPromise;
-      return new Promise((resolve, reject) => {
-        const transaction = db.transaction([this.storeName]);
-        const store = transaction.objectStore(this.storeName);
-        const request = store.get(key);
-        request.onsuccess = (e) => {
-          resolve(e.target.result);
-        };
-        request.onerror = (e) => {
-          reject(e.target.error);
-        };
-      });
+      const store = db.transaction([this.storeName]).objectStore(this.storeName);
+      for (const item of batch) {
+        const request = store.get(item.key);
+        request.onsuccess = () => item.resolve(request.result);
+        request.onerror = () => item.reject(request.error);
+      }
     } catch (error) {
       console.error("Error getting value:", error);
+      for (const item of batch) item.resolve(undefined);
     }
   }
 

@@ -6,7 +6,19 @@
 // Dropped in the move from 2.0.67-alpha.2, because upstream fixed them:
 //   - Storage key(n) returned the n-th value instead of its name.
 //   - The base URL getter walked the whole document for <base> on every URL (v3 tracks <base> while rewriting).
-const PATCHES = {
+// Every proxied document (pages, iframes, ad frames) decodes the base64 rewriter wasm (~800 KB) with
+// Uint8Array.from(atob(s), (c) => c.charCodeAt(0)): a function call per byte, ~30x slower than a
+// plain loop. Same result, in the page's inject script and in the code it writes into workers.
+const fastBase64 = (b64) =>
+  `((s)=>{const b=new Uint8Array(s.length);for(let k=0;k<s.length;k++)b[k]=s.charCodeAt(k);return b})(atob(${b64}))`;
+
+export const PATCHES = {
+  "/controller/controller.inject.js": [
+    ["let t=Uint8Array.from(atob(self.WASM),e=>e.charCodeAt(0));", `let t=${fastBase64("self.WASM")};`],
+  ],
+  "/controller/controller.api.js": [
+    ["setWasm(Uint8Array.from(atob(self.WASM), (c) => c.charCodeAt(0)));", `setWasm(${fastBase64("self.WASM")});`],
+  ],
   "/scramjet/scramjet.js": [
     // getRewriter() still compiles the 600 KB rewriter wasm on every call, on the page's thread:
     // `new WebAssembly.Module()` runs before initSync() returns early. Compile once and keep it on

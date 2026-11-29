@@ -22,6 +22,23 @@
   <link rel="stylesheet" href="/css/shell.css" />
   <link rel="stylesheet" href="/css/features.css" />
   <link rel="manifest" href="/manifest.webmanifest" />
+  <!-- tabs.js and everything it imports, fetched in parallel instead of one import level at a time -->
+  <link rel="modulepreload" href="/assets/js/tabs.js" />
+  <link rel="modulepreload" href="/assets/js/ui.js" />
+  <link rel="modulepreload" href="/assets/js/settings_manager.js" />
+  <link rel="modulepreload" href="/assets/js/history_helper.js" />
+  <link rel="modulepreload" href="/assets/js/extension_ui.js" />
+  <link rel="modulepreload" href="/assets/js/tabgroups.js" />
+  <link rel="modulepreload" href="/assets/js/tabaudio.js" />
+  <link rel="modulepreload" href="/assets/js/site-patches.js" />
+  <link rel="modulepreload" href="/assets/js/features.js" />
+  <link rel="modulepreload" href="/assets/js/downloads.js" />
+  <link rel="modulepreload" href="/assets/js/sitesettings.js" />
+  <link rel="modulepreload" href="/assets/js/workspaces.js" />
+  <link rel="modulepreload" href="/assets/js/textmask.js" />
+  <link rel="modulepreload" href="/assets/js/pagetools.js" />
+  <link rel="modulepreload" href="/assets/js/bookmarks.js" />
+  <link rel="modulepreload" href="/assets/js/themes.js" />
   <meta name="theme-color" content="#01031d" />
   <!-- One font request (the shell only uses Poppins), on a connection opened early. -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
