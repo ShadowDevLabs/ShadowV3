@@ -20,7 +20,7 @@ class Dewasper {
             source,
             line,
             column,
-            time: new Date().toLocaleString(),
+            time: Date.now(), // formatted in dump(): the first toLocaleString() is slow
             stack: error && error.stack ? String(error.stack) : null,
         });
         // A page stuck in an error loop shouldn't grow this without bound.
@@ -39,7 +39,7 @@ class Dewasper {
                 `  Source: ${e.source || "N/A"}`,
                 `  Line: ${e.line || "N/A"}`,
                 `  Column: ${e.column || "N/A"}`,
-                `  Time: ${e.time || "N/A"}`,
+                `  Time: ${e.time ? new Date(e.time).toLocaleString() : "N/A"}`,
                 ...(e.stack ? [`  Stack: ${e.stack.split("\n").slice(0, 6).join("\n    ")}`] : []),
             ].join("\n"),
         );

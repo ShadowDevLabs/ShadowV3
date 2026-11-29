@@ -148,7 +148,12 @@ function renderPalette() {
 function setActive(i) {
   paletteActive = i;
   [...paletteList.children].forEach((el, n) => el.classList.toggle("active", n === i));
-  paletteList.children[i]?.scrollIntoView({ block: "nearest" });
+  // The list only: scrollIntoView() would scroll the shell behind the palette too.
+  const row = paletteList.children[i];
+  if (row) {
+    if (row.offsetTop < paletteList.scrollTop) paletteList.scrollTop = row.offsetTop;
+    else if (row.offsetTop + row.offsetHeight > paletteList.scrollTop + paletteList.clientHeight) paletteList.scrollTop = row.offsetTop + row.offsetHeight - paletteList.clientHeight;
+  }
 }
 
 function paletteKey(e) {

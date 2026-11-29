@@ -45,6 +45,35 @@ function loadScript(src) {
 const searchInput = document.getElementById("__shadow-search-bar");
 const addTabButton = document.getElementById("add-tab");
 const tabStrip = document.getElementById("tabs-container");
+
+/**
+ * Scrolls the tab strip (only) so `el` is in view. scrollIntoView() would also scroll the shell's
+ * <body>, which slid the whole UI, and forced a layout of everything on each tab switch.
+ */
+let revealTarget = null;
+function revealInStrip(el) {
+  // Next frame, once: measuring right after a DOM change forces a layout of the whole shell, and
+  // restoring a session switches tabs several times in a row.
+  if (!revealTarget) requestAnimationFrame(() => revealNow(revealTarget, (revealTarget = null)));
+  revealTarget = el;
+}
+function revealNow(el) {
+  if (!tabStrip || !el?.isConnected) return;
+  const overflowsX = tabStrip.scrollWidth > tabStrip.clientWidth;
+  const overflowsY = tabStrip.scrollHeight > tabStrip.clientHeight;
+  if (!overflowsX && !overflowsY) return;
+  const strip = tabStrip.getBoundingClientRect();
+  const box = el.getBoundingClientRect();
+  const pad = 8;
+  if (overflowsX) {
+    if (box.left < strip.left) tabStrip.scrollLeft -= strip.left - box.left + pad;
+    else if (box.right > strip.right) tabStrip.scrollLeft += box.right - strip.right + pad;
+  }
+  if (overflowsY) {
+    if (box.top < strip.top) tabStrip.scrollTop -= strip.top - box.top + pad;
+    else if (box.bottom > strip.bottom) tabStrip.scrollTop += box.bottom - strip.bottom + pad;
+  }
+}
 const iframesContainer = document.getElementById("iframes-container");
 // With more tabs than fit, a mouse wheel scrolls the strip sideways (its scrollbar is hidden).
 tabStrip?.addEventListener(
@@ -311,7 +340,20 @@ class Tab {
     }
     if (deepLink) await this.createTab(deepLink);
     if (this.tabsArr.length === 0) await this.createTab();
+    this.prewarmProxy();
     return true;
+  }
+
+  /**
+   * Starting the proxy (Scramjet, its transport, the worker) takes seconds on a slow machine.
+   * Do it while the browser is idle after startup, or as soon as the user heads for the address
+   * bar, instead of after they've asked for a page.
+   */
+  prewarmProxy() {
+    const warm = () => this.ensureProxy().catch(() => {});
+    if (window.requestIdleCallback) requestIdleCallback(warm, { timeout: 4000 });
+    else setTimeout(warm, 1500);
+    for (const type of ["focus", "input", "pointerdown"]) searchInput?.addEventListener(type, warm, { once: true, passive: true });
   }
 
   registerServiceWorker() {
@@ -357,6 +399,9 @@ class Tab {
   /** Service worker -> transport -> Scramjet controller -> Sapphire (extensions). */
   async bootProxy() {
     const configReady = loadProxyConfig();
+    // The transport (a wasm module to fetch and compile) needs nothing below: start it now, so
+    // it overlaps loading Scramjet instead of waiting for it.
+    const transportReady = this.setTransport();
     const controllerUrl = "/controller/controller.api.js";
     const bundleUrl = "/dist/shadow-proxy.js";
     // Fetch dependencies together while keeping execution in dependency order.
@@ -388,7 +433,7 @@ class Tab {
     const serviceworker = navigator.serviceWorker.controller ?? registration.active;
     if (!serviceworker) throw new Error("The service worker never became active.");
 
-    await Promise.all([this.setTransport(), configReady]);
+    await Promise.all([transportReady, configReady]);
 
     const controller = new Controller({
       serviceworker,
@@ -995,7 +1040,7 @@ class Tab {
     // A tab inside a folded group can't be the one on screen: unfold it.
     if (this.groups.of(tab)?.collapsed) this.groups.setCollapsed(tab.groupId, false);
     this.renderSplit();
-    tab.tab.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    revealInStrip(tab.tab);
     this.extensions?.hidePopup();
 
     if (tab.pendingUrl) {
