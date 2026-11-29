@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Roblox</title>
+  <link rel="stylesheet" href="/css/themes.css">
+  <script type="module" src="/assets/js/themes.js"></script>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; padding: clamp(24px,8vw,96px) 20px; background: var(--background); color: var(--text); font-family: var(--font),system-ui,sans-serif }
+    main { max-width: 34rem; margin: auto }
+    h1 { margin-bottom: .3em; font-size: clamp(2.4rem,7vw,4rem) }
+    p { color: var(--muted); line-height: 1.6 }
+    form { margin: 2rem 0; display: grid; gap: .8rem }
+    label { font-weight: 600 }
+    input,button { border: 1px solid var(--line-strong); border-radius: .65rem; padding: .8rem 1rem; color: var(--text); background: var(--surface); font: inherit }
+    button { justify-self: start; cursor: pointer; font-weight: 600 }
+    a { color: var(--accent-light); text-underline-offset: .2em }
+    nav { display: flex; flex-wrap: wrap; gap: 1.25rem }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Roblox</h1>
+    <p>Browse experiences in Shadow, or open one in the Roblox app using the account signed in on this device.</p>
+    <form>
+      <label for="robloxPlace">Experience link or place ID</label>
+      <input id="robloxPlace" required autocomplete="off" placeholder="https://www.roblox.com/games/…">
+      <button type="submit">Open in Roblox app</button>
+      <a id="robloxListing" hidden target="_blank" rel="noopener noreferrer">View on Roblox.com</a>
+    </form>
+    <nav><a id="robloxDiscover" href="/?url=https%3A%2F%2Fwww.roblox.com%2Fdiscover" target="_top">Browse Roblox in Shadow</a>
+    <a href="https://www.roblox.com/download" target="_blank" rel="noopener noreferrer">Get the app</a></nav>
+  </main>
+  <script type="module">
+    import { placeIdFrom, playerLink } from "/assets/js/roblox-place.js";
+    const input = document.getElementById("robloxPlace");
+    const listing = document.getElementById("robloxListing");
+    function update() {
+      const id = placeIdFrom(input.value);
+      input.setCustomValidity(input.value && !id ? "Enter a Roblox experience link or a numeric place ID." : "");
+      listing.hidden = !id;
+      if (id) listing.href = "https://www.roblox.com/games/" + id;
+      else listing.removeAttribute("href");
+      return id;
+    }
+    input.addEventListener("input", update);
+    input.form.addEventListener("submit", event => {
+      event.preventDefault();
+      const id = update();
+      if (id) location.href = playerLink(id);
+      else input.reportValidity();
+    });
+    document.getElementById("robloxDiscover").addEventListener("click", event => {
+      if (parent !== window && parent.tabs?.load) {
+        event.preventDefault();
+        parent.tabs.load("https://www.roblox.com/discover");
+      }
+    });
+    update();
+  </script>
+</body>
+</html>
