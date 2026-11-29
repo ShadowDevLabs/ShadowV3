@@ -1,4 +1,3 @@
-import { robloxStyleType } from "./public/assets/js/roblox-styles.js";
 import express from "express";
 import basicAuth from "express-basic-auth";
 import { server as wisp } from "@mercuryworkshop/wisp-js/server";
@@ -207,24 +206,6 @@ app.use("/books/files/", (req, res) => {
     });
   // The visitor left: stop downloading on their behalf.
   res.on("close", () => upstream.destroy());
-});
-
-// Retrieve only the public stylesheet and fonts, without forwarding browser headers or cookies.
-app.use("/v1/api/roblox-style", async (req, res) => {
-  const type = robloxStyleType(req.path);
-  if (req.method !== "GET" || !type) return res.sendStatus(404);
-  try {
-    const asset = await fetchWithTimeout("https://cdn.foundation.roblox.com" + req.path, { redirect: "error" }, 10000);
-    const mime = asset.headers.get("content-type")?.split(";")[0];
-    if (!asset.ok || mime !== type) {
-      await asset.body?.cancel();
-      return res.sendStatus(502);
-    }
-    const bytes = Buffer.from(await asset.arrayBuffer());
-    res.set("Cache-Control", "public, max-age=3600").type(type).send(bytes);
-  } catch {
-    res.sendStatus(502);
-  }
 });
 
 app.get("/v1/api/version", (req, res) => {
