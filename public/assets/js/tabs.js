@@ -1,3 +1,4 @@
+import { enableRobloxStyleFallback } from "/assets/js/roblox-styles.js";
 import { placeIdFrom, playerLink } from "/assets/js/roblox-place.js";
 import { HistoryHelper } from "/assets/js/history_helper.js";
 import { SettingsManager } from "/assets/js/settings_manager.js";
@@ -588,6 +589,7 @@ class Tab {
     if (key !== this.transportKey) {
       const { default: Transport } = await import(transport);
       const instance = new Transport({ wisp: url });
+      if (url === defaultWisp) enableRobloxStyleFallback(instance);
       await instance.init?.();
       this.transport = instance;
       this.transportKey = key;
