@@ -10,7 +10,7 @@
 import crypto from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
-import { gunzipSync, gzipSync } from "node:zlib";
+import { gunzipSync, gzip, gzipSync } from "node:zlib";
 import { transformSync } from "esbuild";
 import { cipherTable, createFontCipher } from "./fontcipher.mjs";
 import { patchRuntime } from "./runtime-patches.mjs";
@@ -329,11 +329,12 @@ function prepareShell(publicPath, runtime) {
 }
 
 /**
- * Everything one seed serves: proxy config, Wisp path and every file by request path.
+ * The original, straightforward builder: what buildSite() must produce, kept for the tests to
+ * compare against (test/obfuscation.test.mjs). Not used to serve.
  * `shell` is prepareShell(). Its `runtime` (Scramjet, transports, eruda, public/dist) moves
  * to seeded paths, and all references to the well-known paths are rewritten to match.
  */
-function buildSite(seed, shell, reserved) {
+function referenceSite(seed, shell, reserved) {
   const { runtime } = shell;
   const config = proxyConfig(seed, reserved);
   const cloak = resolveCloak(process.env.SHADOW_CLOAK, seed);
@@ -435,6 +436,248 @@ function buildSite(seed, shell, reserved) {
   return { config, served, wispPath };
 }
 
+// ---------------------------------------------------------------------------
+// Fast site builds. A site differs from the next only in seeded names and paths, so every file is
+// compiled once into a template: the reference pipeline above, run with a slot in place of each
+// seeded value. A build then joins strings (milliseconds, not the ~230 ms the reference takes),
+// and compression runs on libuv's threadpool instead of blocking every other request.
+// test/obfuscation.test.mjs checks the output is byte-for-byte referenceSite()'s.
+
+// A slot is U+E000, an index into SLOT_KEYS, U+E001: only digits inside, so none of the passes that
+// run after a slot is placed (runtime names, "scramtag", attribute names, ...) can match within one.
+// Keys: "m<url>" moved runtime file, "n<name>" runtime global, "d<name>" DOM name, "a<path>" asset
+// path, "g<url>" per-deploy tag, and "!..." for single values.
+const SLOT_KEYS = [];
+const slotIndex = new Map();
+const slot = (key) => {
+  if (!slotIndex.has(key)) slotIndex.set(key, SLOT_KEYS.push(key) - 1);
+  return `\uE000${slotIndex.get(key)}\uE001`;
+};
+/** [literal, key, literal, key, ..., literal] */
+const compile = (text) => text.split(/\uE000(\d+)\uE001/).map((part, i) => (i % 2 ? SLOT_KEYS[part] : part));
+const fill = (parts, value) => {
+  let out = parts[0];
+  for (let i = 1; i < parts.length; i += 2) out += value(parts[i]) + parts[i + 1];
+  return out;
+};
+/**
+ * The same template with its literals encoded once, so a build copies bytes instead of encoding
+ * megabytes of text again (that was most of what was left of a build's time).
+ */
+const encodeParts = (parts, encoding = "utf8") => parts.map((part, i) => (i % 2 ? part : Buffer.from(part, encoding)));
+const fillBytes = (parts, value, encoding = "utf8") => {
+  const list = [parts[0]];
+  for (let i = 1; i < parts.length; i += 2) list.push(Buffer.from(value(parts[i]), encoding), parts[i + 1]);
+  return Buffer.concat(list);
+};
+
+/** Templates for every file the shell serves, from prepareShell()'s output. Same for every seed. */
+function compileShell(shell) {
+  const { sources, names, runtime } = shell;
+  for (const [path, text] of sources) {
+    if (/[\uE000\uE001]/.test(text)) throw new Error(`[obfuscation] ${path} contains U+E000/U+E001, which templates use as markers`);
+  }
+  const renamable = new Set(names.renamable);
+  const runtimeSha = new Map([...runtime].map(([url, bytes]) => [url, crypto.createHash("sha256").update(bytes).digest("hex")]));
+
+  // The reference moveRuntime() and render(), with slots for everything seeded.
+  const runtimeNames = new Set();
+  const moveRuntime = (text) => {
+    for (const url of runtime.keys()) text = text.replaceAll(url, slot(`m${url}`));
+    text = text.replace(runtimeName, (name) => (runtimeNames.add(name), slot(`n${name}`))).replaceAll("scramtag", slot("!t"));
+    text = text.replaceAll("scramjet-attr", slot("!ap")).replaceAll("scramjet-injected", slot("!ia"));
+    return text.replaceAll("${location.host}/wisp/", `\${location.host}${slot("!w")}`);
+  };
+  const render = (path, text) => rewriteUiText(path, text, (n) => (renamable.has(n) ? slot(`d${n}`) : n), null).replace(assetReference, (original, quote, reference) => {
+    const url = new URL(reference, new URL(path, "http://shadow.invalid"));
+    if (!sources.has(url.pathname)) return original;
+    return `${quote}${slot(`a${url.pathname}`)}${url.search}${url.hash}${quote}`;
+  });
+  // The page's own stylesheets, for the Google Fonts they @import (font cipher).
+  const linkedCss = (path, html) => [...html.matchAll(/href=["']([^"']+\.css)["']/g)]
+    .map((m) => sources.get(new URL(m[1], new URL(path, "http://shadow.invalid")).pathname) ?? "").join("\n");
+
+  const files = new Map(); // path -> { parts, html?, css? }
+  for (const [path, text] of sources) {
+    if (path.endsWith(".json") || path === "/index.html" || path === "/sw.js") continue;
+    const parts = compile(render(path, moveRuntime(text)));
+    // HTML goes through the font cipher as text; the rest is bytes from here on.
+    files.set(path, path.endsWith(".html") ? { parts, css: linkedCss(path, text) } : { bytes: encodeParts(parts) });
+  }
+  // index.html carries the cloak, which depends on the seed: one template per cloak, made on first use.
+  // Its runtime names are collected now: the wasm template below needs all of them.
+  const indexHtml = sources.get("/index.html");
+  if (indexHtml !== undefined) moveRuntime(indexHtml);
+  const cloaked = new Map();
+  const indexFor = (cloak) => {
+    const key = cloak ? JSON.stringify(cloak) : "";
+    if (!cloaked.has(key)) {
+      const text = applyCloak(indexHtml ?? "", cloak);
+      cloaked.set(key, { parts: compile(render("/index.html", moveRuntime(text))), css: linkedCss("/index.html", text) });
+    }
+    return cloaked.get(key);
+  };
+  // The worker, minified once here (the reference minifies it per site) with a stand-in for the
+  // list of files it precaches. A string literal survives minification wherever it ends up.
+  const UI_ASSETS = '"__shadow_ui_assets__"';
+  let sw;
+  if (sources.has("/sw.js")) {
+    const minified = minifyAsset("/sw.js", sources.get("/sw.js").replace("const UI_ASSETS = null;", () => `const UI_ASSETS = ${UI_ASSETS};`));
+    if (!minified.includes(UI_ASSETS)) throw new Error("[obfuscation] sw.js lost its UI_ASSETS marker in minification");
+    sw = encodeParts(compile(render("/sw.js", moveRuntime(minified)).replace(UI_ASSETS, () => slot("!ui"))));
+  }
+  // The CSS/JS the worker precaches, by original path (assetPath() of each, per site).
+  const assets = [...sources.keys()].filter((path) => /\.(?:css|m?js)$/.test(path));
+
+  const scripts = new Map(); // runtime url -> parts
+  let wasm;
+  const ordered = [...runtime].sort(([a], [b]) => a.endsWith(".wasm") - b.endsWith(".wasm"));
+  for (const [url, bytes] of ordered) {
+    if (url.endsWith(".wasm")) {
+      // Longest first, so "$scramjet" can't eat into "$scramjet$setrealmfn".
+      const names = [...runtimeNames].sort((a, b) => b.length - a.length);
+      const pattern = new RegExp(["scramtag", ...names].map((n) => n.replace(/[$]/g, "\\$&")).join("|"), "g");
+      const parts = compile(bytes.toString("latin1").replace(pattern, (m) => slot(m === "scramtag" ? "!t" : `n${m}`)));
+      for (let i = 0; i < parts.length; i += 2) {
+        if (/\$scram|scramtag/.test(parts[i])) throw new Error(`[obfuscation] ${url} still names a runtime global the scripts don't; check it after a package update`);
+      }
+      wasm = { url, parts: encodeParts(parts, "latin1") };
+      continue;
+    }
+    let body = moveRuntime(bytes.toString("utf8")).replace(/\n\/\/# sourceMappingURL=\S+\s*$/, "");
+    if (url === "/controller/controller.api.js") {
+      body = replaceOnce(body, 'virtualWasmPath:"scramjet.wasm.js"', `virtualWasmPath:"${slot("!vw")}"`);
+      body = replaceOnce(body, 'maskedfiles:["inject.js","scramjet.wasm.js"]', `maskedfiles:${slot("!mf")}`);
+      body = replaceOnce(body, 'indexedDB.open("__scramjet_controller"', `indexedDB.open("${COOKIE_DB}"`);
+    }
+    scripts.set(url, encodeParts(compile(`${body}\n/*${slot(`g${url}`)}*/`)));
+  }
+  // Identifies this shell's content in ETags, so a redeploy with changed files changes them.
+  const hash = crypto.createHash("sha256").update(names.hash).update(JSON.stringify([...runtimeSha])).digest("hex");
+  return { files, indexFor, sw, assets, scripts, wasm, runtimeSha, names, hash };
+}
+
+// Compression runs on libuv's threadpool, which also does every DNS lookup for proxied connections
+// (start.js sizes it for that). At most two at a time, so a site build never queues up DNS behind
+// ~170 files; pages and the worker go first, and a file someone is waiting for jumps the queue.
+const GZIP_SLOTS = 2;
+let gzipRunning = 0;
+const gzipQueue = [];
+const gzipNext = () => {
+  while (gzipRunning < GZIP_SLOTS && gzipQueue.length) {
+    const job = gzipQueue.shift();
+    if (job.started) continue;
+    job.started = true;
+    gzipRunning++;
+    gzip(job.body, { level: 4 }, (err, out) => {
+      gzipRunning--;
+      job.gzip = err ? gzipSync(job.body, { level: 4 }) : out;
+      job.body = undefined;
+      job.resolve(job);
+      gzipNext();
+    });
+  }
+};
+/** `body` stays (for page() and clients without gzip) until `gzip` is ready. */
+function compressed(body, urgent = false) {
+  const job = { body, gzip: undefined, started: false };
+  job.ready = new Promise((resolve) => (job.resolve = resolve));
+  job.want = () => {
+    if (job.started || job.gzip) return job.ready;
+    gzipQueue.unshift(job); // its earlier queue entry is skipped once started
+    gzipNext();
+    return job.ready;
+  };
+  if (urgent) gzipQueue.unshift(job);
+  else gzipQueue.push(job);
+  gzipNext();
+  return job;
+}
+
+/**
+ * Everything one seed serves: proxy config, Wisp path and every file by request path, each as
+ * { job, etag, cache, worker }. `job.gzip` is filled in shortly after (see compressed()).
+ */
+function buildSite(seed, shell, reserved) {
+  const t = (shell.templates ??= compileShell(shell));
+  const config = proxyConfig(seed, reserved);
+  const cloak = resolveCloak(process.env.SHADOW_CLOAK, seed);
+
+  let runtimeDir;
+  for (let n = 0; !runtimeDir || reserved.has(runtimeDir); n++) runtimeDir = word(derive(seed, `runtime${n}`), 5);
+  const moved = new Map([...t.runtimeSha].map(([url, sha]) =>
+    [url, `/${runtimeDir}/${word(derive(seed, url + sha), 10)}${url.endsWith(".wasm") ? ".wasm" : ".js"}`]));
+  const wispPath = `/${word(derive(seed, "wisp"), 7)}/`;
+  const domNames = randomNames(t.names.renamable, t.names.found, seed);
+  const build = derive(seed, `build${t.names.hash}`);
+  let assetDir;
+  for (let n = 0; !assetDir || reserved.has(assetDir) || assetDir === runtimeDir || assetDir === config.prefix.slice(1, -1); n++) assetDir = word(derive(seed, `assets${n}`), 5);
+  const assetPath = (path) => `/${assetDir}/${word(derive(build, path), 10)}.${path.endsWith(".css") ? "css" : "js"}`;
+  const basename = (url) => moved.has(url) && posix.basename(moved.get(url));
+  const virtualWasm = `${word(derive(seed, "virtualwasm"), 8)}.js`;
+
+  const values = new Map();
+  const value = (key) => {
+    let v = values.get(key);
+    if (v !== undefined) return v;
+    const rest = key.slice(1);
+    switch (key[0]) {
+      case "m": v = moved.get(rest); break;
+      case "n": v = word(derive(seed, `name${rest}`), rest.length); break;
+      case "d": v = domNames.get(rest); break;
+      case "a": v = assetPath(rest); break;
+      case "g": v = derive(seed, `tag${rest}`).subarray(0, 16).toString("hex"); break;
+      case "!":
+        if (rest === "t") v = word(derive(seed, "scramtag"), 8);
+        else if (rest === "w") v = wispPath;
+        else if (rest === "ap") v = word(derive(seed, "attr"), 6); // scramjet-attr-*: attributes on proxied pages' elements
+        else if (rest === "ia") v = word(derive(seed, "injected"), 9);
+        else if (rest === "ui") v = JSON.stringify(t.assets.map(assetPath));
+        else if (rest === "vw") v = virtualWasm;
+        else if (rest === "mf") v = JSON.stringify([basename("/controller/controller.inject.js"), virtualWasm, basename("/scramjet/scramjet.js")].filter(Boolean));
+    }
+    if (v === undefined) throw new Error(`[obfuscation] no value for template slot ${key}`);
+    values.set(key, v);
+    return v;
+  };
+
+  const served = new Map(); // request path -> { job, etag, cache, worker }
+  const tag = (id) => `W/"${derive(seed, `etag\0${t.hash}\0${id}`).toString("hex").slice(0, 32)}"`;
+  const add = (paths, body, cache, id, worker = false) => {
+    const job = compressed(body, worker || paths[0][0].endsWith(".html"));
+    const etag = tag(id);
+    for (const [path, pathCache] of paths) served.set(path, { job, etag, cache: pathCache ?? cache, worker });
+  };
+  const LONG = "public, max-age=31536000, immutable";
+  const REVALIDATE = "public, max-age=0, must-revalidate";
+
+  // Font cipher: pages carry Coptic letters that only this seed's fonts draw as real text.
+  const table = cipherTable((label) => derive(seed, `cipher${label}`).readUInt32BE(0));
+  const cipher = createFontCipher(table);
+  const fontUrl = (key) => assetPath(`/fonts/${key}.ttf`).replace(/\.js$/, ".ttf");
+  for (const [key, font] of cipher.fonts) add([[fontUrl(key)]], font, LONG, `font:${key}`);
+
+  const page = (path, { parts, css, bytes }) => {
+    if (path.endsWith(".html")) add([[path, REVALIDATE]], Buffer.from(cipher.render(fill(parts, value), fontUrl, css)), REVALIDATE, path);
+    // The path changes whenever the file does; the original URL gets the same renamed copy, never a mismatched one.
+    else add([[assetPath(path), LONG], [path, REVALIDATE]], fillBytes(bytes, value), LONG, path);
+  };
+  for (const [path, file] of t.files) page(path, file);
+  if (t.indexFor) page("/index.html", t.indexFor(cloak));
+  if (t.sw) {
+    // Workers registered at /sw.js before an update to this one import paths that are gone: same body there.
+    add([[assetPath("/sw.js")], ["/sw.js"]], fillBytes(t.sw, value), "no-cache", "/sw.js", true);
+  }
+  for (const [url, parts] of t.scripts) add([[moved.get(url), LONG]], fillBytes(parts, value), LONG, url);
+  if (t.wasm) {
+    const { url, parts } = t.wasm;
+    const tagBytes = derive(seed, `tag${url}`).subarray(0, 16); // per-deploy bytes, so no two deploys share a file hash
+    // A custom section "x": still valid wasm.
+    add([[moved.get(url), LONG]], Buffer.concat([fillBytes(parts, value, "latin1"), Buffer.from([0, 18, 1, 0x78]), tagBytes]), LONG, url);
+  }
+  return { config, served, wispPath };
+}
+
 /**
  * Wires everything into the app, ahead of express.static so it wins for the same paths.
  * `runtime` maps each runtime file's well-known url to its file on disk; the caller mounts
@@ -445,6 +688,9 @@ function buildSite(seed, shell, reserved) {
  * SHADOW_SITE_CACHE sites (default 300, ~3 MB each) stay in memory. Unknown Host headers get the
  * default site, so a made-up Host can't make the server build more.
  */
+/** Internals for test/obfuscation.test.mjs. */
+export const __testing = { prepareShell, referenceSite, buildSite };
+
 export function installObfuscation(app, { publicPath, runtime = new Map() }) {
   const enabled = process.env.SHADOW_OBFUSCATE !== "off";
   const seed = process.env.SHADOW_UI_SEED || crypto.randomBytes(16).toString("hex");
@@ -491,14 +737,22 @@ export function installObfuscation(app, { publicPath, runtime = new Map() }) {
     res.type(posix.extname(path));
     // Stored compressed (see buildSite), so not compressed per request; compression() skips a
     // response that already is. The rare client without gzip gets it unpacked.
-    if (!req.acceptsEncodings("gzip")) return res.send(gunzipSync(asset.gzip));
-    res.set("Content-Encoding", "gzip");
-    res.send(asset.gzip);
+    const send = ({ body, gzip }) => {
+      if (!req.acceptsEncodings("gzip")) return res.send(body ?? gunzipSync(gzip));
+      if (!gzip) return res.send(body); // compression() packs it for this one response
+      res.set("Content-Encoding", "gzip");
+      res.send(gzip);
+    };
+    // A site built moments ago may still be compressing on the threadpool: wait for this file.
+    if (asset.job.gzip || !req.acceptsEncodings("gzip")) return send(asset.job);
+    asset.job.want().then(send, next);
   });
   return {
     page: (path, host) => {
       const asset = site(host).served.get(path);
-      return asset && (path.endsWith(".wasm") ? gunzipSync(asset.gzip) : gunzipSync(asset.gzip).toString());
+      if (!asset) return undefined;
+      const bytes = asset.job.body ?? gunzipSync(asset.job.gzip);
+      return path.endsWith(".wasm") ? Buffer.from(bytes) : bytes.toString();
     },
     wispPath: (host) => site(host).wispPath,
   };

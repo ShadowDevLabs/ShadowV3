@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { buildUiRewrite, minifyAsset, applyCloak, resolveCloak, proxyConfig, CLOAK_PRESETS, domainMatcher, installObfuscation } from "../src/server/obfuscation.mjs";
+import { buildUiRewrite, minifyAsset, applyCloak, resolveCloak, proxyConfig, CLOAK_PRESETS, domainMatcher, installObfuscation, __testing } from "../src/server/obfuscation.mjs";
+import { gunzipSync } from "node:zlib";
 
 test("cloak swaps the head block, lang and brand, and never leaks its markers", () => {
   const page = `<html lang="en"><head>\n  <!--CLOAK:START-->\n  <title>Shadow</title>\n  <!--CLOAK:END-->\n</head><span>ShadowV3</span>`;
@@ -161,4 +162,48 @@ test("the proxy runtime moves to seeded paths, references follow, and it still l
   assert.ok(!/\$scram|scramtag/.test(wasm.toString("latin1")), "the names the rewriter writes into pages are renamed in the wasm too");
   assert.notDeepEqual(wasm.subarray(0, readFileSync(runtime.get("/scramjet/scramjet.wasm")).length + 1), readFileSync(runtime.get("/scramjet/scramjet.wasm")), "its bytes differ per deploy");
   assert.ok(moved(worker).length && moved(worker).every((path) => page(path) !== undefined), "everything the worker imports is served");
+});
+
+test("fast site builds serve exactly what the reference builder does", () => {
+  const { prepareShell, referenceSite, buildSite } = __testing;
+  const require = createRequire(import.meta.url);
+  const publicPath = fileURLToPath(new URL("../public", import.meta.url));
+  const scramjet = require("@mercuryworkshop/scramjet/path").scramjetPath;
+  const controller = dirname(require.resolve("@mercuryworkshop/scramjet-controller"));
+  const runtime = new Map([
+    ["/scramjet/scramjet.js", join(scramjet, "scramjet.js")],
+    ["/scramjet/scramjet.wasm", join(scramjet, "scramjet.wasm")],
+    ["/controller/controller.api.js", join(controller, "controller.api.js")],
+    ["/controller/controller.inject.js", join(controller, "controller.inject.js")],
+    ["/controller/controller.sw.js", join(controller, "controller.sw.js")],
+    ["/epoxy/index.mjs", join(dirname(require.resolve("@mercuryworkshop/epoxy-transport")), "index.mjs")],
+  ]);
+  const shell = prepareShell(publicPath, runtime);
+  const reserved = new Set(["assets", "css", "dist"]);
+  const bytes = (entry) => (entry.job ? entry.job.body ?? gunzipSync(entry.job.gzip) : gunzipSync(entry.gzip));
+  const seeded = (body) => [...new Set(String(body).match(/\/[a-z][a-z0-9]{4}\/[a-z][a-z0-9]{9}\.(?:js|css|wasm|ttf)/g))].sort();
+  const cloak = process.env.SHADOW_CLOAK;
+  try {
+    for (const [seed, choice] of [["s", undefined], ["another seed", "khan"], ["third", "off"]]) {
+      if (choice) process.env.SHADOW_CLOAK = choice;
+      else delete process.env.SHADOW_CLOAK;
+      const ref = referenceSite(seed, shell, reserved);
+      const fast = buildSite(seed, shell, reserved);
+      assert.deepEqual(fast.config, ref.config);
+      assert.equal(fast.wispPath, ref.wispPath);
+      assert.deepEqual([...fast.served.keys()].sort(), [...ref.served.keys()].sort(), "the same request paths");
+      const swPaths = new Set([...ref.served].filter(([, e]) => e.worker).map(([path]) => path));
+      for (const [path, entry] of ref.served) {
+        const mine = fast.served.get(path);
+        assert.equal(mine.cache, entry.cache, `${path}: Cache-Control`);
+        assert.equal(mine.worker, entry.worker, `${path}: worker flag`);
+        // The worker is minified before its seeded names go in rather than after: same references.
+        if (swPaths.has(path)) assert.deepEqual(seeded(bytes(mine)), seeded(bytes(entry)), `${path}: what the worker loads`);
+        else assert.ok(Buffer.from(bytes(mine)).equals(Buffer.from(bytes(entry))), `${path} (seed ${seed}): same bytes`);
+      }
+    }
+  } finally {
+    if (cloak === undefined) delete process.env.SHADOW_CLOAK;
+    else process.env.SHADOW_CLOAK = cloak;
+  }
 });
