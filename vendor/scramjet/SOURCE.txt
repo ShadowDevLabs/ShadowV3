@@ -1,0 +1,12 @@
+Scramjet tarballs: source of the GitHub "latest" release (Continuous Build)
+https://github.com/MercuryWorkshop/scramjet/releases/tag/latest
+commit: 591048737d2ea5f368de11d7acb886e1c61ac4af (main, 2026-11-28, "[utils] bump version along with controller")
+
+These two were built from that commit with the release workflow's own command (./cv npm --yes),
+because the release asset downloads weren't reachable from where they were made. Run
+`npm run update-scramjet` to swap in the release's own bytes; it rewrites this file.
+
+mercuryworkshop-scramjet-3.0.0-alpha.1.tgz  sha256:5bdee6c35789e174c6c384a24a3f18dbfdd92861cf1220bd713809d7bbc17a55
+mercuryworkshop-scramjet-controller-0.2.0-alpha.1.tgz  sha256:4af65d5183238334bb9d94076de1499e902bb274588884ce800259cfa54c218d
+
+Refresh with: npm run update-scramjet [tag]
