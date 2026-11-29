@@ -64,6 +64,7 @@ function actionsFor(tabs) {
     { label: "Site settings", run: () => tabs.showSitePanel() },
     { label: "Downloads", hint: "Alt+J", run: () => tabs.createTab("shadow://downloads") },
     { label: "Save tabs as a workspace", run: () => tabs.workspaces.saveCurrent() },
+    ...(tabs.groups?.paletteItems(tabs.tabsArr[tabs.activeTabIndex]) ?? []),
     { label: window.bookmarksManager?.visible ? "Hide bookmarks bar" : "Show bookmarks bar", hint: "Alt+B", run: () => window.bookmarksManager?.setVisible(!window.bookmarksManager.visible) },
     { label: "Open devtools", run: () => tabs.toggleDevTools() },
     { label: "Bookmark this page", run: () => window.bookmarksManager?.toggleCurrent() },
@@ -102,9 +103,14 @@ function renderPalette() {
   if (q) items = items.filter((x) => x.score >= 0).sort((a, b) => b.score - a.score);
   paletteItems = items.map((x) => x.it);
 
-  // A query that isn't a clear command becomes a quick open/search at the top.
+  // A query that isn't a clear command becomes a quick open/search: at the top, unless a command
+  // contains every word typed ("collapse group", "split view"), which Enter should run instead.
   if (q && (/\s|\.|:/.test(q) || paletteItems.length === 0)) {
-    paletteItems.unshift({ label: `Open “${q}”`, kind: "Go", run: () => tabs.createTab(q) });
+    const words = q.toLowerCase().split(/\s+/);
+    const isCommand = paletteItems.some((it) => it.kind !== "Tab" && it.kind !== "Bookmark" && words.every((w) => it.label.toLowerCase().includes(w)));
+    const open = { label: `Open “${q}”`, kind: "Go", run: () => tabs.createTab(q) };
+    if (isCommand) paletteItems.splice(Math.min(paletteItems.length, 5), 0, open);
+    else paletteItems.unshift(open);
   }
   paletteItems = paletteItems.slice(0, 50);
   paletteActive = 0;
