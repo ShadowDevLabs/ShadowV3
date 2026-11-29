@@ -1,15 +1,12 @@
 // Bundles the client pieces that need a build step into public/dist/:
 //
-//   shadow-proxy.js          Sapphire (chrome.* extension emulation) + Shadow's own
-//                            Scramjet frame plugin, as one ES module.
+//   shadow-proxy.js          Sapphire (chrome.* emulation) + Shadow's Scramjet frame plugin
+//   sapphire-sw-router.js    Sapphire's service-worker router
 //   sapphire-sw-router.js    Sapphire's service-worker router (serves extension files).
+//   markdown.js              marked + DOMPurify, for the AI page: replies become sanitized HTML.
 //
-// Scramjet and scramjet-controller themselves are prebuilt IIFE bundles served
-// straight out of node_modules by index.js; the bundle above picks them up from
-// globalThis.$scramjet / $scramjetController.
-//
-// Runs on `npm install` (postinstall), `npm run build`, and on server start if
-// the output is missing.
+// Scramjet itself is prebuilt and served from node_modules by index.js.
+// Runs on postinstall, `npm run build`, and on start if the output is missing.
 import { build as esbuild } from "esbuild";
 import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
@@ -24,47 +21,78 @@ export const outDir = join(root, "public", "dist");
 export const outputs = [
   join(outDir, "shadow-proxy.js"),
   join(outDir, "sapphire-sw-router.js"),
+  join(outDir, "markdown.js"),
 ];
 
-// --- The one patch we apply to a dependency -----------------------------------
-// Sapphire 0.1.4 recovers real URLs from proxied ones in unproxyUrl()
-// (src/frames.ts) with a regex that only matches Scramjet's default
-// encodeURIComponent codec. Shadow uses an XOR codec so hostnames don't sit in
-// the address bar in plain text, and with it MV3 extension service workers
-// can't importScripts() their own files. The patch below adds a fallback to
-// globalThis.__shadowUnproxy (defined in public/assets/js/tabs.js, where the
-// codec lives). It is applied in memory while bundling; node_modules is not
-// modified. If Sapphire changes that function the build fails loudly instead of
-// shipping a silently broken bundle — re-check the patch, or drop it if upstream
-// has learned about custom codecs.
-const UNPROXY_ORIGINAL = "if (!m) return ref;";
-const UNPROXY_PATCHED =
-  'if (!m) { try { const fn = globalThis.__shadowUnproxy; if (typeof fn === "function") return fn(ref); } catch {} return ref; }';
+// --- Patches to a dependency ------------------------------------------------
+// Applied in memory to Sapphire's src/ files. Each "from" must match exactly once, so the build
+// fails if Sapphire changes. Re-check or drop the patch then.
+// Extension files are stored gzipped ({ gz }) when that saves space: uBlock Lite is 33 MB raw, 9 MB
+// gzipped, which matters on a Chromebook. Files stored raw by an older build still read as before.
+const SAPPHIRE_FILE_STORE = {
+  "db.ts": [
+    [
+      'export const EXT_STATE_STORE = "extension_state";',
+      'export const EXT_STATE_STORE = "extension_state";' +
+        "\nconst gzipPipe = (data: ArrayBuffer, s: CompressionStream | DecompressionStream) => new Response(new Blob([data]).stream().pipeThrough(s)).arrayBuffer();" +
+        '\nexport async function packFile(ab: ArrayBuffer): Promise<unknown> { const gz = await gzipPipe(ab, new CompressionStream("gzip")); return gz.byteLength < ab.byteLength * 0.9 ? { gz } : ab; }' +
+        '\nexport async function dbGetFile(key: string): Promise<ArrayBuffer | undefined> { const v = await dbGet<ArrayBuffer | { gz: ArrayBuffer }>(EXT_FILES_STORE, key); return v && "gz" in v ? gzipPipe(v.gz, new DecompressionStream("gzip")) : v; }',
+    ],
+  ],
+  "extensions.ts": [
+    ["dbWriteMany, dbDelete,", "dbWriteMany, dbDelete, packFile,"],
+    [
+      "const entries = [...pkg.files].map(([path, ab]) => [`${pkg.id}/${path}`, ab] as [string, unknown]);",
+      "const entries = await Promise.all([...pkg.files].map(async ([path, ab]) => [`${pkg.id}/${path}`, await packFile(ab)] as [string, unknown]));",
+    ],
+  ],
+  "files.ts": [
+    ['import { dbGet, dbGetAllKeysPrefix, EXT_FILES_STORE } from "./db";', 'import { dbGetFile, dbGetAllKeysPrefix, EXT_FILES_STORE } from "./db";'],
+    ["await dbGet<ArrayBuffer>(EXT_FILES_STORE, `${this.extId}/${p}`)", "await dbGetFile(`${this.extId}/${p}`)"],
+  ],
+  "router/SapphireRouter.ts": [
+    ['import { dbGet, dbGetAllKeys, EXT_FILES_STORE } from "../db";', 'import { dbGetFile, dbGetAllKeys, EXT_FILES_STORE } from "../db";'],
+    ["await dbGet<ArrayBuffer>(EXT_FILES_STORE, `${extId}/${path}`)", "await dbGetFile(`${extId}/${path}`)"],
+  ],
+};
+const SAPPHIRE_FRAMES = [
+  // unproxyUrl() only matches Scramjet's default codec, so with our XOR codec MV3 extension workers
+  // can't importScripts() their own files. Fall back to globalThis.__shadowUnproxy (see tabs.js).
+  [
+    "if (!m) return ref;",
+    'if (!m) { try { const fn = globalThis.__shadowUnproxy; if (typeof fn === "function") return fn(ref); } catch {} return ref; }',
+  ],
+  // Extension page messages reached the worker with event.source null (Momentum's threw each time).
+  // Supply a Client that replies via navigator.serviceWorker, plus waitUntil().
+  [
+    'const event = new bgWin.MessageEvent("message", { data: message, ports, origin: extensionUrl(ext.id, "").slice(0, -1) });',
+    'const event = new bgWin.MessageEvent("message", { data: message, ports, origin: extensionUrl(ext.id, "").slice(0, -1) });' +
+      " Object.defineProperty(event, \"waitUntil\", { value: () => {} });" +
+      " Object.defineProperty(event, \"source\", { value: { id: String(ctx.id), url: ctx.url, type: \"window\", frameType: \"top-level\", focused: true, visibilityState: \"visible\"," +
+      " postMessage: (data: unknown, t?: Transferable[] | { transfer?: Transferable[] }) => { const reply = new win.MessageEvent(\"message\", { data, ports: (Array.isArray(t) ? t : (t?.transfer ?? [])) as MessagePort[], origin: extensionUrl(ext.id, \"\").slice(0, -1) });" +
+      " setTimeout(() => { target.dispatchEvent(reply); const h = container.onmessage; if (typeof h === \"function\") (h as (e: Event) => void).call(container, reply); }, 0); } } });",
+  ],
+];
+const SAPPHIRE_PATCHES = { ...SAPPHIRE_FILE_STORE, "frames.ts": SAPPHIRE_FRAMES };
 
-function sapphirePatch(sapphireRoot) {
-  const target = join(sapphireRoot, "src", "frames.ts");
+/** Patches Sapphire's sources as esbuild loads them; records each file it patched in `applied`. */
+function sapphirePatch(sapphireRoot, applied) {
+  const targets = new Map(Object.keys(SAPPHIRE_PATCHES).map((file) => [join(sapphireRoot, "src", file), file]));
   return {
-    name: "shadow-sapphire-codec-patch",
+    name: "shadow-sapphire-patches",
     setup(b) {
-      let applied = false;
-      b.onLoad({ filter: /[\\/]frames\.ts$/ }, async (args) => {
-        if (args.path !== target) return undefined;
-        const source = await readFile(args.path, "utf8");
-        const start = source.indexOf("export function unproxyUrl(");
-        const at = start === -1 ? -1 : source.indexOf(UNPROXY_ORIGINAL, start);
-        if (at === -1 || at - start > 200) {
-          throw new Error(
-            "Sapphire's unproxyUrl() no longer looks the way scripts/build.mjs expects; update or remove the codec patch.",
-          );
+      b.onLoad({ filter: /\.ts$/ }, async (args) => {
+        const file = targets.get(args.path);
+        if (!file) return undefined;
+        let source = await readFile(args.path, "utf8");
+        for (const [from, to] of SAPPHIRE_PATCHES[file]) {
+          if (source.split(from).length !== 2) {
+            throw new Error(`Sapphire's src/${file} no longer looks the way scripts/build.mjs expects; update or remove this patch: ${from}`);
+          }
+          source = source.replace(from, () => to);
         }
-        applied = true;
-        return {
-          contents: source.slice(0, at) + UNPROXY_PATCHED + source.slice(at + UNPROXY_ORIGINAL.length),
-          loader: "ts",
-        };
-      });
-      b.onEnd(() => {
-        if (!applied) throw new Error("The Sapphire codec patch was never applied (src/frames.ts not bundled?).");
+        applied.add(file);
+        return { contents: source, loader: "ts" };
       });
     },
   };
@@ -72,6 +100,7 @@ function sapphirePatch(sapphireRoot) {
 
 export async function build({ quiet = false } = {}) {
   const sapphireRoot = dirname(require.resolve("@x8r/sapphire/package.json"));
+  const applied = new Set();
   const common = {
     bundle: true,
     target: "es2022",
@@ -87,15 +116,25 @@ export async function build({ quiet = false } = {}) {
       entryPoints: [join(root, "src", "client", "proxy-entry.js")],
       format: "esm",
       outfile: outputs[0],
-      plugins: [sapphirePatch(sapphireRoot)],
+      plugins: [sapphirePatch(sapphireRoot, applied)],
     }),
+    // The router reads extension files too, so it gets the same patches.
     esbuild({
       ...common,
       entryPoints: [join(sapphireRoot, "src", "router", "swEntry.ts")],
       format: "iife",
       outfile: outputs[1],
+      plugins: [sapphirePatch(sapphireRoot, applied)],
+    }),
+    esbuild({
+      ...common,
+      entryPoints: [join(root, "src", "client", "markdown-entry.js")],
+      format: "esm",
+      outfile: outputs[2],
     }),
   ]);
+  const missing = Object.keys(SAPPHIRE_PATCHES).filter((file) => !applied.has(file));
+  if (missing.length) throw new Error(`Sapphire patches never applied (not bundled?): ${missing.join(", ")}`);
   if (!quiet) console.log("[build] wrote public/dist/");
 }
 

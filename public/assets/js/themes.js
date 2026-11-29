@@ -21,7 +21,11 @@ function clearRootVars(variableKeys) {
   variableKeys.forEach(key => root.style.removeProperty(key));
 }
 
+// Themes that were removed: anyone still on one (saved or synced) gets the default look and card.
+const RETIRED_THEMES = ["redsunset", "kayspink", "operagx", "golden", "gta6"];
+
 export async function setTheme(theme) {
+  if (RETIRED_THEMES.includes(theme)) theme = "default";
   const root = document.documentElement;
 
   const cssVariables = {
@@ -62,7 +66,48 @@ export async function setTheme(theme) {
   }
 
   setRootVars(cssVariables);
+  await applyCustomizations();
 }
+
+// ---------------------------------------------------------------- customizer
+// Layered on the active theme (Settings → Themes → Wallpaper & CSS):
+//   theme-wallpaper  image (URL or data:) behind Shadow's pages
+//   theme-css        extra CSS for the shell and internal pages
+const isShell = window === window.top || !!document.getElementById("tabs-container");
+
+export async function applyCustomizations() {
+  const root = document.documentElement;
+  const [wallpaper, css] = await Promise.all([settings.get("theme-wallpaper"), settings.get("theme-css")]);
+
+  let style = document.getElementById("shadow-customizer");
+  const rules = [];
+  if (typeof wallpaper === "string" && wallpaper && !isShell) {
+    root.style.setProperty("--home-bg", `url(${JSON.stringify(wallpaper)})`);
+    rules.push(
+      `body { background-image: var(--home-bg) !important; background-size: cover !important; background-position: center !important; background-attachment: fixed !important; }`,
+      `.bg-dots { display: none !important; }`,
+    );
+    root.dataset.customWallpaper = "1";
+  } else if (root.dataset.customWallpaper) {
+    delete root.dataset.customWallpaper;
+    if (root.className !== "custom") root.style.removeProperty("--home-bg");
+  }
+  if (typeof css === "string" && css.trim()) rules.push(css);
+  if (rules.length === 0) return void style?.remove();
+  if (!style) {
+    style = document.createElement("style");
+    style.id = "shadow-customizer";
+    (document.head ?? root).append(style);
+  }
+  style.textContent = rules.join("\n");
+}
+
+// Any frame changing one of these re-applies them everywhere.
+try {
+  new BroadcastChannel("shadow-settings").addEventListener("message", (e) => {
+    if (typeof e.data?.key === "string" && e.data.key.startsWith("theme-")) applyCustomizations();
+  });
+} catch {}
 
 window.addEventListener("storage", function (e) {
   if (e.key === "theme") {
@@ -75,7 +120,9 @@ window.addEventListener("storage", function (e) {
 });
 
 document.addEventListener("DOMContentLoaded", async () => {
-  const theme = localStorage.getItem("theme") || await settings.get("theme");
+  let theme = localStorage.getItem("theme") || await settings.get("theme");
+  if (RETIRED_THEMES.includes(theme)) theme = "default";
+  if (!theme) applyCustomizations();
   if (theme) {
     setTheme(theme);
     const themeSelector = document.getElementById("themeSelector");
@@ -113,28 +160,48 @@ function hexToRgb(hex) {
 }
 
 
-function genTheme(baseColor) {
-  const themeVariables = {
-    background: `linear-gradient(145deg, ${shadeColor(baseColor, -75)}, ${shadeColor(baseColor, -60)})`,
-    homeBg: `linear-gradient(145deg, ${shadeColor(baseColor, -45)}, ${shadeColor(baseColor, -75)}, ${shadeColor(baseColor, -90)})`,
-    primary: shadeColor(baseColor, -75),
-    primaryDark: shadeColor(baseColor, -85),
-    secondary: shadeColor(baseColor, -65),
-    accent: shadeColor(baseColor, 20),
-    accentLight: shadeColor(baseColor, 40),
-    accentGlow: `rgba(${hexToRgb(baseColor)}, 0.2)`,
-    border: `rgba(${hexToRgb(baseColor)}, 0.3)`,
-    text: '#fff',
-    textMuted: `rgba(${hexToRgb(shadeColor(baseColor, 60))}, 0.8)`,
+// Builds every theme variable from the four colors the Custom Theme pickers offer.
+function genTheme({ bg, surface, accent, text }) {
+  const rgb = (hex, a) => `rgba(${hexToRgb(hex)}, ${a})`;
+  return {
+    background: `linear-gradient(145deg, ${bg}, ${surface})`,
+    homeBg: `linear-gradient(145deg, ${surface}, ${bg})`,
+    primary: bg,
+    primaryDark: shadeColor(bg, -40),
+    secondary: surface,
+    accent,
+    accentLight: mixWhite(accent, 0.45),
+    accentGlow: rgb(accent, 0.2),
+    border: rgb(accent, 0.3),
+    text,
+    textMuted: rgb(text, 0.7),
     hoverDanger: '#f87171',
-    activeTab: `linear-gradient(145deg, ${shadeColor(baseColor, -20)}, ${shadeColor(baseColor, -65)})`
+    activeTab: `linear-gradient(145deg, ${rgb(accent, 0.35)}, ${surface})`
   };
-  return themeVariables;
+}
+
+function mixWhite(hex, amount) {
+  return "#" + [1, 3, 5].map((i) => {
+    const c = parseInt(hex.substring(i, i + 2), 16);
+    return Math.round(c + (255 - c) * amount).toString(16).padStart(2, "0");
+  }).join("");
+}
+
+const PICKERS = { bg: "customBg", surface: "customSurface", accent: "customAccent", text: "customText" };
+
+// Start the pickers from whatever theme is showing, so a tweak begins from it.
+export function fillCustomPickers() {
+  const style = getComputedStyle(document.documentElement);
+  const from = { bg: "--primary", surface: "--secondary", accent: "--accent", text: "--text" };
+  for (const [key, id] of Object.entries(PICKERS)) {
+    const value = style.getPropertyValue(from[key]).trim();
+    const input = document.getElementById(id);
+    if (input && /^#[0-9a-f]{6}$/i.test(value)) input.value = value;
+  }
 }
 
 export async function applyCustomTheme() {
-  const color = document.getElementById('themeColorPicker').value;
-  const themeVars = genTheme(color);
-  await settings.set("custom", JSON.stringify(themeVars, null, 2));
+  const colors = Object.fromEntries(Object.entries(PICKERS).map(([key, id]) => [key, document.getElementById(id).value]));
+  await settings.set("custom", JSON.stringify(genTheme(colors), null, 2));
   changeTheme("custom");
 }

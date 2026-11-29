@@ -1,17 +1,25 @@
 import express from "express";
 import basicAuth from "express-basic-auth";
 import { server as wisp } from "@mercuryworkshop/wisp-js/server";
-import http from "http";
+import https from "https";
+import compression from "compression";
 import cookieParser from "cookie-parser";
 import * as cheerio from "cheerio";
 import { doubleCsrf } from "csrf-csrf";
 import { createServer } from "http";
+import { randomBytes } from "node:crypto";
 import { createRequire } from "module";
 import { fileURLToPath } from "url";
 import { dirname, join } from "path";
 import { users, port, brokenSites } from "./config.js";
-import session from "express-session";
 import { build, isBuilt } from "./scripts/build.mjs";
+import { domainMatcher, installObfuscation } from "./src/server/obfuscation.mjs";
+import { syncRouter } from "./src/server/sync.js";
+import { rateLimit } from "./src/server/ratelimit.js";
+import { patchRuntime } from "./src/server/runtime-patches.mjs";
+import { readFileSync } from "node:fs";
+import { installDev } from "./src/server/dev.mjs";
+import { Readable } from "node:stream";
 
 import dotenv from "dotenv";
 dotenv.config();
@@ -38,6 +46,48 @@ if (!isBuilt()) {
 }
 const app = express();
 const server = createServer(app);
+app.disable("x-powered-by");
+// req.ip comes from Caddy's X-Forwarded-For; other requests keep their socket address.
+app.set("trust proxy", "loopback");
+// gzip/brotli for text responses.
+app.use(compression());
+// npm run dev (dev.js): no caching. Before every route, so its handlers win.
+if (process.env.SHADOW_DEV === "1") installDev(app, publicPath);
+
+/**
+ * Small in-memory cache with a TTL and size cap, for upstream lookups many users share.
+ */
+function ttlCache(ttl, max) {
+  const map = new Map();
+  return {
+    get(key) {
+      const hit = map.get(key);
+      if (!hit) return undefined;
+      if (Date.now() - hit.at > ttl) {
+        map.delete(key);
+        return undefined;
+      }
+      return hit.value;
+    },
+    set(key, value) {
+      map.delete(key);
+      map.set(key, { at: Date.now(), value });
+      // Map keeps insertion order, so the first key is the oldest entry.
+      while (map.size > max) map.delete(map.keys().next().value);
+    },
+  };
+}
+
+/** fetch() that gives up instead of holding a request open on a slow upstream. */
+function fetchWithTimeout(url, options = {}, ms = 5000) {
+  return fetch(url, { ...options, signal: AbortSignal.timeout(ms) });
+}
+// Caddy's on_demand TLS `ask`: certificates only for SHADOW_DOMAINS. Before basic auth, which Caddy doesn't send.
+// Only registered when domains are listed.
+if (process.env.SHADOW_DOMAINS) {
+  const listedDomain = domainMatcher(process.env.SHADOW_DOMAINS);
+  app.get("/v1/api/tls-ask", (req, res) => res.sendStatus(listedDomain(req.query.domain) ? 200 : 403));
+}
 if (Object.keys(users).length > 0)
   app.use(basicAuth({ users, challenge: true }));
 app.use((req, res, next) => {
@@ -49,28 +99,63 @@ app.use((req, res, next) => {
   }
   next();
 });
-// Proxy runtime, served straight from node_modules.
-//   /scramjet/    scramjet.js + scramjet.wasm (rewriter + client)
-//   /controller/  controller.api.js (page), controller.inject.js (proxied docs), controller.sw.js (service worker)
-//   /epoxy/, /libcurl/  wisp transports, picked in settings
-const runtimeStatic = { maxAge: 3600000 }; // 1 hour: these change whenever the packages are bumped
-app.use("/scramjet/", express.static(scramjetPath, runtimeStatic));
-app.use("/controller/", express.static(controllerPath, runtimeStatic));
-app.use("/epoxy/", express.static(epoxyPath, runtimeStatic));
-app.use("/libcurl/", express.static(libcurlPath, runtimeStatic));
-// In-page devtools console (menu -> Devtools), served locally so it doesn't depend on a CDN.
-app.use("/eruda/", express.static(erudaPath, runtimeStatic));
-// Our own bundles (scripts/build.mjs). Revalidated on every load so a redeploy takes effect immediately.
-app.use("/dist/", express.static(join(publicPath, "dist"), { maxAge: 0 }));
-app.get("/sw.js", (req, res) => {
-  res.set("Cache-Control", "no-cache");
-  res.sendFile(join(publicPath, "sw.js"));
-});
+// Proxy runtime, served from node_modules.
+//   /scramjet/    rewriter + client
+//   /controller/  page, injected and service worker scripts
+//   /epoxy/, /libcurl/  wisp transports
+//   /eruda/       devtools console
+//   /dist/        our bundles (scripts/build.mjs)
+// With obfuscation on these are served from seeded paths and never mounted here.
+const runtime = new Map([
+  ["/scramjet/scramjet.js", join(scramjetPath, "scramjet.js")],
+  ["/scramjet/scramjet.wasm", join(scramjetPath, "scramjet.wasm")],
+  ["/controller/controller.api.js", join(controllerPath, "controller.api.js")],
+  ["/controller/controller.inject.js", join(controllerPath, "controller.inject.js")],
+  ["/controller/controller.sw.js", join(controllerPath, "controller.sw.js")],
+  ["/epoxy/index.mjs", join(epoxyPath, "index.mjs")],
+  ["/libcurl/index.mjs", join(libcurlPath, "index.mjs")],
+  ["/eruda/eruda.js", join(erudaPath, "eruda.js")],
+  ["/dist/shadow-proxy.js", join(publicPath, "dist", "shadow-proxy.js")],
+  ["/dist/sapphire-sw-router.js", join(publicPath, "dist", "sapphire-sw-router.js")],
+  ["/dist/markdown.js", join(publicPath, "dist", "markdown.js")],
+]);
+const obfuscation = installObfuscation(app, { publicPath, runtime });
+if (!obfuscation) {
+  const runtimeStatic = { maxAge: 3600000 }; // 1 hour: these change whenever the packages are bumped
+  const scramjetJs = patchRuntime("/scramjet/scramjet.js", readFileSync(join(scramjetPath, "scramjet.js"), "utf8"));
+  app.get("/scramjet/scramjet.js", (req, res) => res.set("Cache-Control", "public, max-age=3600").type("js").send(scramjetJs));
+  app.use("/scramjet/", express.static(scramjetPath, runtimeStatic));
+  app.use("/controller/", express.static(controllerPath, runtimeStatic));
+  app.use("/epoxy/", express.static(epoxyPath, runtimeStatic));
+  app.use("/libcurl/", express.static(libcurlPath, runtimeStatic));
+  app.use("/eruda/", express.static(erudaPath, runtimeStatic));
+  // Revalidated on every load so a redeploy takes effect immediately.
+  app.use("/dist/", express.static(join(publicPath, "dist"), { maxAge: 0 }));
+  app.get("/sw.js", (req, res) => {
+    res.set("Cache-Control", "no-cache");
+    res.sendFile(join(publicPath, "sw.js"));
+  });
+}
 app.use("/privacy", express.static(publicPath + "/privacy.html"));
 
-app.use(express.static(publicPath, { maxAge: 604800000 })); //1 week
+// Shadow's own files. Images and fonts are cached for a week. Everything else is revalidated,
+// because a long max-age would make the service worker's background refresh hide a deploy.
+const shellStatic = express.static(publicPath, {
+  maxAge: 604800000,
+  setHeaders(res, filePath) {
+    if (/\.(html?|js|mjs|css|json|webmanifest)$/i.test(filePath)) {
+      res.setHeader("Cache-Control", "public, max-age=0, must-revalidate");
+    }
+  },
+});
+// public/dist/ is runtime too: with obfuscation on it only answers at its seeded paths.
+app.use((req, res, next) => (obfuscation && req.path.startsWith("/dist/") ? next() : shellStatic(req, res, next)));
+// Game assets for deployments without the games submodule. Fetched over https, since the
+// http address redirects and would send visitors straight to phantom.lol.
+const gamesAgent = new https.Agent({ keepAlive: true, maxSockets: 64 });
 app.use("/books/files/", (req, res) => {
-  const baseUrl = new URL("http://phantom.lol/books/files/");
+  if (req.method !== "GET" && req.method !== "HEAD") return res.status(405).end();
+  const baseUrl = new URL("https://phantom.lol/books/files/");
 
   const mountPath = "/books/files/";
   const originalUrl = req.originalUrl || req.url || "";
@@ -88,18 +173,36 @@ app.use("/books/files/", (req, res) => {
   let safePath = rawPath.startsWith("/") ? rawPath : `/${rawPath}`;
   baseUrl.pathname = baseUrl.pathname.replace(/\/+$/, "") + safePath;
   baseUrl.search = rawQuery ? `?${rawQuery}` : "";
+  // Checked after URL parsing, which also resolves encoded dots (%2e%2e) the check above can't see.
+  if (!baseUrl.pathname.startsWith(mountPath)) return res.status(400).end("Invalid path");
 
   const sourceUrl = baseUrl.toString();
 
-  http
-    .get(sourceUrl, (sourceResponse) => {
-      res.writeHead(sourceResponse.statusCode, sourceResponse.headers);
+  // Pass along what lets the upstream answer cheaply (ranges, 304s).
+  const headers = {};
+  for (const name of ["range", "if-none-match", "if-modified-since", "accept"]) {
+    if (req.headers[name]) headers[name] = req.headers[name];
+  }
+  const upstream = https
+    .get(sourceUrl, { headers, timeout: 20000, agent: gamesAgent, method: req.method }, (sourceResponse) => {
+      const outHeaders = { ...sourceResponse.headers };
+      delete outHeaders["set-cookie"]; // the mirror's cookies would land on this site
+      // Game assets never change in place, so let browsers and CDNs cache them.
+      if (sourceResponse.statusCode === 200 && !outHeaders["cache-control"]) {
+        outHeaders["cache-control"] = "public, max-age=86400";
+      }
+      res.writeHead(sourceResponse.statusCode, outHeaders);
       sourceResponse.pipe(res);
+      sourceResponse.on("error", () => res.destroy());
     })
+    .on("timeout", () => upstream.destroy(new Error("upstream timed out")))
     .on("error", (err) => {
-      res.statusCode = 500;
+      if (res.headersSent) return res.destroy();
+      res.statusCode = 502;
       res.end(`Error fetching file: ${err.message}`);
     });
+  // The visitor left: stop downloading on their behalf.
+  res.on("close", () => upstream.destroy());
 });
 
 app.get("/v1/api/version", (req, res) => {
@@ -110,46 +213,68 @@ app.get("/v1/api/version", (req, res) => {
   res.status(200).send(version);
 });
 
+// Encrypted settings/bookmarks/tabs sync between a user's devices (src/server/sync.js).
+app.use("/v1/api/sync", syncRouter());
+
+// Asked for by every page load; the file behind it is read at most once a minute.
+let brokenSitesCache = null;
 app.get("/v1/api/broken-sites", async (req, res) => {
-  res.status(200).send(await brokenSites());
-});
-
-app.get("/v1/api/search-suggestions", async (req, res) => {
-  let response;
-  let results = [];
-  const query = encodeURIComponent(String(req.query.query ?? ""));
-  switch (req.headers.engine ?? "google") {
-    case "duckduckgo":
-      response = await fetch(
-        `http://api.duckduckgo.com/ac?q=${query}&format=json`,
-      ).then((i) => i.json());
-      results = response.map((result) => result.phrase);
-      break;
-
-    case "google":
-      response = await fetch(
-        `http://suggestqueries.google.com/complete/search?client=firefox&q=${query}`,
-      ).then((i) => i.json());
-      results = response[1];
-      break;
-
-    case "yandex":
-      response = await fetch(
-        `https://suggest.yandex.com/suggest?part=${query}`,
-      ).then((i) => i.json());
-      results = response[1].map((suggestion) => suggestion);
-      break;
-
-    default:
-      res.status(400).send("How?");
-      return;
+  if (!brokenSitesCache || Date.now() - brokenSitesCache.at > 60000) {
+    try {
+      brokenSitesCache = { at: Date.now(), value: await brokenSites() };
+    } catch (error) {
+      console.error("[broken-sites]", error?.message ?? error);
+      brokenSitesCache = { at: Date.now(), value: brokenSitesCache?.value ?? {} };
+    }
   }
-
-  res.send(results);
+  res.set("Cache-Control", "public, max-age=300");
+  res.status(200).send(brokenSitesCache.value);
 });
 
-// Downloads an extension package from the Chrome Web Store so the client can
-// install it (the store doesn't send CORS headers, so the browser can't).
+// Address-bar suggestions fire per keystroke, so they're cached here and in the browser.
+const suggestionCache = ttlCache(10 * 60 * 1000, 5000);
+const SUGGEST_SOURCES = {
+  duckduckgo: {
+    url: (q) => `https://duckduckgo.com/ac/?q=${q}&type=list`,
+    pick: (body) => (Array.isArray(body?.[1]) ? body[1] : Array.isArray(body) ? body.map((r) => r?.phrase) : []),
+  },
+  google: {
+    url: (q) => `https://suggestqueries.google.com/complete/search?client=firefox&q=${q}`,
+    pick: (body) => body?.[1] ?? [],
+  },
+  yandex: {
+    url: (q) => `https://suggest.yandex.com/suggest?part=${q}`,
+    pick: (body) => body?.[1] ?? [],
+  },
+};
+app.get("/v1/api/search-suggestions", async (req, res) => {
+  const engine = String(req.headers.engine ?? "google");
+  const source = SUGGEST_SOURCES[engine];
+  if (!source) return res.status(400).send("How?");
+  const text = String(req.query.query ?? "").trim().slice(0, 200);
+  res.set("Vary", "engine");
+  if (!text) return res.json([]);
+
+  const key = `${engine}|${text.toLowerCase()}`;
+  let results = suggestionCache.get(key);
+  if (!results) {
+    try {
+      const body = await fetchWithTimeout(source.url(encodeURIComponent(text)), {}, 3000).then((r) => r.json());
+      results = source
+        .pick(body)
+        .filter((entry) => typeof entry === "string")
+        .slice(0, 10);
+      suggestionCache.set(key, results);
+    } catch {
+      // Suggestions are a nicety: a slow or failing upstream means none, not a 500.
+      return res.json([]);
+    }
+  }
+  res.set("Cache-Control", "private, max-age=300");
+  res.json(results);
+});
+
+// Fetches an extension package from the Chrome Web Store (no CORS headers, so the browser can't).
 const CRX_MAX_BYTES = 64 * 1024 * 1024;
 app.get("/v1/api/crx/:id", async (req, res) => {
   const id = req.params.id;
@@ -157,53 +282,104 @@ app.get("/v1/api/crx/:id", async (req, res) => {
     return res.status(400).json({ error: "Not a Chrome Web Store extension ID" });
   }
   try {
-    const upstream = await fetch(
+    const upstream = await fetchWithTimeout(
       `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=138.0&acceptformat=crx2,crx3&x=id%3D${id}%26uc`,
+      {},
+      30000,
     );
     if (!upstream.ok) {
       return res
         .status(upstream.status === 204 ? 404 : 502)
         .json({ error: "The Chrome Web Store has no package for that ID" });
     }
-    const body = Buffer.from(await upstream.arrayBuffer());
-    if (body.length === 0) {
-      return res
-        .status(404)
-        .json({ error: "The Chrome Web Store has no package for that ID" });
+    const length = upstream.headers.get("content-length");
+    if (!upstream.body || length === "0") {
+      return res.status(404).json({ error: "The Chrome Web Store has no package for that ID" });
     }
-    if (body.length > CRX_MAX_BYTES) {
+    if (Number(length) > CRX_MAX_BYTES) {
+      await upstream.body.cancel().catch(() => {});
       return res.status(413).json({ error: "Extension package is too large" });
     }
+    // Streamed, not buffered, so many simultaneous installs don't eat memory.
     res.set("Content-Type", "application/x-chrome-extension");
     res.set("Cache-Control", "public, max-age=3600");
-    res.send(body);
+    if (length) res.set("Content-Length", length);
+    let sent = 0;
+    const body = Readable.fromWeb(upstream.body);
+    body.on("data", (chunk) => {
+      if ((sent += chunk.length) > CRX_MAX_BYTES) body.destroy(new Error("package too large"));
+    });
+    body.on("error", () => res.destroy());
+    res.on("close", () => body.destroy());
+    body.pipe(res);
   } catch (error) {
     console.error("[crx]", error);
+    if (res.headersSent) return res.destroy();
+    res.status(502).json({ error: "Could not reach the Chrome Web Store" });
+  }
+});
+
+// Live Web Store metadata (name, icon, description), scraped from the public page and cached.
+const EXT_META_TTL = 6 * 60 * 60 * 1000; // 6h
+const extMetaCache = ttlCache(EXT_META_TTL, 5000); // id -> data
+app.get("/v1/api/ext-meta/:id", async (req, res) => {
+  const id = req.params.id;
+  if (!/^[a-p]{32}$/.test(id)) return res.status(400).json({ error: "Bad extension ID" });
+
+  const hit = extMetaCache.get(id);
+  if (hit === null) return res.status(404).json({ error: "Not found in the Web Store" });
+  if (hit) {
+    res.set("Cache-Control", "public, max-age=21600");
+    return res.json(hit);
+  }
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const page = await fetch(`https://chromewebstore.google.com/detail/${id}`, {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; ShadowStore/1.0)", "Accept-Language": "en" },
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timer));
+    if (page.status === 404) extMetaCache.set(id, null); // so made-up IDs don't each cost a scrape
+    if (!page.ok) return res.status(page.status === 404 ? 404 : 502).json({ error: "Not found in the Web Store" });
+
+    const $ = cheerio.load(await page.text());
+    const pick = (sel, attr) => $(sel).attr(attr)?.trim() || "";
+    const metaName = pick('meta[property="og:title"]', "content").replace(/\s*-\s*Chrome Web Store\s*$/i, "");
+    const data = {
+      id,
+      name: metaName || null,
+      icon: pick('meta[property="og:image"]', "content") || null,
+      description: pick('meta[property="og:description"]', "content") || null,
+      url: pick('meta[property="og:url"]', "content") || `https://chromewebstore.google.com/detail/${id}`,
+    };
+    if (!data.name && !data.icon) return res.status(502).json({ error: "Could not parse store page" });
+    // Removed items redirect to the store home with generic tags. Treat as not found.
+    if (data.name === "Chrome Web Store" || /chromewebstore\.google\.com\/?$/.test(data.url)) {
+      extMetaCache.set(id, null);
+      return res.status(404).json({ error: "Not found in the Web Store" });
+    }
+    extMetaCache.set(id, data);
+    res.set("Cache-Control", "public, max-age=21600");
+    res.json(data);
+  } catch (error) {
+    console.error("[ext-meta]", error?.name || error);
     res.status(502).json({ error: "Could not reach the Chrome Web Store" });
   }
 });
 
 // AI STUFF
 
-app.use(cookieParser());
+// Models the AI page offers. Anything else would let a script pick the priciest one on our key.
+const AI_MODELS = new Set(["shuttleai/auto", "openai/gpt-5.2", "google/gemini-3-flash-preview"]);
+const AI_ROLES = new Set(["system", "user", "assistant"]);
+if (!process.env.CSRF_SECRET) console.warn("[ai] CSRF_SECRET is not set: using a random one, so AI page tokens break on restart and differ between workers");
+const csrfSecret = process.env.CSRF_SECRET || randomBytes(32).toString("hex");
 
-app.use(
-  session({
-    secret: process.env.SESSION_SECRET || "putyoursecretkeyhere",
-    resave: false,
-    saveUninitialized: true,
-    cookie: {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "strict",
-      maxAge: 1000 * 60 * 30,
-    },
-  }),
-);
-
+// Stateless: the CSRF cookie + header pair proves the caller loaded the AI page.
 const { generateToken, validateRequest } = doubleCsrf({
-  getSecret: () => process.env.CSRF_SECRET || "your-secret-key",
-  cookieName: undefined,
+  getSecret: () => csrfSecret,
+  cookieName: "_ai_csrf",
+  cookieOptions: { sameSite: "strict", secure: process.env.NODE_ENV === "production" },
   size: 64,
   getTokenFromRequest: (req) => req.headers["x-csrf-token"],
 });
@@ -221,31 +397,28 @@ const csrfProtection = (req, res, next) => {
   }
 };
 
-function requireSession(req, res, next) {
-  if (req.session?.hasSession) return next();
-  res.status(401).json({ error: "Missing or invalid session" });
-}
-
 // Route to get CSRF token
-app.get("/csrf-token", (req, res) => {
-  req.session.hasSession = true;
+app.get("/csrf-token", cookieParser(), (req, res) => {
   res.json({ csrfToken: generateToken(req, res) });
 });
 
-app.post("/ask", express.json({ limit: "12mb" }), requireSession, csrfProtection, async (req, res) => {
-  const { messages, model } = req.body;
+// Screenshots are sent inline (a 1280px JPEG is well under 2 MB as base64).
+app.post("/ask", rateLimit(20, "Too many AI requests; wait a minute."), cookieParser(), csrfProtection, express.json({ limit: "2mb" }), async (req, res) => {
+  const { messages, model } = req.body ?? {};
 
-  if (!Array.isArray(messages)) {
+  if (
+    !Array.isArray(messages) || messages.length === 0 || messages.length > 60 ||
+    !messages.every((m) => AI_ROLES.has(m?.role) && (typeof m.content === "string" || Array.isArray(m.content)))
+  ) {
     return res
       .status(400)
       .json({ error: "msgs need to be in an array format." });
   }
 
-  const requestedModel =
-    typeof model === "string" && model.trim() ? model.trim() : "shuttleai/auto";
+  const requestedModel = AI_MODELS.has(model) ? model : "shuttleai/auto";
 
   try {
-    const response = await fetch(
+    const response = await fetchWithTimeout(
       "https://api.shuttleai.com/v1/chat/completions",
       {
         method: "POST",
@@ -258,6 +431,7 @@ app.post("/ask", express.json({ limit: "12mb" }), requireSession, csrfProtection
           messages,
         }),
       },
+      120000,
     );
 
     const data = await response.json();
@@ -283,20 +457,34 @@ app.post("/ask", express.json({ limit: "12mb" }), requireSession, csrfProtection
   }
 });
 
+// The list changes about weekly; scrape it once a day, not once per visitor.
+let userAgentsCache = null;
 app.get("/v1/api/user-agents", async (req, res) => {
-  let text = await fetch("https://useragents.me/");
-  text = await text.text();
-  const $ = cheerio.load(text);
-  res.send(
-    $("#most-common-desktop-useragents-json-csv > div:eq(0) > textarea").val(),
-  );
+  if (!userAgentsCache || Date.now() - userAgentsCache.at > 24 * 60 * 60 * 1000) {
+    try {
+      const page = await fetchWithTimeout("https://useragents.me/", {}, 8000).then((r) => r.text());
+      const $ = cheerio.load(page);
+      const value = $("#most-common-desktop-useragents-json-csv > div:eq(0) > textarea").val();
+      if (!value) throw new Error("list not found in the page");
+      userAgentsCache = { at: Date.now(), value };
+    } catch (error) {
+      console.error("[user-agents]", error?.message ?? error);
+      if (!userAgentsCache) return res.status(502).send("[]");
+    }
+  }
+  res.set("Cache-Control", "public, max-age=3600");
+  res.send(userAgentsCache.value);
 });
 
 app.use((req, res) => {
+  const page = obfuscation?.page("/404.html", req.hostname);
+  if (page) return res.status(404).type("html").send(page);
   res.status(404);
   res.sendFile(join(publicPath, "404.html"));
 });
 
+// Block port 25 so the server's IP doesn't get blacklisted for spam. Everything else stays open.
+wisp.options.port_blacklist = [25];
 // Local development only: lets the proxy reach localhost / LAN targets.
 if (process.env.WISP_ALLOW_PRIVATE === "1") {
   wisp.options.allow_loopback_ips = true;
@@ -304,7 +492,9 @@ if (process.env.WISP_ALLOW_PRIVATE === "1") {
 }
 
 server.on("upgrade", (req, socket, head) => {
-  if (req.url.endsWith("/wisp/")) wisp.routeRequest(req, socket, head);
+  // The Host header without its port (also for [ipv6]:port).
+  const wispPath = obfuscation?.wispPath(req.headers.host?.replace(/:\d+$/, "")) ?? "/wisp/";
+  if (req.url.endsWith(wispPath)) wisp.routeRequest(req, socket, head);
   else socket.end();
 });
 
