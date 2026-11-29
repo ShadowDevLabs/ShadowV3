@@ -383,15 +383,23 @@ export class Downloads {
     this.cancel(item);
     const at = this.items.indexOf(item);
     if (at !== -1) this.items.splice(at, 1);
-    if (item.objectUrl) URL.revokeObjectURL(item.objectUrl);
-    if (item.stored) blobStore("readwrite", (s) => s.delete(item.id)).catch(() => {});
+    this.releaseFile(item);
     this.changed();
   }
 
-  clear() {
-    for (const item of [...this.items]) {
-      if (item.state !== "progress") this.remove(item);
-    }
+  releaseFile(item) {
+    if (item.objectUrl) URL.revokeObjectURL(item.objectUrl);
+    if (item.stored) blobStore("readwrite", (s) => s.delete(item.id)).catch(() => {});
+  }
+
+  clear(entries = this.items) {
+    const selected = new Set(entries);
+    this.items = this.items.filter(item => {
+      if (item.state === "progress" || !selected.has(item)) return true;
+      this.releaseFile(item);
+      return false;
+    });
+    this.changed();
   }
 
   // ---------------------------------------------------------------- UI

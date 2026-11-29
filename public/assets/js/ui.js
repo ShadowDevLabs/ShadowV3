@@ -549,6 +549,15 @@ export async function confirmDialog(title, message, { confirm = "OK", danger = f
   return (await dialog({ title, message, confirm, danger })) !== null;
 }
 
+/** Use the shell's dialog when this internal page is framed, or the local dialog on its own. */
+export function confirmRemoval(title, message, confirm) {
+  let ask = confirmDialog;
+  try {
+    ask = window.top.shadowUI?.confirmDialog ?? confirmDialog;
+  } catch {}
+  return ask(title, message, { confirm, danger: true });
+}
+
 /** Single text field; resolves with the string, or null when cancelled. */
 export async function promptDialog(title, { label, value = "", placeholder, confirm = "Save" } = {}) {
   const result = await dialog({ title, confirm, fields: [{ name: "value", label, value, placeholder }] });

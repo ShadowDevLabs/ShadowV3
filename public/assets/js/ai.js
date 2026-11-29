@@ -1,5 +1,7 @@
 import { renderMarkdown } from "/dist/markdown.js";
 
+import { confirmRemoval } from "/assets/js/ui.js";
+
 const textarea = document.querySelector(".input-container textarea");
 const sendBtn = document.querySelector(".send-btn");
 const messagesContainer = document.querySelector(".messages");
@@ -119,15 +121,20 @@ function renderChatList() {
 
     const title = document.createElement("p");
     title.className = "chat-item-title";
-    title.textContent = compactTitle(session.title);
+    const chatTitle = compactTitle(session.title);
+    title.textContent = chatTitle;
 
     const del = document.createElement("button");
     del.className = "chat-item-delete";
     del.type = "button";
-    del.textContent = "x";
-    del.addEventListener("click", (event) => {
+    del.textContent = "×";
+    del.setAttribute("aria-label", `Delete chat: ${chatTitle}`);
+    del.addEventListener("click", async (event) => {
       event.stopPropagation();
-      deleteSession(session.id);
+      if (await confirmRemoval("Delete chat?", `Remove “${chatTitle}” and its messages from this device?`, "Delete chat")) {
+        deleteSession(session.id);
+        newChatBtn.focus();
+      }
     });
 
     top.appendChild(title);

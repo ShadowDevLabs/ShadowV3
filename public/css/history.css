@@ -160,7 +160,12 @@ body {
   transition: background-color 0.15s var(--ease), border-color 0.15s var(--ease), color 0.15s var(--ease);
 }
 
-.deleteBtn:hover {
+.deleteBtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.deleteBtn:hover:enabled {
   background: var(--surface-hover);
 }
 
