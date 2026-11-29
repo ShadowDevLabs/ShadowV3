@@ -19,6 +19,7 @@ import { rateLimit } from "./src/server/ratelimit.js";
 import { patchRuntime, PATCHES as RUNTIME_PATCHES } from "./src/server/runtime-patches.mjs";
 import { readFileSync } from "node:fs";
 import { installDev } from "./src/server/dev.mjs";
+import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 
 import dotenv from "dotenv";
@@ -99,20 +100,36 @@ app.use((req, res, next) => {
   }
   next();
 });
-// Shared WebAssembly memory requires isolation on the shell as well as its player iframe.
-if (process.env.SHADOW_WEBCLIENT_DIR) {
-  const engineDir = resolve(process.env.SHADOW_WEBCLIENT_DIR);
-  const probeDir = fileURLToPath(new URL("./prototype/webclient/", import.meta.url));
-  app.use((req, res, next) => {
+// Isolate only player windows. Ordinary Shadow browsing keeps its existing embed policy.
+const probeDir = fileURLToPath(new URL("./prototype/webclient/", import.meta.url));
+const engineRoot = "https://setup.rbxcdn.com/webclient/version-1ef59424f70d4932-RobloxWebClient/";
+app.use((req, res, next) => {
+  if ((req.path === "/" && (req.query.player === "roblox" || req.query.url === "shadow://roblox")) ||
+      req.path === "/pages/roblox.html" || req.path.startsWith("/webclient/")) {
     res.set("Cross-Origin-Opener-Policy", "same-origin");
     res.set("Cross-Origin-Embedder-Policy", "credentialless");
-    next();
-  });
-  app.get("/pages/roblox.html", (_req, res) => res.sendFile(join(probeDir, "index.html")));
-  app.get("/webclient/boot.js", (_req, res) => res.sendFile(join(probeDir, "boot.js")));
-  for (const name of ["WebClient.js", "WebClient.wasm", "WebClient.fsindex.txt"]) {
-    app.get("/webclient/" + name, (_req, res) => res.sendFile(join(engineDir, name)));
   }
+  next();
+});
+app.get("/pages/roblox.html", (_req, res) => res.sendFile(join(probeDir, "index.html")));
+app.get("/webclient/boot.js", (_req, res) => res.sendFile(join(probeDir, "boot.js")));
+for (const name of ["WebClient.js", "WebClient.wasm", "WebClient.fsindex.txt"]) {
+  app.get("/webclient/" + name, async (req, res) => {
+    if (process.env.SHADOW_WEBCLIENT_DIR) return res.sendFile(join(resolve(process.env.SHADOW_WEBCLIENT_DIR), name));
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 120000);
+    res.on("close", () => { clearTimeout(timeout); controller.abort(); });
+    try {
+      const asset = await fetch(engineRoot + name, { method: req.method, signal: controller.signal });
+      if (!asset.ok) { await asset.body?.cancel(); return res.sendStatus(502); }
+      res.type(name.split(".").pop()).set("Cache-Control", "public, max-age=86400");
+      if (!asset.body) return res.end();
+      await pipeline(Readable.fromWeb(asset.body), res);
+    } catch {
+      if (!res.headersSent && !res.destroyed) res.sendStatus(502);
+      else res.destroy();
+    }
+  });
 }
 // Proxy runtime, served from node_modules.
 //   /scramjet/    rewriter + client

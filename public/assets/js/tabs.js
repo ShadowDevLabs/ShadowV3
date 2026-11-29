@@ -2036,6 +2036,7 @@ class Tab {
   moreMenuItems() {
     const pwa = window.shadowPwa;
     return [
+      { label: "Roblox Web Play", onclick: () => this.createTab("shadow://roblox") },
       { label: "Store", onclick: () => this.createTab("shadow://store") },
       { label: "AI", onclick: () => this.createTab("shadow://ai") },
       { label: "Chat", onclick: () => toast("Coming in Shadow 3.1.1", { timeout: 2500 }) },

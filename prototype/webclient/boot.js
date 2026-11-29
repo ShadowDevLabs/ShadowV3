@@ -48,6 +48,10 @@ async function checkEngine() {
 
 const check = document.getElementById("check");
 check.addEventListener("click", () => {
+  if (!crossOriginIsolated && parent !== window) {
+    window.open("/?player=roblox&url=shadow%3A%2F%2Froblox&check=1", "_blank", "noopener");
+    return;
+  }
   check.disabled = true;
   document.getElementById("status").textContent = "Initializing engine…";
   checkEngine();
@@ -56,11 +60,13 @@ check.addEventListener("click", () => {
 if (parent !== window && parent.tabs?.load) {
   const form = document.querySelector("form");
   form.hidden = false;
+  if (crossOriginIsolated && new URLSearchParams(parent.location.search).get("check") === "1") check.click();
   form.addEventListener("submit", event => {
     event.preventDefault();
     const url = new URL("https://play.roblox.com/games/start");
     url.searchParams.set("placeId", form.querySelector("input").value);
-    parent.tabs.load(url.href);
+    if (crossOriginIsolated) parent.tabs.load(url.href);
+    else window.open("/?player=roblox&url=" + encodeURIComponent(url.href), "_blank", "noopener");
   });
 } else {
   check.click();
