@@ -1,3 +1,6 @@
+import { RobloxBridge } from "/assets/js/roblox.js";
+import { directFetch } from "/assets/js/direct-cdn.js";
+import { installWebTransport } from "/assets/js/webtransport-shim.js";
 import { HistoryHelper } from "/assets/js/history_helper.js";
 import { SettingsManager } from "/assets/js/settings_manager.js";
 import { ExtensionUI } from "/assets/js/extension_ui.js";
@@ -181,7 +184,7 @@ const isLocalPath = (url) => /^\/[^/\\]/.test(url) || url.startsWith(`blob:${loc
 // Pages that talk to the extension runtime, so they need the proxy booted first.
 const needsProxy = (url) => /^shadow:\/\/(extensions|store)\b/.test(url);
 const internalPath = (url) => `/pages/${url.slice("shadow://".length)}.html`;
-const internalIcon = (url) => url === "shadow://roblox" ? "/assets/imgs/icons/pages/books.png" :
+const internalIcon = (url) =>
   `/assets/imgs/icons/pages/${url.slice("shadow://".length).split("/")[0]}.png`;
 
 function hostnameOf(url) {
@@ -226,6 +229,7 @@ class Tab {
     this.settings = new SettingsManager();
     this.siteSettings = new SiteSettings(this.settings);
     this.downloads = new Downloads(this);
+    this.roblox = new RobloxBridge(this); // shadow://roblox (roblox.js)
     this.workspaces = new Workspaces(this);
     /** Split view: {left, right} tab objects while two tabs share the window, else null. */
     this.split = null;
@@ -302,13 +306,14 @@ class Tab {
     this.searchSuggestions = await this.settings.get("search-suggestions");
     this.searchEngine = await this.settings.get("search-engine");
     await this.settings.default("panic-url", "https://classroom.google.com");
-    const [userAgent, panicKey, forceDark, maskText, autoSave, verticalTabs] = await Promise.all([
+    const [userAgent, panicKey, forceDark, maskText, autoSave, verticalTabs, webTransport] = await Promise.all([
       this.settings.get("user-agent"),
       this.settings.get("panic-key"),
       this.settings.get("force-dark"),
       this.settings.get("mask-text"),
       this.settings.get("downloads-autosave"),
       this.settings.get("vertical-tabs"),
+      this.settings.get("webtransport-mode"),
       this.siteSettings.ready,
     ]);
     this.userAgent = userAgent || null;
@@ -316,6 +321,7 @@ class Tab {
     this.panicUrl = (await this.settings.get("panic-url")) || "https://www.google.com";
     this.forceDark = !!forceDark;
     this.maskText = maskText !== false;
+    this.webTransportMode = ["auto", "direct", "relay"].includes(webTransport) ? webTransport : "auto";
     this.downloads.autoSave = autoSave !== false;
     this.setVerticalTabs(!!verticalTabs, false);
 
@@ -476,6 +482,7 @@ class Tab {
       new ShadowPlugin({
         onDocument: (ctx) => this.onDocument(tab, ctx),
         getUserAgent: () => this.siteSettings.userAgentFor(this.hostFor(tab)) ?? this.userAgent,
+        directFetch, // big public CDN files straight from the browser when it can reach them (direct-cdn.js)
         onNavigationResponse: (info) => this.onNavigationResponse(tab, info),
         onResponse: (info) => this.onProxyResponse(tab, info),
       }),
@@ -1143,6 +1150,18 @@ class Tab {
       } catch (e) {
         console.warn("[shadow] text masking failed", e);
       }
+    }
+
+    // WebTransport (games, live apps): the browser's own connection when it can reach the host,
+    // Shadow's relay when the network blocks it. Before the page's own scripts run.
+    try {
+      installWebTransport(win, {
+        mode: this.webTransportMode,
+        relayUrl: defaultWisp + "wt",
+        onStatus: (via) => (tab.transportVia = via),
+      });
+    } catch (e) {
+      console.warn("[shadow] WebTransport setup failed", e);
     }
 
     win.addEventListener(
@@ -1919,6 +1938,11 @@ class Tab {
       case "mask-text": // pages loaded from now on
         this.maskText = (await this.settings.get(key)) !== false;
         break;
+      case "webtransport-mode": { // pages loaded from now on
+        const mode = await this.settings.get(key);
+        this.webTransportMode = ["auto", "direct", "relay"].includes(mode) ? mode : "auto";
+        break;
+      }
       case "vertical-tabs":
         this.setVerticalTabs(!!(await this.settings.get(key)), false);
         break;
@@ -2037,7 +2061,7 @@ class Tab {
   moreMenuItems() {
     const pwa = window.shadowPwa;
     return [
-      { label: "Roblox Web Play", onclick: () => this.createTab("shadow://roblox") },
+      { label: "Roblox", onclick: () => this.createTab("shadow://roblox") },
       { label: "Store", onclick: () => this.createTab("shadow://store") },
       { label: "AI", onclick: () => this.createTab("shadow://ai") },
       { label: "Chat", onclick: () => toast("Coming in Shadow 3.1.1", { timeout: 2500 }) },

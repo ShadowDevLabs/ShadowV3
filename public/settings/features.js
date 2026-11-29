@@ -31,6 +31,13 @@ bindSwitch($("forceDarkSwitch"), "force-dark");
 bindSwitch($("downloadsAutosaveSwitch"), "downloads-autosave", { fallback: true });
 bindSwitch($("maskTextSwitch"), "mask-text", { fallback: true });
 
+// Game connections (WebTransport): auto / relay / direct. tabs.js reads it for pages opened afterwards.
+{
+  const select = $("webTransportMode");
+  settings.get("webtransport-mode").then((mode) => (select.value = ["auto", "relay", "direct"].includes(mode) ? mode : "auto"));
+  select.addEventListener("change", () => settings.set("webtransport-mode", select.value));
+}
+
 // ---------------------------------------------------------------- customizer
 
 const status = $("customizeStatus");

@@ -18,8 +18,6 @@ node prototype/webclient/serve.mjs /path/to/engine-files
 
 Open the printed loopback address in Chromium. This build reports 2,913 indexed assets after initialization. It uses shared WebAssembly memory and starts worker threads. The Node server only serves the three engine files and the two probe files. No npm install or credentials are required.
 
-## Run inside Shadow
+## Run inside Shadow (development only)
 
-Start Shadow normally and open **More → Roblox Web Play** or enter `shadow://roblox`. The server streams the three pinned engine files from the public CDN when requested. Set `SHADOW_WEBCLIENT_DIR` only to use an existing local copy.
-
-The engine check runs inside an isolated Shadow window. Opening a place uses the official Web Play URL through Shadow. Roblox controls sign-in, eligibility, and game admission. A successful engine check does not verify a live game join.
+Set `SHADOW_WEBCLIENT_DIR` to a directory with the three engine files and start Shadow; the probe is at `/webclient/`. Without it the route doesn't exist: Shadow never streams the ~100 MB engine through its server. Players use **shadow://roblox**, which opens Roblox's official web player; its engine downloads straight from Roblox's CDN when the network allows (`public/assets/js/direct-cdn.js`).

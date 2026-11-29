@@ -19,7 +19,7 @@ import { rateLimit } from "./src/server/ratelimit.js";
 import { patchRuntime, PATCHES as RUNTIME_PATCHES } from "./src/server/runtime-patches.mjs";
 import { readFileSync } from "node:fs";
 import { installDev } from "./src/server/dev.mjs";
-import { pipeline } from "node:stream/promises";
+import { createWebTransportRelay } from "./src/server/webtransport-relay.mjs";
 import { Readable } from "node:stream";
 
 import dotenv from "dotenv";
@@ -100,36 +100,29 @@ app.use((req, res, next) => {
   }
   next();
 });
-// Isolate only player windows. Ordinary Shadow browsing keeps its existing embed policy.
-const probeDir = fileURLToPath(new URL("./prototype/webclient/", import.meta.url));
-const engineRoot = "https://setup.rbxcdn.com/webclient/version-1ef59424f70d4932-RobloxWebClient/";
+// Roblox's web player (shadow://roblox → play.roblox.com) needs SharedArrayBuffer, so it gets a
+// cross-origin-isolated window of its own. Ordinary Shadow windows keep their embed policy.
 app.use((req, res, next) => {
-  if ((req.path === "/" && (req.query.player === "roblox" || req.query.url === "shadow://roblox")) ||
-      req.path === "/pages/roblox.html" || req.path.startsWith("/webclient/")) {
+  if (req.path === "/" && req.query.player === "roblox") {
     res.set("Cross-Origin-Opener-Policy", "same-origin");
     res.set("Cross-Origin-Embedder-Policy", "credentialless");
   }
   next();
 });
-app.get("/pages/roblox.html", (_req, res) => res.sendFile(join(probeDir, "index.html")));
-app.get("/webclient/boot.js", (_req, res) => res.sendFile(join(probeDir, "boot.js")));
-for (const name of ["WebClient.js", "WebClient.wasm", "WebClient.fsindex.txt"]) {
-  app.get("/webclient/" + name, async (req, res) => {
-    if (process.env.SHADOW_WEBCLIENT_DIR) return res.sendFile(join(resolve(process.env.SHADOW_WEBCLIENT_DIR), name));
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 120000);
-    res.on("close", () => { clearTimeout(timeout); controller.abort(); });
-    try {
-      const asset = await fetch(engineRoot + name, { method: req.method, signal: controller.signal });
-      if (!asset.ok) { await asset.body?.cancel(); return res.sendStatus(502); }
-      res.type(name.split(".").pop()).set("Cache-Control", "public, max-age=86400");
-      if (!asset.body) return res.end();
-      await pipeline(Readable.fromWeb(asset.body), res);
-    } catch {
-      if (!res.headersSent && !res.destroyed) res.sendStatus(502);
-      else res.destroy();
-    }
+// Local engine probe (prototype/webclient), for development only: never streams the ~100 MB engine
+// through the server. Players download it straight from Roblox's CDN (public/assets/js/direct-cdn.js).
+if (process.env.SHADOW_WEBCLIENT_DIR) {
+  const probeDir = fileURLToPath(new URL("./prototype/webclient/", import.meta.url));
+  app.use("/webclient/", (req, res, next) => {
+    res.set("Cross-Origin-Opener-Policy", "same-origin");
+    res.set("Cross-Origin-Embedder-Policy", "credentialless");
+    next();
   });
+  app.get("/webclient/", (_req, res) => res.sendFile(join(probeDir, "index.html")));
+  app.get("/webclient/boot.js", (_req, res) => res.sendFile(join(probeDir, "boot.js")));
+  for (const name of ["WebClient.js", "WebClient.wasm", "WebClient.fsindex.txt"]) {
+    app.get("/webclient/" + name, (_req, res) => res.sendFile(join(resolve(process.env.SHADOW_WEBCLIENT_DIR), name)));
+  }
 }
 // Proxy runtime, served from node_modules.
 //   /scramjet/    rewriter + client
@@ -526,10 +519,25 @@ if (process.env.WISP_ALLOW_PRIVATE === "1") {
   wisp.options.allow_private_ips = true;
 }
 
+// WebTransport for proxied pages whose network blocks the real host (public/assets/js/webtransport-shim.js).
+// The same client-IP rule as Express's: Caddy's X-Forwarded-For, trusted only from loopback.
+const relayWebTransport = createWebTransportRelay({
+  allowPrivate: process.env.WISP_ALLOW_PRIVATE === "1",
+  perIp: Number(process.env.SHADOW_WT_PER_IP) || 4,
+  max: Number(process.env.SHADOW_WT_MAX) || 2000,
+  ipOf: (req) => {
+    const peer = req.socket.remoteAddress ?? "";
+    const loopback = peer === "::1" || peer.startsWith("127.") || peer === "::ffff:127.0.0.1";
+    return (loopback && req.headers["x-forwarded-for"]?.split(",").pop().trim()) || peer;
+  },
+});
+
 server.on("upgrade", (req, socket, head) => {
   // The Host header without its port (also for [ipv6]:port).
   const wispPath = obfuscation?.wispPath(req.headers.host?.replace(/:\d+$/, "")) ?? "/wisp/";
-  if (req.url.endsWith(wispPath)) wisp.routeRequest(req, socket, head);
+  const path = req.url.split("?")[0];
+  if (path.endsWith(wispPath + "wt")) relayWebTransport(req, socket, head);
+  else if (req.url.endsWith(wispPath)) wisp.routeRequest(req, socket, head);
   else socket.end();
 });
 

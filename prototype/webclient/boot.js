@@ -49,7 +49,7 @@ async function checkEngine() {
 const check = document.getElementById("check");
 check.addEventListener("click", () => {
   if (!crossOriginIsolated && parent !== window) {
-    window.open("/?player=roblox&url=shadow%3A%2F%2Froblox&check=1", "_blank", "noopener");
+    window.open("/webclient/", "_blank", "noopener");
     return;
   }
   check.disabled = true;

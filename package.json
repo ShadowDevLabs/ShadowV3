@@ -54,5 +54,9 @@
   "allowScripts": {
     "bufferutil@4.2.0": true,
     "esbuild@0.25.12": true
+  },
+  "optionalDependencies": {
+    "@fails-components/webtransport": "^1.6.12",
+    "@fails-components/webtransport-transport-http3-quiche": "^1.6.12"
   }
 }
