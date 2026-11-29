@@ -1228,6 +1228,15 @@ class Tab {
           },
           true,
         );
+        // Our page menu here too, as on proxied pages. The browser's own menu over the shell eats
+        // the click that dismisses it, so the next click (often on ⋮) did nothing. Bubble phase:
+        // a page's own right-click menu (shortcuts on the new tab page) calls preventDefault first.
+        win.addEventListener("contextmenu", (e) => {
+          if (e.defaultPrevented || e.shiftKey) return;
+          e.preventDefault();
+          this.focusPane(tab);
+          showPageMenu(this, tab, win, e);
+        });
       }
       // Shadow's own pages and the games they embed don't go through Scramjet,
       // so there's no earlier moment to hook their audio than this.
@@ -1919,7 +1928,6 @@ class Tab {
       [
         { label: "New tab", icon: ICON.newTab, shortcut: "Alt+T", onclick: () => this.createTab("shadow://new") },
         { label: "New private tab", icon: ICON.private, shortcut: "Alt+Shift+N", onclick: () => this.createTab("shadow://new", undefined, { private: true }) },
-        { label: "Reopen closed tab", icon: ICON.reopen, shortcut: "Alt+Shift+T", disabled: this.closedTabs.length === 0, onclick: () => this.reopenClosedTab() },
         { separator: true },
         { label: bookmarks?.isBookmarked() ? "Remove bookmark" : "Bookmark this page", icon: ICON.bookmark, onclick: () => bookmarks?.toggleCurrent() },
         { label: "Downloads", icon: ICON.downloads, shortcut: "Alt+J", onclick: () => this.downloads.togglePanel(true) },
@@ -1954,6 +1962,8 @@ class Tab {
     const closed = this.closedTabs.slice(-8).reverse();
     return [
       { label: "Show full history", icon: ICON.history, onclick: () => this.createTab("shadow://history") },
+      // Here rather than in the main menu, which ran past the bottom of short (and zoomed) windows.
+      { label: "Reopen closed tab", icon: ICON.reopen, shortcut: "Alt+Shift+T", disabled: this.closedTabs.length === 0, onclick: () => this.reopenClosedTab() },
       { separator: true },
       { header: true, label: "Recently closed" },
       ...(closed.length
@@ -2161,6 +2171,15 @@ menuButton?.addEventListener("keydown", (e) => {
 });
 document.addEventListener("click", (e) => {
   if (e.target !== searchInput) tabs.hideSuggestions();
+});
+// No browser context menu over the shell's own chrome (toolbar, tab strip, empty bar space): like
+// Chrome's UI, and dismissing that menu swallows the next click. Text fields keep it for paste,
+// Shift+right-click keeps it anywhere, and elements with their own menu call preventDefault first.
+document.addEventListener("contextmenu", (e) => {
+  if (e.defaultPrevented || e.shiftKey) return;
+  const t = e.target;
+  if (t?.isContentEditable || t?.closest?.("input, textarea, [contenteditable]")) return;
+  e.preventDefault();
 });
 window.addEventListener("message", (message) => {
   if (message.data === "hide-suggestions") tabs.hideSuggestions();

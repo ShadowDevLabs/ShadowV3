@@ -142,7 +142,22 @@ class BookmarksManager {
   render() {
     const bar = this.container;
     bar.textContent = "";
-    bar.classList.toggle("hidden", !this.visible || this.list.length === 0);
+    // Shown whenever it's switched on, empty or not, as in Chrome: it used to vanish with no
+    // bookmarks, so turning it on in settings looked like it did nothing.
+    bar.classList.toggle("hidden", !this.visible);
+    if (this.list.length === 0) {
+      bar.append(
+        h(
+          "button",
+          { type: "button", class: "bookmarks-empty", title: "Bookmark this page", onclick: () => this.toggleCurrent(true) },
+          svgIcon("m354-287 126-76 126 77-33-144 111-96-146-13-58-136-58 135-146 13 111 97-33 143ZM233-120l65-281L80-590l288-25 112-265 112 265 288 25-218 189 65 281-247-149-247 149Z", 16),
+          h("span", {}, "For quick access, bookmark pages with the star in the address bar"),
+        ),
+      );
+      this.overflow = null;
+      this.updateStar();
+      return;
+    }
     this.list.forEach((bookmark, index) => {
       const el = h(
         "div",

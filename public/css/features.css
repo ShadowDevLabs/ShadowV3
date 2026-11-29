@@ -953,3 +953,32 @@ body.offline #header::after {
     display: none;
   }
 }
+
+/* The empty bookmarks bar: a hint that is also a button (bookmarks the page you're on). */
+.bookmarks-empty {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 8px;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-sm);
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.bookmarks-empty:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.bookmarks-empty svg {
+  flex: 0 0 auto;
+  fill: currentColor;
+}
