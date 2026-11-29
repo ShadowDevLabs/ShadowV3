@@ -490,6 +490,23 @@ body.vertical-tabs .tab.grouped {
   border-top: 1px solid var(--line-strong);
 }
 
+/* Short windows (a 1366x768 laptop at 125% zoom is 500px tall): tighter rows, so the toolbar
+   menu still fits under the toolbar instead of running to the bottom edge and scrolling. */
+@media (max-height: 640px) {
+  .shadow-menu {
+    padding: 4px;
+  }
+
+  .shadow-menu-item,
+  .shadow-menu-row {
+    min-height: 27px;
+  }
+
+  .shadow-menu-separator {
+    margin: 3px -4px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .shadow-menu {
     animation: none;
