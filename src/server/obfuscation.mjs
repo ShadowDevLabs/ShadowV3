@@ -2,7 +2,7 @@
 // Everything derives from one seed (SHADOW_UI_SEED, random per start if unset).
 //
 //   1. DOM renaming: ids/classes get random names; CSS/JS is minified onto random paths.
-//   2. Cloak (SHADOW_CLOAK): title, meta, favicon, language and loading brand mimic another site.
+//   2. Cloak (SHADOW_CLOAK): title, meta, favicon and language mimic another site.
 //   3. Proxy URLs: /v1/api/config hands out a per-deploy codec key and prefix (see tabs.js).
 //   4. Font cipher (fontcipher.mjs): text is stored as Coptic letters that seeded fonts draw as real ones.
 //
@@ -54,7 +54,7 @@ export function resolveCloak(choice, seed) {
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
 /**
- * Replaces the CLOAK block, <html lang> and the "ShadowV3" brand. The markers never reach the browser.
+ * Replaces the CLOAK block and <html lang>. The markers never reach the browser.
  */
 export function applyCloak(html, cloak) {
   const markers = /[ \t]*<!--CLOAK:START-->\n?([\s\S]*?)[ \t]*<!--CLOAK:END-->\n?/;
@@ -70,8 +70,7 @@ export function applyCloak(html, cloak) {
 `;
   return html
     .replace(markers, () => block)
-    .replace(/<html lang="[^"]*"/, () => `<html lang="${escapeHtml(cloak.lang ?? "en")}"`)
-    .replaceAll("ShadowV3", () => escapeHtml(cloak.siteName));
+    .replace(/<html lang="[^"]*"/, () => `<html lang="${escapeHtml(cloak.lang ?? "en")}"`);
 }
 
 /** The proxy prefix and codec key the page builds its codec from (served at /v1/api/config). */

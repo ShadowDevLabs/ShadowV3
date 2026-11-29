@@ -12,7 +12,7 @@ It does six things:
 |---|---|
 | Random DOM names | Every id and class in the shell gets a random 5–9 character name, the same in every file |
 | Random, minified assets | Every CSS/JS file loads from a random path (`/upb5f/k2q521cu3k.js` instead of `/assets/js/tabs.js`), minified; inline `<script>`/`<style>` are minified and HTML comments removed |
-| Cloak | The shell's `<title>`, meta tags, favicon, `<html lang>` and the `ShadowV3` loading text come from another site |
+| Cloak | The shell's `<title>`, meta tags, favicon and `<html lang>` come from another site |
 | Font cipher | The pages' text is served as gibberish (`Tuoh Oporqvb`) that a per-deploy font draws as the real text (`Khan Academy`) |
 | Proxy URLs | Proxied pages live under a random prefix (`/i7qu2c/…` instead of `/~/s/…`) and use a per-deploy codec |
 | Proxy runtime | Scramjet, its controller, the epoxy and libcurl transports, eruda, our bundles and the Wisp endpoint answer only at random paths, with per-deploy bytes, and the globals they put in proxied pages get random names |
