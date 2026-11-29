@@ -111,7 +111,8 @@ const uvCodec = {
     let out = "";
     for (let i = 0; i < url.length; i++)
       out += i % 2 ? String.fromCharCode(url.charCodeAt(i) ^ 2) : url[i];
-    return encodeURIComponent(out);
+    // Quotes and parentheses can otherwise terminate a rewritten CSS url().
+    return encodeURIComponent(out).replace(/['()]/g, c => "%" + c.charCodeAt(0).toString(16));
   },
   decode: (url) => {
     if (!url) return url;
@@ -129,7 +130,7 @@ const proxyConfig = { prefix: "/~/s/", codec: uvCodec };
 function keyedCodec(key) {
   const xor = `for(var k="${key}",o="",i=0;i<s.length;i++)o+=String.fromCharCode(s.charCodeAt(i)^(k.charCodeAt(i%k.length)-48));`;
   return {
-    encode: new Function("u", `if(!u)return u;var s=u;${xor}return encodeURIComponent(o);`),
+    encode: new Function("u", `if(!u)return u;var s=u;${xor}return encodeURIComponent(o).replace(/['()]/g,c=>"%"+c.charCodeAt(0).toString(16));`),
     decode: new Function("u", `if(!u)return u;var p=u.split("?"),s=decodeURIComponent(p[0]);${xor}return p.length>1?o+"?"+p.slice(1).join("?"):o;`),
   };
 }
@@ -180,7 +181,7 @@ const isLocalPath = (url) => /^\/[^/\\]/.test(url) || url.startsWith(`blob:${loc
 // Pages that talk to the extension runtime, so they need the proxy booted first.
 const needsProxy = (url) => /^shadow:\/\/(extensions|store)\b/.test(url);
 const internalPath = (url) => `/pages/${url.slice("shadow://".length)}.html`;
-const internalIcon = (url) =>
+const internalIcon = (url) => url === "shadow://roblox" ? "/assets/imgs/icons/pages/books.png" :
   `/assets/imgs/icons/pages/${url.slice("shadow://".length).split("/")[0]}.png`;
 
 function hostnameOf(url) {
