@@ -12,6 +12,7 @@
     "dev": "node --watch dev.js 9090",
     "shadow": "node index.js",
     "build": "node scripts/build.mjs",
+    "update-scramjet": "node scripts/update-scramjet.mjs",
     "test": "node --test",
     "postinstall": "node scripts/build.mjs",
     "pretty": "prettier --write \"./**/*.{js,jsx,mjs,cjs,ts,tsx,json,html,css}\""
@@ -24,8 +25,8 @@
   "dependencies": {
     "@mercuryworkshop/epoxy-transport": "^3.0.2",
     "@mercuryworkshop/libcurl-transport": "^2.0.6",
-    "@mercuryworkshop/scramjet": "2.0.67-alpha.2",
-    "@mercuryworkshop/scramjet-controller": "0.0.14",
+    "@mercuryworkshop/scramjet": "file:vendor/scramjet/mercuryworkshop-scramjet-3.0.0-alpha.1.tgz",
+    "@mercuryworkshop/scramjet-controller": "file:vendor/scramjet/mercuryworkshop-scramjet-controller-0.2.0-alpha.1.tgz",
     "@mercuryworkshop/wisp-js": "^0.5.3",
     "@x8r/sapphire": "0.1.4",
     "cheerio": "^1.0.0-rc.12",

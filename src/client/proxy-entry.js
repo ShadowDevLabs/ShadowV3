@@ -38,13 +38,8 @@ export class ShadowPlugin extends ManagedPlugin {
           call.call()?.skipTransition(); // call() also hands the page its ViewTransition
         },
       });
-      // pushState/replaceState with no URL should keep the current one, but Scramjet's hook turns it into
-      // "/undefined" (seen on DuckDuckGo). Pass the current URL explicitly.
-      client?.Proxy(["History.prototype.pushState", "History.prototype.replaceState"], {
-        apply(call) {
-          if (call.args[2] == null) call.args[2] = client.url.href;
-        },
-      });
+      // (A pushState/replaceState(state, "", undefined) -> "/undefined" workaround lived here; Scramjet 3
+      // treats a missing URL as the IDL default null, which keeps the document's URL.)
     });
 
     this.tap(frame.hooks.fetch.request, (_ctx, props) => {
