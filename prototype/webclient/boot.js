@@ -1,8 +1,15 @@
-(async () => {
+async function checkEngine() {
   const status = document.getElementById("status");
   try {
     if (!crossOriginIsolated) throw Error("Cross-origin isolation is required");
-    const response = await fetch("/WebClient.fsindex.txt");
+    await new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "/webclient/WebClient.js";
+      script.onload = resolve;
+      script.onerror = () => reject(Error("Engine JavaScript unavailable"));
+      document.head.append(script);
+    });
+    const response = await fetch("/webclient/WebClient.fsindex.txt");
     if (!response.ok) throw Error("Asset index unavailable");
     const bytes = new Uint8Array(await response.arrayBuffer());
     const checkpoint = new Error("Asset index loaded");
@@ -12,8 +19,8 @@
       canvas: document.getElementById("canvas"),
       encoder: new TextEncoder(),
       decoder: new TextDecoder(),
-      mainScriptUrlOrBlob: "/WebClient.js",
-      locateFile: name => "/" + name,
+      mainScriptUrlOrBlob: "/webclient/WebClient.js",
+      locateFile: name => "/webclient/" + name,
       onRuntimeInitialized() {
         const loadIndex = options.cwrap("rbx_fs_load_index", "number", ["number", "number"]);
         const ptr = options._malloc(bytes.length);
@@ -37,4 +44,24 @@
     status.textContent = "Startup failed: " + err.message;
     console.error(err);
   }
-})();
+}
+
+const check = document.getElementById("check");
+check.addEventListener("click", () => {
+  check.disabled = true;
+  document.getElementById("status").textContent = "Initializing engine…";
+  checkEngine();
+});
+
+if (parent !== window && parent.tabs?.load) {
+  const form = document.querySelector("form");
+  form.hidden = false;
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const url = new URL("https://play.roblox.com/games/start");
+    url.searchParams.set("placeId", form.querySelector("input").value);
+    parent.tabs.load(url.href);
+  });
+} else {
+  check.click();
+}

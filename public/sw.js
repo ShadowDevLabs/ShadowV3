@@ -16,7 +16,7 @@ const STATIC_CACHE = "shadow-static-v3";
 const PAGE_CACHE = "shadow-pages-v1";
 const CACHEABLE_EXT = /\.(css|js|mjs|png|jpe?g|svg|ico|webp|gif|woff2?|ttf|otf|json|wasm)$/i;
 // Never cache: the proxy runtime routes, the live config/transport, API responses.
-const NO_CACHE = /^\/(wisp|epoxy|libcurl|v1\/api)(\/|$)/;
+const NO_CACHE = /^\/(wisp|webclient|epoxy|libcurl|v1\/api)(\/|$)/;
 
 // The dev server (src/server/dev.mjs) serves this file with DEV = true: nothing is cached, so an
 // edited file shows on the next reload.
