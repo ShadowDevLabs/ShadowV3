@@ -406,7 +406,7 @@
             id="wispURL" /> <br>
 
           <div class="flex-div" style="display:none;" id="wispBtn">
-            <button class="icon-button" onclick="window.setUrl(); ShowNotification('Wisp URL changed.', 'wispnoti')">
+            <button class="icon-button" onclick="window.setUrl(); ShowNotification('Wisp URL changed.', document.getElementById('wispnoti'))">
               <svg xmlns="http://www.w3.org/2000/svg"
                 viewBox="0 0 640 512"><!--!Font Awesome Free 6.7.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free Copyright 2024 Fontassets/imgs/icons, Inc.-->
                 <path
@@ -619,7 +619,15 @@
           section.style.display = "none";
         });
 
-        const selectedSection = document.getElementById(contentId + "-content");
+        // Literal ids (not contentId + "-content"), so the UI obfuscation can rename them.
+        const sections = {
+          general: document.getElementById("general-content"),
+          themes: document.getElementById("themes-content"),
+          search: document.getElementById("search-content"),
+          developer: document.getElementById("developer-content"),
+          sync: document.getElementById("sync-content"),
+        };
+        const selectedSection = sections[contentId];
         if (selectedSection) {
           selectedSection.style.display = "block";
         }

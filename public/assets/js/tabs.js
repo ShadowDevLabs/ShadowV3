@@ -2155,8 +2155,7 @@ document.getElementById("suggestions").addEventListener("mouseover", (e) => {
 });
 document.getElementById("site-button")?.addEventListener("click", () => tabs.showSitePanel());
 // Right-click Back / Forward for the list of pages behind them.
-for (const [id, direction] of [["back-button", -1], ["forward-button", 1]]) {
-  const button = document.getElementById(id);
+for (const [button, direction] of [[document.getElementById("back-button"), -1], [document.getElementById("forward-button"), 1]]) {
   button?.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     tabs.showHistoryMenu(direction, button);

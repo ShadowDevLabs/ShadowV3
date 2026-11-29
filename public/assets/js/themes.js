@@ -187,21 +187,27 @@ function mixWhite(hex, amount) {
   }).join("");
 }
 
-const PICKERS = { bg: "customBg", surface: "customSurface", accent: "customAccent", text: "customText" };
+// Looked up with literal ids, so the UI obfuscation can rename them.
+const PICKERS = {
+  bg: () => document.getElementById("customBg"),
+  surface: () => document.getElementById("customSurface"),
+  accent: () => document.getElementById("customAccent"),
+  text: () => document.getElementById("customText"),
+};
 
 // Start the pickers from whatever theme is showing, so a tweak begins from it.
 export function fillCustomPickers() {
   const style = getComputedStyle(document.documentElement);
   const from = { bg: "--primary", surface: "--secondary", accent: "--accent", text: "--text" };
-  for (const [key, id] of Object.entries(PICKERS)) {
+  for (const [key, find] of Object.entries(PICKERS)) {
     const value = style.getPropertyValue(from[key]).trim();
-    const input = document.getElementById(id);
+    const input = find();
     if (input && /^#[0-9a-f]{6}$/i.test(value)) input.value = value;
   }
 }
 
 export async function applyCustomTheme() {
-  const colors = Object.fromEntries(Object.entries(PICKERS).map(([key, id]) => [key, document.getElementById(id).value]));
+  const colors = Object.fromEntries(Object.entries(PICKERS).map(([key, find]) => [key, find().value]));
   await settings.set("custom", JSON.stringify(genTheme(colors), null, 2));
   changeTheme("custom");
 }
