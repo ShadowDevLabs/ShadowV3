@@ -2089,6 +2089,7 @@ class Tab {
       else if (key === "j") this.downloads.togglePanel();
       else if (key === "v") this.setVerticalTabs(!this.verticalTabs);
       else if (key === "d") this.duplicateTab();
+      else if (key === "g") this.groups.keyboard(this.tabsArr[this.activeTabIndex]);
       else if (key === "p") this.setPinned(this.activeTabIndex, !this.tabsArr[this.activeTabIndex]?.pinned);
       else if (key === "m") this.toggleMute();
       else if (key === "k") openCommandPalette(this);

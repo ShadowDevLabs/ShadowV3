@@ -2,7 +2,7 @@
 //
 // A group is {id, name, color, collapsed}; tabs join via tab.groupId and sit together behind the group's chip.
 // tabs.js calls render() when the strip changes and settle() when a tab moves.
-import { showMenu, promptDialog, h, svgIcon } from "/assets/js/ui.js";
+import { showMenu, promptDialog, h, svgIcon, toast } from "/assets/js/ui.js";
 
 export const GROUP_COLORS = [
   ["Grey", "#9aa0a6"],
@@ -335,6 +335,39 @@ export class TabGroups {
     ]);
   }
 
+  /**
+   * Alt+G: an ungrouped tab starts a new group; a grouped one opens its group's menu under the chip.
+   */
+  keyboard(tab) {
+    if (!tab) return;
+    if (tab.pinned) return toast("Pinned tabs can't join a group.", { timeout: 2000 });
+    const group = this.of(tab);
+    if (!group) return this.createWith(tab);
+    const rect = group.el?.getBoundingClientRect();
+    if (rect) this.showGroupMenu(group.id, rect.left, rect.bottom + 4);
+  }
+
+  /** Command palette entries for the active tab and every group. */
+  paletteItems(tab) {
+    const items = [];
+    const current = this.of(tab);
+    if (tab && !tab.pinned) {
+      items.push({ label: "Add tab to new group", hint: current ? "" : "Alt+G", run: () => this.createWith(tab) });
+      for (const group of this.list()) {
+        if (group !== current) items.push({ label: `Add tab to group: ${group.name || "Unnamed group"}`, run: () => this.add(tab, group.id) });
+      }
+      if (current) items.push({ label: "Remove tab from group", run: () => this.remove(tab) });
+    }
+    for (const group of this.list()) {
+      const name = group.name || "Unnamed group";
+      items.push(
+        { label: `${group.collapsed ? "Expand" : "Collapse"} group: ${name}`, run: () => this.setCollapsed(group.id, !group.collapsed) },
+        { label: `Ungroup: ${name}`, run: () => this.ungroup(group.id) },
+      );
+    }
+    return items;
+  }
+
   async rename(id) {
     const group = this.get(id);
     if (!group) return;
@@ -354,13 +387,13 @@ export class TabGroups {
       items.push({
         label: current ? "Move to group" : "Add to group",
         submenu: [
-          { label: "New group", onclick: () => this.createWith(tab) },
+          { label: "New group", shortcut: current ? undefined : "Alt+G", onclick: () => this.createWith(tab) },
           { separator: true },
           ...others.map((group) => ({ label: group.name || "Unnamed group", dot: group.color, onclick: () => this.add(tab, group.id) })),
         ],
       });
     } else if (!current) {
-      items.push({ label: "Add to new group", onclick: () => this.createWith(tab) });
+      items.push({ label: "Add to new group", shortcut: "Alt+G", onclick: () => this.createWith(tab) });
     }
     if (current) items.push({ label: "Remove from group", onclick: () => this.remove(tab) });
     return items;
