@@ -1,6 +1,6 @@
 {
   "name": "shadow",
-  "version": "3.4.0",
+  "version": "3.5.0-slop",
   "description": "Shadow proxy",
   "type": "module",
   "engines": {
@@ -47,5 +47,9 @@
     "@x8r/sapphire": {
       "@mercuryworkshop/scramjet-controller": "$@mercuryworkshop/scramjet-controller"
     }
+  },
+  "allowScripts": {
+    "bufferutil@4.2.0": true,
+    "esbuild@0.25.12": true
   }
 }
