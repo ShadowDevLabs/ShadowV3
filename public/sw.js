@@ -13,7 +13,7 @@ self.history = new HistoryHelper();
 // Bump to invalidate the static cache when a change can't wait for the background refresh.
 const STATIC_CACHE = "shadow-static-v3";
 // Shadow's own HTML pages, kept for offline use (network first, see pageRequest()).
-const PAGE_CACHE = "shadow-pages-v1";
+const PAGE_CACHE = "shadow-pages-v2";
 const CACHEABLE_EXT = /\.(css|js|mjs|png|jpe?g|svg|ico|webp|gif|woff2?|ttf|otf|json|wasm)$/i;
 // Never cache: the proxy runtime routes, the live config/transport, API responses.
 const NO_CACHE = /^\/(wisp|webclient|epoxy|libcurl|v1\/api)(\/|$)/;
@@ -80,9 +80,12 @@ const PRECACHE_ASSETS = [
   "/assets/imgs/icons/app/icon-192.png",
 ];
 
-// Shadow's pages are static and only read their query string client-side, so one
-// cached copy per path serves every ?url=… variant.
-const pageKey = (url) => url.origin + url.pathname;
+// The Roblox shell has different isolation headers. Keep its offline response separate.
+const pageKey = (url) => {
+  const isolated = url.pathname === "/" &&
+    (url.searchParams.get("player") === "roblox" || url.searchParams.get("url") === "shadow://roblox");
+  return url.origin + url.pathname + (isolated ? "?player=roblox" : "");
+};
 
 // With obfuscation on, the server fills this with its random CSS/JS paths, replacing the ones in
 // PRECACHE_ASSETS. Older cached CSS/JS is dropped on activate.
@@ -128,7 +131,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
       const keys = await caches.keys();
-      await Promise.all(keys.filter((k) => k.startsWith("shadow-static-") && k !== STATIC_CACHE).map((k) => caches.delete(k)));
+      await Promise.all(keys.filter((k) => (k.startsWith("shadow-static-") && k !== STATIC_CACHE) || (k.startsWith("shadow-pages-") && k !== PAGE_CACHE)).map((k) => caches.delete(k)));
       if (UI_ASSETS) {
         const current = new Set(UI_ASSETS);
         const assets = await caches.open(STATIC_CACHE);
