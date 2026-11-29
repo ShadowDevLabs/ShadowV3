@@ -10,7 +10,7 @@ import { createServer } from "http";
 import { randomBytes } from "node:crypto";
 import { createRequire } from "module";
 import { fileURLToPath } from "url";
-import { dirname, join } from "path";
+import { dirname, join, resolve } from "path";
 import { users, port, brokenSites } from "./config.js";
 import { build, isBuilt } from "./scripts/build.mjs";
 import { domainMatcher, installObfuscation } from "./src/server/obfuscation.mjs";
@@ -99,6 +99,21 @@ app.use((req, res, next) => {
   }
   next();
 });
+// Shared WebAssembly memory requires isolation on the shell as well as its player iframe.
+if (process.env.SHADOW_WEBCLIENT_DIR) {
+  const engineDir = resolve(process.env.SHADOW_WEBCLIENT_DIR);
+  const probeDir = fileURLToPath(new URL("./prototype/webclient/", import.meta.url));
+  app.use((req, res, next) => {
+    res.set("Cross-Origin-Opener-Policy", "same-origin");
+    res.set("Cross-Origin-Embedder-Policy", "credentialless");
+    next();
+  });
+  app.get("/pages/roblox.html", (_req, res) => res.sendFile(join(probeDir, "index.html")));
+  app.get("/webclient/boot.js", (_req, res) => res.sendFile(join(probeDir, "boot.js")));
+  for (const name of ["WebClient.js", "WebClient.wasm", "WebClient.fsindex.txt"]) {
+    app.get("/webclient/" + name, (_req, res) => res.sendFile(join(engineDir, name)));
+  }
+}
 // Proxy runtime, served from node_modules.
 //   /scramjet/    rewriter + client
 //   /controller/  page, injected and service worker scripts

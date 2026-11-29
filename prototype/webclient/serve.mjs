@@ -13,10 +13,10 @@ const files = new Map();
 for (const [name, type] of [["WebClient.js", "text/javascript"], ["WebClient.wasm", "application/wasm"], ["WebClient.fsindex.txt", "text/plain"]]) {
   const path = join(resolve(engine), name);
   if (!(await stat(path)).isFile()) throw Error("Missing file: " + path);
-  files.set("/" + name, { path, type });
+  files.set("/webclient/" + name, { path, type });
 }
 files.set("/", { path: join(local, "index.html"), type: "text/html" });
-files.set("/boot.js", { path: join(local, "boot.js"), type: "text/javascript" });
+files.set("/webclient/boot.js", { path: join(local, "boot.js"), type: "text/javascript" });
 const server = http.createServer(async (req, res) => {
   res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
   res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
