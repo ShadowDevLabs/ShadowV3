@@ -1,5 +1,3 @@
-import { enableRobloxStyleFallback } from "/assets/js/roblox-styles.js";
-import { placeIdFrom, playerLink } from "/assets/js/roblox-place.js";
 import { HistoryHelper } from "/assets/js/history_helper.js";
 import { SettingsManager } from "/assets/js/settings_manager.js";
 import { ExtensionUI } from "/assets/js/extension_ui.js";
@@ -182,7 +180,7 @@ const isLocalPath = (url) => /^\/[^/\\]/.test(url) || url.startsWith(`blob:${loc
 // Pages that talk to the extension runtime, so they need the proxy booted first.
 const needsProxy = (url) => /^shadow:\/\/(extensions|store)\b/.test(url);
 const internalPath = (url) => `/pages/${url.slice("shadow://".length)}.html`;
-const internalIcon = (url) => url === "shadow://roblox" ? "/assets/imgs/icons/pages/books.png" :
+const internalIcon = (url) =>
   `/assets/imgs/icons/pages/${url.slice("shadow://".length).split("/")[0]}.png`;
 
 function hostnameOf(url) {
@@ -589,7 +587,6 @@ class Tab {
     if (key !== this.transportKey) {
       const { default: Transport } = await import(transport);
       const instance = new Transport({ wisp: url });
-      if (url === defaultWisp) enableRobloxStyleFallback(instance);
       await instance.init?.();
       this.transport = instance;
       this.transportKey = key;
@@ -2038,11 +2035,7 @@ class Tab {
   /** Main menu → More: the less-used destinations and window actions. */
   moreMenuItems() {
     const pwa = window.shadowPwa;
-    const tab = this.tabsArr[this.activeTabIndex];
-    const placeId = tab && placeIdFrom(this.currentUrl(tab) ?? "");
     return [
-      ...(placeId ? [{ label: "Open in Roblox app", onclick: () => { location.href = playerLink(placeId); } }] : []),
-      { label: "Roblox", onclick: () => this.createTab("shadow://roblox") },
       { label: "Store", onclick: () => this.createTab("shadow://store") },
       { label: "AI", onclick: () => this.createTab("shadow://ai") },
       { label: "Chat", onclick: () => toast("Coming in Shadow 3.1.1", { timeout: 2500 }) },

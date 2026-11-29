@@ -71,7 +71,6 @@ function actionsFor(tabs) {
     { label: "Settings", run: () => tabs.createTab("shadow://settings") },
     { label: "Store", run: () => tabs.createTab("shadow://store") },
     { label: "Extensions", run: () => tabs.createTab("shadow://extensions") },
-    { label: "Roblox", run: () => tabs.createTab("shadow://roblox") },
     { label: "Games", run: () => tabs.createTab("shadow://books") },
     { label: "History", run: () => tabs.createTab("shadow://history") },
     { label: "Home", run: () => tabs.createTab("shadow://home") },
