@@ -29,11 +29,32 @@ export function svgIcon(path, size = 18) {
   return svg;
 }
 
+// ----------------------------------------------------------------- motion
+const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+
+/**
+ * Plays an element's closing animation (its `.closing` styles), then removes it. It stops taking
+ * clicks at once, so the page under it works while it fades.
+ */
+export function closeAnimated(el, { fallback = 220, then } = {}) {
+  if (!el?.isConnected || el.classList.contains("closing")) return;
+  const done = () => {
+    if (!el.isConnected) return;
+    el.remove();
+    then?.();
+  };
+  if (reducedMotion?.matches) return done();
+  el.classList.add("closing");
+  el.inert = true;
+  el.addEventListener("animationend", (e) => e.target === el && done());
+  setTimeout(done, fallback); // in case the animation never runs (hidden tab, no CSS)
+}
+
 function closeMenusFrom(depth) {
   clearTimeout(menuTimer);
   while (menuStack.length > depth) {
     const { el, row } = menuStack.pop();
-    el.remove();
+    closeAnimated(el);
     row?.classList.remove("open");
   }
   if (menuStack.length === 0) menuAnchor = null;
@@ -259,10 +280,14 @@ const EDGE = 6;
 function placeSubmenu(sub, parent, row) {
   const p = parent.getBoundingClientRect();
   const r = row.getBoundingClientRect();
-  const box = sub.getBoundingClientRect();
-  // Beside the parent, on whichever side has room (right first).
+  const box = { width: sub.offsetWidth, height: sub.offsetHeight }; // not mid-animation, scaled
+  // Beside the parent, on whichever side has room (right first), growing out of that side.
   let left = p.right - 3;
-  if (left + box.width > window.innerWidth - EDGE) left = p.left - box.width + 3;
+  sub.style.transformOrigin = "left top";
+  if (left + box.width > window.innerWidth - EDGE) {
+    left = p.left - box.width + 3;
+    sub.style.transformOrigin = "right top";
+  }
   if (left < EDGE) left = Math.max(EDGE, window.innerWidth - box.width - EDGE);
   // First row level with the row that opened it.
   const pad = parseFloat(getComputedStyle(sub).paddingTop) || 0;
@@ -288,7 +313,7 @@ export function showMenu(x, y, items, { anchor = null, align = "end", width } = 
   if (!el.firstElementChild) return;
   if (width) el.style.width = `${width}px`;
   document.body.append(el);
-  const box = el.getBoundingClientRect();
+  const box = { width: el.offsetWidth, height: el.offsetHeight }; // untransformed: it animates in scaled
   let left;
   let top;
   if (anchor) {
@@ -297,11 +322,15 @@ export function showMenu(x, y, items, { anchor = null, align = "end", width } = 
     top = a.bottom + 6;
     // Never taller than the space under the button: it scrolls instead.
     el.style.maxHeight = `${Math.max(120, window.innerHeight - top - EDGE)}px`;
+    el.style.transformOrigin = align === "start" ? "left top" : "right top"; // grows out of the button
   } else {
     left = x;
     // Opens downwards from the pointer, or upwards when there's no room below.
-    top = y + box.height > window.innerHeight - EDGE && y - box.height >= EDGE ? y - box.height : y;
+    const up = y + box.height > window.innerHeight - EDGE && y - box.height >= EDGE;
+    top = up ? y - box.height : y;
     top = Math.min(top, window.innerHeight - box.height - EDGE);
+    const flipX = x + box.width > window.innerWidth - EDGE;
+    el.style.transformOrigin = `${flipX ? "right" : "left"} ${up ? "bottom" : "top"}`; // grows out of the pointer
   }
   el.style.left = `${Math.round(Math.max(EDGE, Math.min(left, window.innerWidth - box.width - EDGE)))}px`;
   el.style.top = `${Math.round(Math.max(EDGE, top))}px`;
@@ -358,7 +387,7 @@ export function toast(text, options = {}) {
     if (gone) return;
     gone = true;
     clearTimeout(timer);
-    el.remove();
+    closeAnimated(el);
     options.onclose?.(byUser);
   };
   el.addEventListener("click", () => {
@@ -374,36 +403,55 @@ export function toast(text, options = {}) {
 // In-page replacements for alert()/prompt()/confirm(), which would block every tab.
 
 let dialogEl;
+const WARNING = "M109-120q-11 0-20-5.5T75-140q-5-9-5.5-19.5T75-180l370-640q6-10 15.5-15t19.5-5q10 0 19.5 5t15.5 15l370 640q6 10 5.5 20.5T885-140q-5 9-14 14.5t-20 5.5H109Zm371-120q17 0 28.5-11.5T520-280q0-17-11.5-28.5T480-320q-17 0-28.5 11.5T440-280q0 17 11.5 28.5T480-240Zm0-120q17 0 28.5-11.5T520-400v-120q0-17-11.5-28.5T480-560q-17 0-28.5 11.5T440-520v120q0 17 11.5 28.5T480-360Z";
 
 function closeDialog(result) {
   if (!dialogEl) return;
-  const { resolve } = dialogEl;
-  dialogEl.remove();
+  const { resolve, returnFocus } = dialogEl;
+  closeAnimated(dialogEl, { fallback: 260 });
   dialogEl = null;
+  try {
+    returnFocus?.focus?.({ preventScroll: true });
+  } catch {}
   resolve?.(result);
 }
 
 /**
- * A small modal. Resolves with {name: value} from `fields`, or null if dismissed.
+ * A modal. Resolves with {name: value} from `fields`, or null if dismissed.
  *
  * @param {{title: string, message?: string, body?: Node,
  *   fields?: Array<{name: string, label?: string, value?: string, placeholder?: string,
  *     type?: string, options?: Array<{value: string, label: string}>}>,
- *   confirm?: string, cancel?: string|false, danger?: boolean}} options
+ *   confirm?: string, cancel?: string|false, danger?: boolean, icon?: string}} options
+ *   `danger`: a destructive action (red button, warning icon). `icon`: Material Symbols path data.
  * @returns {Promise<Record<string, string>|null>}
  */
 export function dialog(options) {
   closeDialog(null);
+  wireMenus();
+  hideMenu();
   return new Promise((resolve) => {
     const wrap = document.createElement("div");
     wrap.className = "shadow-dialog-wrap";
     wrap.resolve = resolve;
+    wrap.returnFocus = document.activeElement;
     const box = document.createElement("form");
-    box.className = "shadow-dialog";
+    box.className = "shadow-dialog" + (options.danger ? " danger" : "");
     box.noValidate = true;
+    box.setAttribute("role", options.danger ? "alertdialog" : "dialog");
+    box.setAttribute("aria-modal", "true");
 
+    const icon = options.icon ?? (options.danger ? WARNING : null);
+    if (icon) {
+      const badge = document.createElement("div");
+      badge.className = "shadow-dialog-icon";
+      badge.append(svgIcon(icon, 22));
+      box.append(badge);
+    }
     const title = document.createElement("h3");
     title.textContent = options.title;
+    title.id = `shadow-dialog-title-${Date.now()}`;
+    box.setAttribute("aria-labelledby", title.id);
     box.append(title);
     if (options.message) {
       const message = document.createElement("p");
@@ -448,8 +496,9 @@ export function dialog(options) {
 
     const buttons = document.createElement("div");
     buttons.className = "shadow-dialog-buttons";
+    let cancel;
     if (options.cancel !== false) {
-      const cancel = document.createElement("button");
+      cancel = document.createElement("button");
       cancel.type = "button";
       cancel.textContent = options.cancel ?? "Cancel";
       cancel.addEventListener("click", () => closeDialog(null));
@@ -472,11 +521,25 @@ export function dialog(options) {
     wrap.addEventListener("keydown", (e) => {
       e.stopPropagation(); // typing here must not trigger shell shortcuts
       if (e.key === "Escape") closeDialog(null);
+      // Tab stays inside the dialog.
+      if (e.key === "Tab") {
+        const focusable = [...box.querySelectorAll("input, select, textarea, button")].filter((el) => !el.disabled);
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     });
     wrap.append(box);
     document.body.append(wrap);
     dialogEl = wrap;
-    (inputs[0] ?? ok).focus();
+    // Destructive questions start on Cancel, so a stray Enter doesn't delete anything.
+    (inputs[0] ?? (options.danger && cancel) ?? ok).focus({ preventScroll: true });
     inputs[0]?.select?.();
   });
 }
@@ -500,7 +563,7 @@ let popoverOwner = null;
 
 export function hidePopover() {
   if (!popoverEl) return;
-  popoverEl.remove();
+  closeAnimated(popoverEl);
   popoverEl = null;
   popoverOwner = null;
 }
@@ -526,7 +589,7 @@ export function showPopover(anchor, build, { owner = anchor, width = 340 } = {})
   build(popoverEl);
   document.body.append(popoverEl);
   const rect = anchor.getBoundingClientRect();
-  const box = popoverEl.getBoundingClientRect();
+  const box = { width: popoverEl.offsetWidth, height: popoverEl.offsetHeight };
   popoverEl.style.top = `${Math.min(rect.bottom + 8, window.innerHeight - box.height - 8)}px`;
   popoverEl.style.left = `${Math.max(8, Math.min(rect.right - box.width, window.innerWidth - box.width - 8))}px`;
   popoverEl.addEventListener("keydown", (e) => e.stopPropagation());
@@ -586,3 +649,7 @@ export const faviconFor = (url, size = 32) => {
   const host = hostnameOf(url);
   return host ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=${size}` : "/assets/imgs/icons/logo.png";
 };
+
+// Internal pages (iframes) and classic scripts use the shell's dialogs and toasts, which cover the
+// whole window: window.top.shadowUI.
+if (window.top === window) window.shadowUI = { dialog, confirmDialog, promptDialog, toast };

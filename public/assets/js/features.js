@@ -174,6 +174,8 @@ export function openCommandPalette(tabs) {
   if (!paletteEl) buildPalette();
   if (paletteOpen) return closePalette();
   paletteOpen = true;
+  clearTimeout(closePalette.timer);
+  paletteEl.classList.remove("closing");
   paletteEl.classList.add("open");
   paletteInput.value = "";
   renderPalette();
@@ -182,7 +184,10 @@ export function openCommandPalette(tabs) {
 
 function closePalette() {
   paletteOpen = false;
-  paletteEl?.classList.remove("open");
+  if (!paletteEl?.classList.contains("open")) return;
+  paletteEl.classList.add("closing");
+  clearTimeout(closePalette.timer);
+  closePalette.timer = setTimeout(() => paletteEl.classList.remove("open", "closing"), 130);
 }
 
 // ----------------------------------------------------------------- find in page

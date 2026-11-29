@@ -3,6 +3,14 @@
 // The runtime lives in the top window (tabs.js + extension_ui.js); this is just a front end.
 
 const $ = (id) => document.getElementById(id);
+// The shell's modal (covers the whole window); the browser's own if Shadow's isn't reachable.
+const confirmAction = async (title, message, confirm) => {
+  try {
+    const ui = window.top.shadowUI;
+    if (ui) return await ui.confirmDialog(title, message, { confirm, danger: true });
+  } catch {}
+  return window.confirm(`${title}\n\n${message}`);
+};
 const list = $("list");
 const status = $("status");
 const template = $("ext-template");
@@ -76,7 +84,9 @@ function render() {
     reload.addEventListener("click", () => run("Reloading…", () => ext.reload(item.id)));
 
     node.querySelector('[data-action="remove"]').addEventListener("click", () => {
-      if (confirm(`Remove "${item.name}"?`)) run("Removing…", () => ext.remove(item.id));
+      confirmAction(`Remove “${item.name}”?`, "It's uninstalled from Shadow, along with its settings and data.", "Remove").then((ok) => {
+        if (ok) run("Removing…", () => ext.remove(item.id));
+      });
     });
 
     list.appendChild(node);

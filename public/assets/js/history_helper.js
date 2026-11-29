@@ -28,6 +28,49 @@ class HistoryHelper {
     });
   }
 
+  /**
+   * Read, change and write the visit list in one transaction, so a visit another tab records at
+   * the same moment isn't lost. `change` gets the array and returns the new one.
+   */
+  async update(change) {
+    const db = await this.dbPromise;
+    let result;
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction([this.storeName], "readwrite");
+      const store = transaction.objectStore(this.storeName);
+      const read = store.get("history-array");
+      read.onsuccess = () => {
+        result = change(Array.isArray(read.result) ? read.result : []);
+        store.put(result, "history-array");
+      };
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error);
+    });
+    return result;
+  }
+
+  /** Removes the visits whose `${time} ${url}` is in `keys`; returns the ones it removed. */
+  async removeVisits(keys) {
+    const removed = [];
+    await this.update((list) =>
+      list.filter((entry) => {
+        const gone = keys.has(`${entry.time} ${entry.url}`);
+        if (gone) removed.push(entry);
+        return !gone;
+      }),
+    );
+    return removed;
+  }
+
+  /** Puts visits back (Undo), newest first, without duplicating any still there. */
+  async restoreVisits(visits) {
+    return this.update((list) => {
+      const have = new Set(list.map((entry) => `${entry.time} ${entry.url}`));
+      return [...list, ...visits.filter((entry) => !have.has(`${entry.time} ${entry.url}`))].sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
+    });
+  }
+
   async getOpen() {
     return await this.get("open-tabs");
   }
