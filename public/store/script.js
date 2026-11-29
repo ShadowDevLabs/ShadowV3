@@ -47,6 +47,7 @@ function setIcon(box, entry) {
 // --- live sync with the Chrome Web Store -----------------------------------
 // Catalog entries get the real name/icon/description from the store (cached server-side at
 // /v1/api/ext-meta/:id). Cards show catalog data first and upgrade in place as it arrives.
+const metaCache = new Map(); // id -> metadata, or the request for it while it's in flight
 async function fetchMeta(id) {
   if (metaCache.has(id)) return metaCache.get(id);
   const ssKey = `extmeta:${id}`;

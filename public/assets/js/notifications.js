@@ -1,5 +1,6 @@
-function ShowNotification(text, id) {
-    const element = document.getElementById(id);
+// `target`: the element (or, from older callers, its id) the notification goes in.
+function ShowNotification(text, target) {
+    const element = typeof target === "string" ? document.getElementById(target) : target;
     if (element) {
         const notification = document.createElement('div');
         notification.className = 'notification';

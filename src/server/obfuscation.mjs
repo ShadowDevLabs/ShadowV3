@@ -183,22 +183,55 @@ const selectorContext = /(?:querySelector(?:All)?|closest|matches)\(\s*$/;
 // "sel { prop: value; … }": CSS built in a script (style.textContent = `…`).
 const cssRule = /[.#][A-Za-z_-][^{};]*\{\s*(?:[\w-]+\s*:[^{};]+;?\s*)+\}/;
 
+// Literals that are certainly not DOM names: event names, style values, storage and settings keys,
+// attribute names, switch labels, plain comparisons, and form/dialog field metadata. They never
+// stop a DOM name from being renamed (and are never renamed themselves).
+const dataContext = new RegExp([
+  String.raw`(?:add|remove)EventListener\(\s*$`,
+  String.raw`Event\)?\(\s*$`, // new Event("x"), new MessageEvent("message"), new (CloseEvent||Event)("close")
+  String.raw`\.style(?:\.[\w$]+)?\s*=\s*$`,
+  String.raw`\.(?:visibility|display|cursor|position|overflow)\s*=\s*$`,
+  String.raw`setProperty\(\s*$`,
+  String.raw`readyState\s*[!=]==?\s*$`,
+  String.raw`\b(?:get|set|remove|default)\(\s*$`, // settings.get("tab"), helper.set(…)
+  String.raw`(?:get|set|remove)Item\(\s*$`,
+  String.raw`(?:get|set|has|remove|toggle)Attribute\(\s*$`,
+  String.raw`\bcase\s*$`,
+  String.raw`(?<!\.id|\.className|\.id\s|\.className\s)[!=]==?\s*$`,
+  String.raw`(?:^|[{,]\s*)(?:name|label|type|role|kind|status|rel|title|key|mode|priority|method|credentials)\s*:\s*$`,
+  String.raw`\b(?:postMessage|matchMedia|createElement|createElementNS)\(\s*$`,
+].join("|"));
+const idComparison = /\.id\s*[!=]==?\s*$/;
+// The rest of a className assignment: el.className = "card" + (on ? " active" : "")
+const classNameTail = /\.className\s*\+?=[^;,]*$/;
+
 function rewriteJs(src, swap, keep) {
   let out = "", at = 0;
   const weak = keep ? (n) => n : swap; // a bare ".x" literal renames x but isn't proof that x is a DOM name
+  // Local getElementById helpers, as minified: `const $=e=>document.getElementById(e)`.
+  const aliases = [...src.matchAll(/(?:^|[^\w$.])([\w$]+)=\(?([\w$]+)\)?=>document\.getElementById\(\2\)/g)].map((m) => m[1].replace(/\$/g, "\\$"));
+  const aliasCall = aliases.length ? new RegExp(`(?:^|[^\\w$.])(?:${aliases.join("|")})\\(\\s*$`) : null;
   for (const [start, end] of stringSpans(src)) {
     const value = src.slice(start, end);
     const before = src.slice(Math.max(0, start - 81), start - 1);
     let next = value;
-    if (listContext.test(before)) next = swapList(value, swap);
+    if (listContext.test(before) || aliasCall?.test(before) || idComparison.test(before) || classNameTail.test(before)) next = swapList(value, swap);
     else if (selectorContext.test(before)) next = swapSelector(value, swap);
     else if (cssRule.test(value)) next = rewriteMarkupAttrs(rewriteCss(value, swap), swap); // a stylesheet, maybe inside markup
     else if (/^\s*[.#][A-Za-z_-]/.test(value) && !value.includes("/")) next = swapSelector(value, weak);
     else if (value.includes("<")) next = rewriteMarkupAttrs(value, swap);
-    else if (keep) {
-      const parts = value.trim().split(/\s+/);
-      if (parts.every((p) => IDENT.test(p))) parts.forEach((p) => keep.add(p));
+    else if (keep && !dataContext.test(before)) {
+      // Built names ("tab-" + id, `tab-${id}`): every name with that start or end stays as it is.
       if (/^-[\w-]+$|^[\w-]+-$/.test(value)) keep.add(`fragment:${value}`);
+      // A piece of a template literal next to a ${…} is part of a longer text (`${n} tab${s}`), not a name.
+      const piece = src[start - 1] === "}" || src[end] === "$";
+      const parts = value.trim().split(/\s+/);
+      // One word: maybe a DOM name. Several: decided in discoverNames, once all DOM names are
+      // known (a class list, or a sentence like "Remove from list" that pins nothing).
+      if (!piece && parts.every((p) => IDENT.test(p))) {
+        if (parts.length === 1) keep.add(parts[0]);
+        else keep.add(`list:${parts.join(" ")}`);
+      }
     }
     out += src.slice(at, start) + next;
     at = end;
@@ -210,7 +243,8 @@ function rewriteUiText(path, text, swap, keep) {
   if (path.endsWith(".css")) return rewriteCss(text, swap);
   if (path.endsWith(".html")) return rewriteHtml(text, swap, keep);
   if (path.endsWith(".json")) {
-    if (keep) for (const m of text.matchAll(/"([^"\\]*)"/g)) keep.add(m[1].trim());
+    // String values only: keys are property names, not anything put in the DOM.
+    if (keep) for (const m of text.matchAll(/"((?:[^"\\]|\\.)*)"(?!\s*:)/g)) keep.add(m[1].trim());
     return text;
   }
   return rewriteJs(text, swap, keep);
@@ -234,6 +268,12 @@ function discoverNames(sources) {
   const record = (n) => (found.add(n), n);
   for (const [path, text] of sources) rewriteUiText(path, text, record, keep);
   const fragments = [...keep].filter((k) => k.startsWith("fragment:")).map((k) => k.slice(9));
+  // A multi-word literal pins its words only if every one is a DOM name ("card hot"), not prose.
+  for (const k of keep) {
+    if (!k.startsWith("list:")) continue;
+    const words = k.slice(5).split(" ");
+    if (words.every((w) => found.has(w))) words.forEach((w) => keep.add(w));
+  }
   const renamable = [...found].filter((n) =>
     !keep.has(n) && !externalName.test(n) && !fragments.some((f) => (f.startsWith("-") ? n.endsWith(f) : n.startsWith(f))));
   const hash = crypto.createHash("sha256").update(JSON.stringify([...sources])).digest("hex");

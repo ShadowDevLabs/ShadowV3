@@ -16,8 +16,7 @@ const shell = (() => {
 // ---------------------------------------------------------------- browser toggles
 // The shell hears about each of these through the settings broadcast channel.
 
-async function bindSwitch(id, key, { fallback = false, apply } = {}) {
-  const input = $(id);
+async function bindSwitch(input, key, { fallback = false, apply } = {}) {
   const stored = await settings.get(key);
   input.checked = stored === undefined ? fallback : !!stored;
   input.addEventListener("change", async () => {
@@ -26,11 +25,11 @@ async function bindSwitch(id, key, { fallback = false, apply } = {}) {
   });
 }
 
-bindSwitch("verticalTabsSwitch", "vertical-tabs");
-bindSwitch("bookmarksBarSwitch", "bookmarks-bar", { fallback: true });
-bindSwitch("forceDarkSwitch", "force-dark");
-bindSwitch("downloadsAutosaveSwitch", "downloads-autosave", { fallback: true });
-bindSwitch("maskTextSwitch", "mask-text", { fallback: true });
+bindSwitch($("verticalTabsSwitch"), "vertical-tabs");
+bindSwitch($("bookmarksBarSwitch"), "bookmarks-bar", { fallback: true });
+bindSwitch($("forceDarkSwitch"), "force-dark");
+bindSwitch($("downloadsAutosaveSwitch"), "downloads-autosave", { fallback: true });
+bindSwitch($("maskTextSwitch"), "mask-text", { fallback: true });
 
 // ---------------------------------------------------------------- customizer
 

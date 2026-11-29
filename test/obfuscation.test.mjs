@@ -207,3 +207,27 @@ test("fast site builds serve exactly what the reference builder does", () => {
     else process.env.SHADOW_CLOAK = cloak;
   }
 });
+
+test("helpers, className tails and id comparisons rename; prose, events and storage keys don't pin names", () => {
+  const sources = new Map([
+    ["/page.html", `<div id="syncCode" class="tab hidden list"></div><p id="status"></p><b class="active fav"></b><i class="theme"></i>`],
+    ["/app.js", `const $=e=>document.getElementById(e);$("syncCode").value=1;
+if(e.target.id!=="status")x();
+n.className="fav"+(o?" active":"");
+toast("Remove from list");
+img.style.visibility="hidden";
+w.addEventListener("tab",f);
+settings.get("theme");
+el.textContent=\`\${n} tab\${n===1?"":"s"}\`;
+const id="tab-"+n;`],
+    ["/site.css", `.tab-x{}.hidden{}.list{}.theme{}`],
+  ]);
+  const { map, render } = buildUiRewrite(sources, "seed");
+  for (const name of ["syncCode", "status", "active", "fav", "list", "hidden", "tab", "theme"]) assert.ok(map.has(name), `${name} is renamed`);
+  assert.ok(!map.has("tab-x"), "names built from a fragment stay");
+  const js = render("/app.js", sources.get("/app.js"));
+  assert.ok(js.includes(`$("${map.get("syncCode")}")`), "getElementById helper");
+  assert.ok(js.includes(`!=="${map.get("status")}"`), "id comparison");
+  assert.ok(js.includes(`" ${map.get("active")}"`), "class added in a className expression");
+  for (const data of ['"Remove from list"', 'visibility="hidden"', 'addEventListener("tab"', 'get("theme")', '"tab-"']) assert.ok(js.includes(data), `data left alone: ${data}`);
+});
