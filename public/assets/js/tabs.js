@@ -2172,13 +2172,15 @@ menuButton?.addEventListener("keydown", (e) => {
 document.addEventListener("click", (e) => {
   if (e.target !== searchInput) tabs.hideSuggestions();
 });
-// No browser context menu over the shell's own chrome (toolbar, tab strip, empty bar space): like
-// Chrome's UI, and dismissing that menu swallows the next click. Text fields keep it for paste,
+// No browser context menu over the shell's own chrome (tab strip, toolbar, bookmarks bar): like
+// Chrome's UI, and dismissing that menu swallows the next click. Only those bars, so third-party
+// elements on the page (ads) behave exactly as their scripts intend. Text fields keep it for paste,
 // Shift+right-click keeps it anywhere, and elements with their own menu call preventDefault first.
 document.addEventListener("contextmenu", (e) => {
   if (e.defaultPrevented || e.shiftKey) return;
   const t = e.target;
-  if (t?.isContentEditable || t?.closest?.("input, textarea, [contenteditable]")) return;
+  if (!t?.closest?.("#tabs-container, #header, .input-wrapper, #bookmarks-container")) return;
+  if (t.isContentEditable || t.closest("input, textarea, [contenteditable]")) return;
   e.preventDefault();
 });
 window.addEventListener("message", (message) => {
