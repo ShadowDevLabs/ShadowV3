@@ -284,7 +284,6 @@ function placeSubmenu(sub, parent, row) {
 export function showMenu(x, y, items, { anchor = null, align = "end", width } = {}) {
   wireMenus();
   hideMenu();
-  if (passedThrough.size) setTimeout(restoreAdOverlays); // the right-click that opened this is done hit-testing
   const el = buildMenu(items, 0);
   if (!el.firstElementChild) return;
   if (width) el.style.width = `${width}px`;
@@ -532,54 +531,6 @@ export function showPopover(anchor, build, { owner = anchor, width = 340 } = {})
   popoverEl.style.left = `${Math.max(8, Math.min(rect.right - box.width, window.innerWidth - box.width - 8))}px`;
   popoverEl.addEventListener("keydown", (e) => e.stopPropagation());
   return popoverEl;
-}
-
-// ----------------------------------------------------------------- ad overlay
-// The ad partner's script (partner.senty.com.au) lays a transparent click-catcher over 5–95% of the
-// window at the maximum z-index; the first mousedown under it opens the ad and removes it. Left as
-// it was, it sat above our menus, popovers and dialogs (a click on a menu row opened the ad and the
-// focus change closed the menu), and it took right-clicks too, which then got the browser's own
-// context menu instead of ours. Left-clicks on the page and toolbar still go to the ad.
-// Matched with a regex, not a string, so the UI obfuscation doesn't mistake it for one of our ids.
-const AD_OVERLAY = /^pp-ol/;
-export const isAdOverlay = (el) => el?.nodeType === 1 && AD_OVERLAY.test(el.id || "");
-// Just under the shell's floating UI (menus, popovers, dialogs, toasts: 10000+).
-const tameAdOverlay = (el) => el.style.setProperty("z-index", "9999", "important");
-const passedThrough = new Set();
-/** Puts overlays back after a right-click went through them: once our menu is up, or after 1.5 s. */
-function restoreAdOverlays() {
-  for (const el of passedThrough) {
-    clearTimeout(el.__shadowRestore);
-    el.style.pointerEvents = "";
-  }
-  passedThrough.clear();
-}
-
-function watchAdOverlays() {
-  if (!document.body) return document.addEventListener("DOMContentLoaded", watchAdOverlays, { once: true });
-  for (const el of document.body.children) if (isAdOverlay(el)) tameAdOverlay(el);
-  new MutationObserver((records) => {
-    for (const record of records) for (const el of record.addedNodes) if (isAdOverlay(el)) tameAdOverlay(el);
-  }).observe(document.body, { childList: true });
-}
-// Only the shell: internal pages load ui.js too, but the ad lives in the shell.
-if (window.top === window) {
-  watchAdOverlays();
-  // Right and middle buttons go through to what's underneath (the page, so it gets our page menu).
-  // Window capture runs before the overlay's own capture listener.
-  window.addEventListener(
-    "mousedown",
-    (e) => {
-      if (e.button === 0 || !isAdOverlay(e.target)) return;
-      e.stopImmediatePropagation();
-      const el = e.target;
-      el.style.pointerEvents = "none"; // the contextmenu event that follows hit-tests past it
-      passedThrough.add(el);
-      clearTimeout(el.__shadowRestore);
-      el.__shadowRestore = setTimeout(restoreAdOverlays, 1500); // if the page showed its own menu, or none
-    },
-    true,
-  );
 }
 
 document.addEventListener("mousedown", (e) => {
