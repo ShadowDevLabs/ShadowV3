@@ -64,7 +64,7 @@ const PRECACHE_PAGES = [
   "/pages/settings.html",
 ];
 const PRECACHE_ASSETS = [
-  ...["index", "loading", "themes", "shell", "features", "main", "home", "books", "history", "history-page", "settings"].map((n) => `/css/${n}.css`),
+  ...["index", "loading", "themes", "shell", "features", "main", "home", "books", "history", "history-page", "roblox", "settings"].map((n) => `/css/${n}.css`),
   ...[
     "autoblank", "settings", "debugger", "versioncheck", "search", "options", "themes", "tabs", "bookmarks", "sync", "pwa",
     "history_helper", "settings_manager", "extension_ui", "ui", "site-patches", "features", "downloads", "sitesettings",

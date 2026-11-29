@@ -42,6 +42,20 @@ export class ShadowPlugin extends ManagedPlugin {
       // treats a missing URL as the IDL default null, which keeps the document's URL.)
     });
 
+    // Public CDNs the browser may be able to reach itself (handlers.directFetch decides): fetched
+    // there, so big downloads (Roblox's 100 MB engine) don't run through the server. Scramjet
+    // still rewrites and serves the response as if it had come through the proxy.
+    this.tap(frame.hooks.fetch.request, async (ctx, props) => {
+      const direct = this.handlers.directFetch;
+      if (!direct || props.earlyResponse) return;
+      const method = (props.init?.method ?? "GET").toUpperCase();
+      if (method !== "GET" && method !== "HEAD") return;
+      try {
+        const response = await direct(String(props.url), method, props.init?.headers ?? []);
+        if (response) props.earlyResponse = response;
+      } catch {}
+    });
+
     this.tap(frame.hooks.fetch.request, (_ctx, props) => {
       const ua = this.handlers.getUserAgent?.();
       if (!ua || !props?.init) return;
