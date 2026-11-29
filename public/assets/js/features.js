@@ -2,8 +2,7 @@
 // tabs.js owns the Tab instance and wires the shortcuts; this module owns the UI.
 
 // ----------------------------------------------------------------- fuzzy match
-// Subsequence scorer: every char of `q` must appear in order in `text`.
-// Rewards contiguous runs and word-boundary hits so "set" ranks Settings high.
+// Subsequence scorer: every char of `q` must appear in order. Contiguous runs and word starts score higher.
 function fuzzy(q, text) {
   if (!q) return 0;
   q = q.toLowerCase();
@@ -45,19 +44,50 @@ function actionsFor(tabs) {
     { label: "Close tab", hint: "Alt+W", run: () => tabs.closeTab() },
     { label: "Duplicate tab", hint: "Alt+D", run: () => tabs.duplicateTab() },
     { label: (t && t.pinned ? "Unpin tab" : "Pin tab"), hint: "Alt+P", run: () => tabs.setPinned(tabs.activeTabIndex, !t?.pinned) },
+    { label: t?.muted ? "Unmute tab" : "Mute tab", hint: "Alt+M", run: () => tabs.toggleMute() },
+    ...(t && !t.pinned && !t.groupId ? [{ label: "Add tab to new group", run: () => tabs.groups.createWith(t) }] : []),
     { label: "Reload", hint: "Alt+R", run: () => tabs.refresh() },
     { label: "Find in page", hint: "Alt+F", run: () => openFind(tabs) },
     { label: "Immersive mode", hint: "Alt+Enter", run: () => tabs.toggleImmersive() },
     { label: "Zoom in", hint: "Alt +", run: () => tabs.setZoom(tabs.activeTabIndex, "in") },
     { label: "Zoom out", hint: "Alt −", run: () => tabs.setZoom(tabs.activeTabIndex, "out") },
     { label: "Reset zoom", hint: "Alt 0", run: () => tabs.setZoom(tabs.activeTabIndex, "reset") },
+    { label: "New private tab", hint: "Alt+Shift+N", run: () => tabs.createTab("shadow://new", undefined, { private: true }) },
+    { label: tabs.split ? "Exit split view" : "Split view", hint: "Alt+S", run: () => tabs.toggleSplit() },
+    { label: tabs.verticalTabs ? "Horizontal tabs" : "Vertical tabs", hint: "Alt+V", run: () => tabs.setVerticalTabs(!tabs.verticalTabs) },
+    { label: "Reader mode", hint: "Alt+Shift+R", run: () => import("/assets/js/pagetools.js").then((m) => m.toggleReader(tabs)) },
+    { label: "Take screenshot", hint: "Alt+Shift+S", run: () => import("/assets/js/pagetools.js").then((m) => m.screenshot(tabs)) },
+    { label: "Picture in picture", run: () => import("/assets/js/pagetools.js").then((m) => m.togglePictureInPicture(tabs)) },
+    { label: "Download this video", run: () => import("/assets/js/pagetools.js").then((m) => m.downloadVideo(tabs)) },
+    { label: "Save page as…", run: () => import("/assets/js/pagetools.js").then((m) => m.savePage(tabs)) },
+    { label: `Dark mode for every site: turn ${tabs.forceDark ? "off" : "on"}`, run: () => tabs.setForceDark(!tabs.forceDark) },
+    { label: "Site settings", run: () => tabs.showSitePanel() },
+    { label: "Downloads", hint: "Alt+J", run: () => tabs.createTab("shadow://downloads") },
+    { label: "Save tabs as a workspace", run: () => tabs.workspaces.saveCurrent() },
+    ...(tabs.groups?.paletteItems(tabs.tabsArr[tabs.activeTabIndex]) ?? []),
+    { label: window.bookmarksManager?.visible ? "Hide bookmarks bar" : "Show bookmarks bar", hint: "Alt+B", run: () => window.bookmarksManager?.setVisible(!window.bookmarksManager.visible) },
     { label: "Open devtools", run: () => tabs.toggleDevTools() },
+    { label: "Bookmark this page", run: () => window.bookmarksManager?.toggleCurrent() },
     { label: "Settings", run: () => tabs.createTab("shadow://settings") },
+    { label: "Store", run: () => tabs.createTab("shadow://store") },
     { label: "Extensions", run: () => tabs.createTab("shadow://extensions") },
     { label: "Games", run: () => tabs.createTab("shadow://books") },
     { label: "History", run: () => tabs.createTab("shadow://history") },
     { label: "Home", run: () => tabs.createTab("shadow://home") },
   ];
+  if (window.shadowPwa?.canInstall) a.push({ label: "Install Shadow as an app", run: () => window.shadowPwa.install() });
+  // Saved workspaces: open one alongside the current tabs.
+  for (const workspace of tabs.workspaces?.list ?? []) {
+    a.push({ label: workspace.name, kind: "Workspace", run: () => tabs.workspaces.open(workspace.id) });
+  }
+  // Saved bookmarks, so the palette is also a bookmark launcher.
+  for (const bookmark of window.bookmarksManager?.list ?? []) {
+    a.push({ label: bookmark.title || bookmark.url, kind: "Bookmark", run: () => tabs.load(bookmark.url) });
+  }
+  // Tabs open on other devices (cloud sync).
+  for (const remote of window.shadowSync?.remoteTabs() ?? []) {
+    a.push({ label: remote.title || remote.url, kind: remote.device, run: () => tabs.createTab(remote.url) });
+  }
   // Open tabs, so the palette doubles as a tab switcher.
   tabs.tabsArr.forEach((tab, i) => {
     if (i === tabs.activeTabIndex) return;
@@ -73,9 +103,14 @@ function renderPalette() {
   if (q) items = items.filter((x) => x.score >= 0).sort((a, b) => b.score - a.score);
   paletteItems = items.map((x) => x.it);
 
-  // A query that isn't a clear command becomes a quick open/search at the top.
+  // A query that isn't a clear command becomes a quick open/search: at the top, unless a command
+  // contains every word typed ("collapse group", "split view"), which Enter should run instead.
   if (q && (/\s|\.|:/.test(q) || paletteItems.length === 0)) {
-    paletteItems.unshift({ label: `Open “${q}”`, kind: "Go", run: () => tabs.createTab(q) });
+    const words = q.toLowerCase().split(/\s+/);
+    const isCommand = paletteItems.some((it) => it.kind !== "Tab" && it.kind !== "Bookmark" && words.every((w) => it.label.toLowerCase().includes(w)));
+    const open = { label: `Open “${q}”`, kind: "Go", run: () => tabs.createTab(q) };
+    if (isCommand) paletteItems.splice(Math.min(paletteItems.length, 5), 0, open);
+    else paletteItems.unshift(open);
   }
   paletteItems = paletteItems.slice(0, 50);
   paletteActive = 0;
@@ -84,12 +119,26 @@ function renderPalette() {
   paletteItems.forEach((it, i) => {
     const row = document.createElement("div");
     row.className = "cmd-item" + (i === paletteActive ? " active" : "");
-    row.innerHTML =
-      (it.icon ? `<img src="${it.icon}" onerror="this.remove()">` : `<span class="cmd-dot"></span>`) +
-      `<span class="cmd-label"></span>` +
-      (it.kind ? `<span class="cmd-kind">${it.kind}</span>` : "") +
-      (it.hint ? `<span class="cmd-hint">${it.hint}</span>` : "");
-    row.querySelector(".cmd-label").textContent = it.label;
+    // Built node by node: labels, kinds (device names from sync) and icon URLs
+    // all come from pages or other devices.
+    const add = (tag, className, text) => {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      row.appendChild(node);
+      return node;
+    };
+    if (it.icon) {
+      const img = add("img");
+      img.alt = "";
+      img.onerror = () => img.remove();
+      img.src = it.icon;
+    } else {
+      add("span", "cmd-dot");
+    }
+    add("span", "cmd-label", it.label);
+    if (it.kind) add("span", "cmd-kind", it.kind);
+    if (it.hint) add("span", "cmd-hint", it.hint);
     row.addEventListener("mousedown", (e) => { e.preventDefault(); runPalette(i); });
     row.addEventListener("mousemove", () => setActive(i));
     paletteList.appendChild(row);
@@ -151,7 +200,12 @@ function buildFind() {
   document.body.appendChild(findEl);
   findInput = findEl.querySelector("#find-input");
   findCount = findEl.querySelector("#find-count");
-  findInput.addEventListener("input", () => search(findInput.value));
+  // Searching rewrites the page's text nodes, so wait for a pause in typing.
+  let findTimer;
+  findInput.addEventListener("input", () => {
+    clearTimeout(findTimer);
+    findTimer = setTimeout(() => search(findInput.value), 140);
+  });
   findInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
     else if (e.key === "Escape") { e.preventDefault(); closeFind(); }
@@ -163,18 +217,28 @@ function buildFind() {
 
 function clearMarks() {
   if (!findState) return;
+  // Put the text back, then merge the split text nodes once per parent (doing
+  // it per mark made clearing a few thousand matches visibly slow).
+  const parents = new Set();
   for (const m of findState.marks) {
     const parent = m.parentNode;
     if (!parent) continue;
-    parent.replaceChild(document.createTextNode(m.textContent), m);
-    parent.normalize();
+    try {
+      parent.replaceChild(m.ownerDocument.createTextNode(m.textContent), m);
+      parents.add(parent);
+    } catch {}
+  }
+  for (const parent of parents) {
+    try {
+      parent.normalize();
+    } catch {}
   }
   findState.marks = [];
 }
 
 function search(query) {
   const ctx = activeDoc(window.tabs);
-  if (!ctx || !ctx.doc) return;
+  if (!ctx || !ctx.doc || !ctx.doc.body) return;
   clearMarks();
   findState = { doc: ctx.doc, marks: [], current: -1 };
   query = query.trim();
@@ -199,7 +263,7 @@ function search(query) {
     let i = 0, idx;
     const lower = text.toLowerCase();
     while ((idx = lower.indexOf(needle, i)) !== -1) {
-      if (idx > i) frag.appendChild(document.createTextNode(text.slice(i, idx)));
+      if (idx > i) frag.appendChild(ctx.doc.createTextNode(text.slice(i, idx)));
       const mark = ctx.doc.createElement("mark");
       mark.className = "__shadow-find";
       mark.textContent = text.slice(idx, idx + needle.length);
@@ -208,8 +272,8 @@ function search(query) {
       i = idx + needle.length;
       if (findState.marks.length >= 2000) break;
     }
-    if (i < text.length) frag.appendChild(document.createTextNode(text.slice(i)));
-    node.parentNode.replaceChild(frag, node);
+    if (i < text.length) frag.appendChild(ctx.doc.createTextNode(text.slice(i)));
+    node.parentNode?.replaceChild(frag, node);
   }
   if (findState.marks.length) step(1);
   else findCount.textContent = "0/0";

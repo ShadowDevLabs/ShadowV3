@@ -1,0 +1,28 @@
+// Speed and fidelity fixes to the proxy runtime, applied as its files are served (obfuscation.mjs, or
+// index.js with obfuscation off). Each target must match exactly once, so if a package update changes
+// it, startup fails here instead of shipping an unpatched runtime. Re-check or drop the patch then.
+//
+// Written against Scramjet 3.0.0-alpha.1 from the GitHub "latest" release (see vendor/scramjet/).
+// Dropped in the move from 2.0.67-alpha.2, because upstream fixed them:
+//   - Storage key(n) returned the n-th value instead of its name.
+//   - The base URL getter walked the whole document for <base> on every URL (v3 tracks <base> while rewriting).
+const PATCHES = {
+  "/scramjet/scramjet.js": [
+    // getRewriter() still compiles the 600 KB rewriter wasm on every call, on the page's thread:
+    // `new WebAssembly.Module()` runs before initSync() returns early. Compile once and keep it on
+    // `u`, the rewriter pool array.
+    ["(0,i.QR)({module:new o.cu(n)})", "(0,i.QR)({module:u.wasm??=new o.cu(n)})"],
+    // The Storage proxy only passes through names Storage.prototype had when Scramjet started, so
+    // methods sites add later (Momentum's getObject) read as missing items (undefined). Prototype wins now.
+    ["C={get(e,t){if(S(t))return(0,i.rF)(e,t);", "C={get(e,t){if(S(t)||t in Object.getPrototypeOf(e))return(0,i.rF)(e,t);"],
+  ],
+};
+
+/** `text` (a runtime file served at `url`) with its patches applied. */
+export function patchRuntime(url, text) {
+  for (const [from, to] of PATCHES[url] ?? []) {
+    if (text.split(from).length !== 2) throw new Error(`[runtime-patches] ${url}: expected this once, check it after a package update: ${from}`);
+    text = text.replace(from, () => to);
+  }
+  return text;
+}

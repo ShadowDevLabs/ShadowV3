@@ -21,7 +21,7 @@
   width: 14px;
   height: 14px;
   box-sizing: border-box;
-  border: 2px solid var(--border);
+  border: 2px solid var(--line-strong);
   border-top-color: var(--accent);
   border-radius: 50%;
   animation: shadow-spin 0.7s linear infinite;
@@ -39,6 +39,172 @@
   to {
     transform: rotate(360deg);
   }
+}
+
+/* The title gives way first when a tab gets narrow or gains a speaker button. */
+.tab .tab-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Speaker button: there while the tab is making sound, or muted. */
+.tab .tab-audio {
+  display: none;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.tab.audible .tab-audio,
+.tab.muted .tab-audio {
+  display: flex;
+}
+
+.tab .tab-audio svg {
+  display: block;
+  fill: var(--accent-light);
+}
+
+.tab.muted .tab-audio svg {
+  fill: var(--text-muted);
+  opacity: 0.8;
+}
+
+.tab .tab-audio:hover {
+  background: var(--surface-hover);
+}
+
+/* ---- tab groups ------------------------------------------------------------ */
+
+/* The chip is a small tab-strip card of its own: same fill, border and corner
+   radius as a tab, with the group's colour as a dot and as the outline. Its
+   tabs carry that colour in their outline and a faint wash, and sit closer
+   together than ungrouped tabs so the group reads as one block. */
+.tab-group-chip {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 170px;
+  box-sizing: border-box;
+  height: 34px;
+  padding: 0 10px 0 11px;
+  background: color-mix(in srgb, var(--group-color) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--group-color) 50%, transparent);
+  border-radius: var(--r);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.15s var(--ease), background-color 0.15s var(--ease);
+}
+
+.tab-group-chip:hover {
+  border-color: var(--group-color);
+}
+
+.tab-group-chip:focus-visible {
+  outline: 2px solid var(--group-color);
+  outline-offset: 2px;
+}
+
+.tab-group-chip.dragging {
+  opacity: 0.55;
+}
+
+.tab-group-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab-group-name:empty,
+.tab-group-count:empty {
+  display: none;
+}
+
+.tab-group-count {
+  flex: 0 0 auto;
+  min-width: 18px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--group-color) 28%, transparent);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.tab-group-chip svg {
+  flex: 0 0 auto;
+  display: block;
+  margin-left: -2px;
+  fill: currentColor;
+  opacity: 0.6;
+  transition: transform 0.15s ease;
+}
+
+.tab-group-chip.collapsed svg {
+  transform: rotate(-90deg);
+}
+
+.tab.grouped {
+  background: color-mix(in srgb, var(--group-color) 7%, transparent);
+  border-color: color-mix(in srgb, var(--group-color) 30%, transparent);
+}
+
+.tab.grouped.active {
+  background: color-mix(in srgb, var(--group-color) 20%, transparent);
+  border-color: color-mix(in srgb, var(--group-color) 70%, transparent);
+}
+
+.tab.group-collapsed {
+  display: none;
+}
+
+/* Half the usual gap inside a group. */
+body:not(.vertical-tabs) .tab-group-chip + .tab.grouped,
+body:not(.vertical-tabs) .tab.grouped + .tab.grouped {
+  margin-left: -6px;
+}
+
+body.vertical-tabs .tab-group-chip {
+  max-width: none;
+  margin-top: 4px;
+}
+
+body.vertical-tabs .tab-group-chip:hover {
+  background: color-mix(in srgb, var(--group-color) 22%, transparent);
+}
+
+body.vertical-tabs .tab-group-chip + .tab.grouped,
+body.vertical-tabs .tab.grouped + .tab.grouped {
+  margin-top: -4px;
+}
+
+/* Indented under their chip, like items in a folder. */
+body.vertical-tabs .tab.grouped {
+  margin-left: 12px;
+}
+
+/* ---- back / forward ---------------------------------------------------------- */
+
+.control-button.disabled {
+  opacity: 0.4;
+  cursor: default;
+  box-shadow: none;
+}
+
+.control-button.disabled:hover {
+  transform: none;
+  box-shadow: none;
 }
 
 /* Pinned tabs collapse to just their icon. */
@@ -71,18 +237,17 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(145deg, var(--primary), var(--secondary));
-  border: 1px solid var(--border);
+  background: transparent;
+  border: 1px solid transparent;
   border-radius: 10px;
   color: var(--text);
   font-weight: 700;
   cursor: pointer;
-  box-shadow: 0 0 6px var(--accent-glow);
-  transition: box-shadow 0.2s ease;
+  transition: background-color 0.15s ease;
 }
 
 .ext-icon:hover {
-  box-shadow: 0 0 10px var(--accent-glow), 0 0 4px var(--accent-glow);
+  background: var(--primary);
 }
 
 .ext-icon.disabled {
@@ -123,7 +288,7 @@
   right: 16px;
   z-index: 10000;
   background: #fff;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line-strong);
   border-radius: 10px;
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
   overflow: hidden;
@@ -146,34 +311,125 @@
   background: #fff;
 }
 
-/* ---- floating menu (tab menu, extension menus) ------------------------------- */
+/* ---- menus (toolbar menu, its submenus, right-click menus) ------------------- */
 
 .shadow-menu {
   position: fixed;
-  z-index: 10001;
-  min-width: 190px;
-  max-width: 320px;
+  z-index: 10030;
+  box-sizing: border-box;
+  min-width: 200px;
+  max-width: min(340px, calc(100vw - 12px));
+  max-height: calc(100vh - 12px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   padding: 6px;
   background: var(--primary);
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
   font-size: 13px;
+  line-height: 1.3;
   user-select: none;
+  animation: shadow-menu-in 0.09s ease-out;
+}
+
+@keyframes shadow-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+
+.shadow-menu-item,
+.shadow-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border-radius: 6px;
+  white-space: nowrap;
 }
 
 .shadow-menu-item {
-  padding: 6px 12px;
-  border-radius: 5px;
   cursor: pointer;
-  white-space: pre;
+}
+
+/* The leading slot (icon or check mark) only takes space in menus that use it,
+   so every label in a menu starts on the same line. */
+.shadow-menu-lead {
+  display: none;
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+}
+
+.shadow-menu.has-lead > * > .shadow-menu-lead {
+  display: flex;
+}
+
+.shadow-menu svg {
+  display: block;
+  fill: currentColor;
+}
+
+.shadow-menu-lead svg {
+  opacity: 0.85;
+}
+
+.shadow-menu-lead img {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  object-fit: contain;
+}
+
+.shadow-menu-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.shadow-menu-label {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.shadow-menu-item:hover {
-  background: var(--accent-glow);
+.shadow-menu-badge {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  margin-right: 8px;
+  vertical-align: -3px;
+  border-radius: 3px;
+  object-fit: contain;
+}
+
+.shadow-menu-hint {
+  flex: 0 0 auto;
+  margin-left: 18px;
+  color: var(--text-muted);
+  opacity: 0.65;
+  font-size: 12px;
+}
+
+.shadow-menu-arrow {
+  flex: 0 0 auto;
+  margin-right: -4px;
+  opacity: 0.7;
+}
+
+.shadow-menu-item.active,
+.shadow-menu-item.open {
+  background: var(--surface-hover);
 }
 
 .shadow-menu-item.disabled {
@@ -181,24 +437,80 @@
   cursor: default;
 }
 
-.shadow-menu-item.disabled:hover {
-  background: none;
+.shadow-menu-controls {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: -6px;
+}
+
+.shadow-menu-controls button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.shadow-menu-controls button:hover {
+  background: var(--surface-hover);
+}
+
+.shadow-menu-readout {
+  min-width: 44px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .shadow-menu-header {
-  padding: 4px 12px 2px;
+  padding: 6px 10px 2px;
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--text-muted);
+  opacity: 0.75;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+/* Full-bleed rule, edge to edge of the menu. */
 .shadow-menu-separator {
-  margin: 4px 0;
-  border-top: 1px solid var(--border);
+  margin: 5px -6px;
+  border-top: 1px solid var(--line-strong);
+}
+
+/* Short windows (a 1366x768 laptop at 125% zoom is 500px tall): tighter rows, so the toolbar
+   menu still fits under the toolbar instead of running to the bottom edge and scrolling. */
+@media (max-height: 640px) {
+  .shadow-menu {
+    padding: 4px;
+  }
+
+  .shadow-menu-item,
+  .shadow-menu-row {
+    min-height: 27px;
+  }
+
+  .shadow-menu-separator {
+    margin: 3px -4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shadow-menu {
+    animation: none;
+  }
 }
 
 /* ---- toasts ------------------------------------------------------------------ */
@@ -221,7 +533,7 @@
   padding: 10px 14px;
   background: var(--primary);
   color: var(--text);
-  border: 1px solid var(--border);
+  border: 1px solid var(--line-strong);
   border-radius: 10px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   font-size: 13px;
@@ -250,14 +562,14 @@
   padding: 3px 10px;
   background: transparent;
   color: var(--text);
-  border: 1px solid var(--border);
+  border: 1px solid var(--line-strong);
   border-radius: 6px;
   cursor: pointer;
   font-size: 12px;
 }
 
 .shadow-toast-body button:hover {
-  background: var(--accent-glow);
+  background: var(--surface-hover);
 }
 
 /* ---- content ----------------------------------------------------------------- */
@@ -292,7 +604,7 @@ body.immersive #iframes-container > iframe { border: 0 !important; border-radius
   display: flex;
   flex-direction: column;
   background: var(--primary);
-  border: 1px solid var(--border);
+  border: 1px solid var(--line-strong);
   border-radius: 14px;
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
   overflow: hidden;
@@ -301,13 +613,28 @@ body.immersive #iframes-container > iframe { border: 0 !important; border-radius
   padding: 16px 18px;
   background: transparent;
   border: 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--line-strong);
   color: var(--text);
   font-size: 16px;
   font-family: inherit;
   outline: none;
 }
 #cmd-list { overflow-y: auto; padding: 6px; }
+/* A slim inset thumb that clears the box's rounded corners; accent while hovered or dragged. */
+#cmd-list::-webkit-scrollbar { width: 12px; }
+#cmd-list::-webkit-scrollbar-track { background: transparent; margin: 8px 0; }
+#cmd-list::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border: 4px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+  min-height: 32px;
+}
+#cmd-list::-webkit-scrollbar-thumb:hover,
+#cmd-list::-webkit-scrollbar-thumb:active { background-color: color-mix(in srgb, var(--accent) 70%, transparent); }
+@supports not selector(::-webkit-scrollbar) {
+  #cmd-list { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+}
 .cmd-item {
   display: flex;
   align-items: center;
@@ -318,13 +645,13 @@ body.immersive #iframes-container > iframe { border: 0 !important; border-radius
   font-size: 14px;
   color: var(--text);
 }
-.cmd-item.active { background: var(--accent-glow); }
+.cmd-item.active { background: var(--surface-strong); }
 .cmd-item img { width: 18px; height: 18px; border-radius: 4px; object-fit: contain; flex: 0 0 auto; }
 .cmd-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin: 0 6px; flex: 0 0 auto; }
 .cmd-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmd-kind {
   font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em;
-  color: var(--text-muted); border: 1px solid var(--border); border-radius: 5px; padding: 1px 6px;
+  color: var(--text-muted); border: 1px solid var(--line-strong); border-radius: 5px; padding: 1px 6px;
 }
 .cmd-hint { font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 
@@ -340,7 +667,7 @@ body.immersive #iframes-container > iframe { border: 0 !important; border-radius
   gap: 4px;
   padding: 6px 8px;
   background: var(--primary);
-  border: 1px solid var(--border);
+  border: 1px solid var(--line-strong);
   border-radius: 10px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
 }
@@ -352,8 +679,8 @@ body.immersive #iframes-container > iframe { border: 0 !important; border-radius
 #find-count { font-size: 12px; color: var(--text-muted); min-width: 42px; text-align: center; font-variant-numeric: tabular-nums; }
 #find-bar button {
   width: 28px; height: 28px; padding: 0; display: flex; align-items: center; justify-content: center;
-  background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font-size: 12px;
+  background: transparent; color: var(--text); border: 1px solid var(--line-strong); border-radius: 6px; cursor: pointer; font-size: 12px;
 }
-#find-bar button:hover { background: var(--accent-glow); }
+#find-bar button:hover { background: var(--surface-hover); }
 mark.__shadow-find { background: #ffe066; color: #111; border-radius: 2px; }
 mark.__shadow-find.current { background: #ff9f1a; box-shadow: 0 0 0 2px #ff9f1a; }

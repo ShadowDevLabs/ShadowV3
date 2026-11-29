@@ -1,5 +1,5 @@
 * {
-  font-family: "Inter", "Poppins", sans-serif;
+  font-family: var(--font);
   box-sizing: border-box;
 }
 
@@ -12,28 +12,32 @@ html {
   color: var(--text);
   overflow: hidden;
   font-weight: 400;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.01em;
+  -webkit-font-smoothing: antialiased;
 }
 
+/* The glow, drawn by waves.js. */
 .bg-dots {
   position: fixed;
   width: 100%;
   height: 100%;
-  background: radial-gradient(var(--accent) 6%, transparent 8%) 0 0 / 30px 30px;
-  opacity: 0.15;
-  animation: dotsMove 8s linear infinite;
   mask-image: radial-gradient(ellipse 90% 80% at center, rgba(0, 0, 0, 0.9) 50%, rgba(0, 0, 0, 0.5) 75%, rgba(0, 0, 0, 0) 100%);
   -webkit-mask-image: radial-gradient(ellipse 90% 80% at center, rgba(0, 0, 0, 0.9) 50%, rgba(0, 0, 0, 0.5) 75%, rgba(0, 0, 0, 0) 100%);
 }
 
-@keyframes dotsMove {
-  from {
-    background-position: 0 0;
-  }
+.bg-dots canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
 
-  to {
-    background-position: -30px -30px;
-  }
+/* A faint, still dot texture over the glow. */
+.bg-dots::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(var(--text) 8%, transparent 10%) 0 0 / 4px 4px;
+  opacity: 0.05;
 }
 
 .container {
@@ -45,12 +49,12 @@ html {
   padding: 0 2rem;
   position: relative;
   z-index: 1;
-  margin-top: -8vh;
+  margin-top: 0;
 }
 
 h1 {
   font-size: 7rem;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
   text-transform: capitalize;
   text-align: center;
@@ -59,10 +63,10 @@ h1 {
   background-clip: text;
   padding: 5px;
   color: transparent;
-  margin: 0 0 1.5rem 0;
-  letter-spacing: -0.05em;
-  animation: MoveUp 0.8s ease forwards;
-  filter: drop-shadow(0 0 20px var(--accent));
+  margin: 0 0 0.6rem 0;
+  letter-spacing: -0.06em;
+  animation: MoveUp 0.8s var(--ease) forwards;
+  filter: drop-shadow(0 0 32px color-mix(in srgb, var(--accent) 45%, transparent));
 }
 
 .search-container {
@@ -71,57 +75,52 @@ h1 {
   height: 56px;
   width: min(600px, 90vw);
   padding: 0;
-  background: var(--background);
+  background: color-mix(in srgb, var(--primary) 55%, transparent);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
-  border: 1px solid var(--border);
+  border: 1px solid var(--line-strong);
   border-radius: 28px;
-  box-shadow:
-    0 8px 32px rgba(0, 0, 0, 0.3),
-    0 4px 16px var(--accent-glow),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3), inset 0 1px 0 var(--line);
   position: relative;
-  transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: border-color 0.2s var(--ease), box-shadow 0.2s var(--ease);
   margin-bottom: 2rem;
   animation: MoveUp 0.8s ease 0.2s forwards;
   animation-fill-mode: both;
 }
 
 .search-container:hover {
-  transform: translateY(-2px);
-  box-shadow:
-    0 12px 40px rgba(0, 0, 0, 0.4),
-    0 8px 24px var(--accent-glow),
-    inset 0 1px 0 rgba(255, 255, 255, 0.15);
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--text) 24%, transparent);
 }
 
 .search-container:focus-within {
-  border-color: var(--accent);
-  box-shadow:
-    0 12px 40px rgba(0, 0, 0, 0.4),
-    0 0 0 2px var(--accent-glow),
-    0 8px 24px var(--accent-glow),
-    inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  border-color: color-mix(in srgb, var(--accent) 75%, transparent);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3), var(--ring);
+}
+
+/* The form fills the bar, and typed text stops short of the search icon. */
+.search-container form {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
 }
 
 .search-container input {
   border: none;
   outline: none;
-  width: 235%;
-  flex: 1;
+  width: 100%;
+  min-width: 0;
   font-size: 16px;
   font-weight: 400;
   color: var(--text);
   background: transparent;
-  padding: 0 24px;
+  padding: 0 60px 0 24px;
   transition: all 0.3s ease;
   letter-spacing: -0.01em;
 }
 
 .search-container input::placeholder {
-  color: var(--text-muted);
-  opacity: 0.7;
+  color: var(--faint);
 }
 
 .search-icon {
@@ -140,8 +139,7 @@ h1 {
 
 .search-icon:hover {
   color: var(--accent-light);
-  background: rgba(59, 130, 246, 0.15);
-  transform: scale(1.1);
+  background: var(--surface-hover);
 }
 
 .search-icon svg {
@@ -150,13 +148,14 @@ h1 {
   fill: currentColor;
 }
 
+/* Speed dial: a centred grid of tiles, icon on a plate with the name always
+   shown underneath, like a launcher rather than floating buttons. */
 .shortcuts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 24px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, 96px);
+  gap: 8px 12px;
   justify-content: center;
-  align-items: flex-start;
-  width: min(640px, 90vw);
+  width: min(680px, 92vw);
   animation: MoveUp 0.8s ease 0.4s forwards;
   animation-fill-mode: both;
 }
@@ -165,98 +164,71 @@ h1 {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  gap: 10px;
+  padding: 14px 6px 10px;
   text-decoration: none;
   color: var(--text);
-  width: 80px;
   cursor: pointer;
-  height: 80px;
-  background: rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  position: relative;
-  transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
-  overflow: visible;
+  border-radius: 14px;
+  transition: background-color 0.15s ease;
 }
 
-.shortcut::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: linear-gradient(135deg, var(--accent-glow), transparent);
-  opacity: 0;
-  transition: opacity 0.3s ease;
-  border-radius: 16px;
-}
-
-.shortcut:hover {
-  transform: translateY(-4px) scale(1.05);
-  background: rgba(0, 0, 0, 0.8);
-  border-color: var(--accent);
-  box-shadow:
-    0 12px 32px rgba(0, 0, 0, 0.4),
-    0 4px 16px var(--accent-glow),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1);
-}
-
-.shortcut:hover::before {
-  opacity: 1;
+.shortcut:hover,
+.shortcut:focus-visible {
+  background: var(--surface);
+  outline: none;
 }
 
 .shortcut img {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  object-fit: cover;
-  transition: transform 0.3s ease;
-  position: relative;
-  z-index: 1;
+  width: 56px;
+  height: 56px;
+  padding: 13px;
+  border-radius: 50%;
+  object-fit: contain;
+  background: color-mix(in srgb, var(--primary) 60%, transparent);
+  border: 1px solid var(--line-strong);
+  transition: border-color 0.15s var(--ease);
 }
 
 .shortcut:hover img {
-  transform: scale(1.1);
+  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
 }
 
 .shortcut p {
-  position: absolute;
-  bottom: -50px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: var(--primary-dark);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  color: var(--text);
-  padding: 10px 14px;
-  border-radius: 8px;
+  margin: 0;
+  max-width: 100%;
   font-size: 13px;
   font-weight: 500;
+  color: var(--muted);
   white-space: nowrap;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-  border: 1px solid var(--border);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-  z-index: 1000;
-  min-width: max-content;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .shortcut:hover p {
-  opacity: 1;
-  visibility: visible;
-  transform: translateX(-50%) translateY(-8px);
+  color: var(--text);
 }
 
-.add img {
-  background: linear-gradient(135deg, var(--accent), var(--accent-light));
-  border-radius: 10px;
-  padding: 8px;
-  object-fit: contain;
+.add .shortcut-plate {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 1px dashed var(--line-strong);
+  color: var(--muted);
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.add .shortcut-plate svg {
+  width: 24px;
+  height: 24px;
+}
+
+.add:hover .shortcut-plate {
+  border-color: var(--accent);
+  color: var(--text);
 }
 
 .modal {
@@ -279,12 +251,9 @@ h1 {
   -webkit-backdrop-filter: blur(20px);
   margin: 10% auto;
   padding: 32px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  box-shadow:
-    0 24px 64px rgba(0, 0, 0, 0.5),
-    0 8px 32px var(--accent-glow),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow), inset 0 1px 0 var(--line);
   width: min(400px, 90vw);
   color: var(--text);
   position: relative;
@@ -303,13 +272,13 @@ h1 {
   position: absolute;
   top: 16px;
   right: 20px;
-  color: var(--text-muted);
+  color: var(--faint);
   font-size: 24px;
   font-weight: 300;
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
   padding: 4px;
-  border-radius: 50%;
+  border-radius: var(--r-sm);
   line-height: 1;
   width: 32px;
   height: 32px;
@@ -319,8 +288,8 @@ h1 {
 }
 
 .close:hover {
-  color: var(--accent);
-  background: var(--accent-glow);
+  color: var(--text);
+  background: var(--surface-hover);
 }
 
 #shortcut-form,
@@ -332,48 +301,47 @@ h1 {
 
 #shortcut-form label,
 #edit-shortcut-form label {
-  color: var(--text);
-  font-size: 14px;
+  color: var(--muted);
+  font-size: 13px;
   font-weight: 500;
-  margin-bottom: 4px;
+  margin-bottom: -8px;
 }
 
 #shortcut-form input,
 #edit-shortcut-form input {
-  background: var(--secondary);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 12px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  padding: 11px 14px;
   font-size: 14px;
   color: var(--text);
-  transition: all 0.3s ease;
+  transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
 }
 
 #shortcut-form input:focus,
 #edit-shortcut-form input:focus {
   outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-glow);
+  border-color: color-mix(in srgb, var(--accent) 75%, transparent);
+  box-shadow: var(--ring);
 }
 
 #add-shortcut,
 #edit-shortcut {
-  background: linear-gradient(135deg, var(--accent), var(--accent-light));
-  color: white;
+  background: var(--accent);
+  color: var(--on-accent);
   border: none;
-  border-radius: 8px;
-  padding: 12px 24px;
+  border-radius: var(--r-sm);
+  padding: 11px 20px;
   font-size: 14px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: filter 0.15s var(--ease);
   margin-top: 8px;
 }
 
 #add-shortcut:hover,
 #edit-shortcut:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 8px 24px var(--accent-glow);
+  filter: brightness(1.12);
 }
 
 #shortcut-context-menu {
@@ -383,10 +351,10 @@ h1 {
   background: var(--primary-dark);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
-  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  box-shadow: var(--shadow);
+  padding: 6px;
   min-width: 120px;
   animation: increaseScaleFade 0.2s ease forwards;
 }
@@ -403,14 +371,13 @@ h1 {
   display: flex;
   align-items: center;
   gap: 8px;
-  border-radius: 4px;
-  transition: all 0.2s ease;
+  border-radius: var(--r-sm);
+  transition: background-color 0.12s var(--ease);
   font-size: 14px;
 }
 
 .context-menu li:hover {
-  background: var(--accent-glow);
-  color: var(--accent-light);
+  background: var(--surface-hover);
 }
 
 svg {
@@ -485,17 +452,13 @@ svg {
   }
 
   .shortcuts {
-    gap: 20px;
-  }
-
-  .shortcut {
-    width: 70px;
-    height: 70px;
+    grid-template-columns: repeat(auto-fit, 84px);
   }
 
   .shortcut img {
-    width: 36px;
-    height: 36px;
+    width: 50px;
+    height: 50px;
+    padding: 11px;
   }
 }
 
@@ -506,16 +469,13 @@ svg {
   }
 
   .shortcuts {
-    gap: 16px;
-  }
-
-  .shortcut {
-    width: 60px;
-    height: 60px;
+    grid-template-columns: repeat(auto-fit, 76px);
+    gap: 4px 6px;
   }
 
   .shortcut img {
-    width: 32px;
-    height: 32px;
+    width: 46px;
+    height: 46px;
+    padding: 10px;
   }
 }

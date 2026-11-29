@@ -1,10 +1,7 @@
 // Browser-shell side of Chrome extension support.
 //
-// Sapphire (https://github.com/x8rr/sapphire) emulates the chrome.* APIs inside
-// Scramjet frames and runs the extensions' background pages, content scripts and
-// popups. This file is the part Sapphire leaves to the host: the toolbar icons,
-// the popup window, context menus, notifications, permission prompts and
-// installing packages. shadow://extensions talks to it through parent.tabs.extensions.
+// Sapphire emulates chrome.* and runs the extensions. This is the shell side: toolbar icons, popups,
+// context menus, notifications, permission prompts and installs. shadow://extensions uses parent.tabs.extensions.
 import { showMenu, toast } from "/assets/js/ui.js";
 
 const MAX_PACKAGE_BYTES = 64 * 1024 * 1024;
@@ -158,30 +155,36 @@ export class ExtensionUI {
 
   // ---------------------------------------------------------------- host prompts
 
-  showContextMenu(request) {
-    const items = [];
-    const add = (entry, depth) => {
-      if (entry.type === "separator") return items.push({ separator: true });
-      if (entry.children?.length) {
-        items.push({ header: true, label: entry.title });
-        for (const child of entry.children) add(child, depth + 1);
-        return;
-      }
-      items.push({
+  /** An extension context-menu request as showMenu() items. */
+  /** One row per extension, with its items in a submenu. */
+  menuItems(request) {
+    const toItem = (entry) => {
+      if (entry.type === "separator") return { separator: true };
+      if (entry.children?.length) return { label: entry.title, disabled: entry.enabled === false, submenu: entry.children.map(toItem) };
+      return {
         label: entry.title,
-        indent: depth,
         disabled: entry.enabled === false,
         checked: entry.type === "checkbox" || entry.type === "radio" ? !!entry.checked : undefined,
         onclick: () => request.select(entry),
-      });
+      };
     };
+    const byExtension = new Map();
     for (const entry of request.items) {
-      items.push({ header: true, label: entry.extName });
+      const group = byExtension.get(entry.extId) ?? { name: entry.extName, entries: [] };
       // Sapphire groups an extension's top-level items under a synthetic root.
-      if (String(entry.id).startsWith("__sapphire_root_")) for (const child of entry.children) add(child, 0);
-      else add(entry, 0);
+      if (String(entry.id).startsWith("__sapphire_root_")) group.entries.push(...entry.children);
+      else group.entries.push(entry);
+      byExtension.set(entry.extId, group);
     }
-    showMenu(request.x, request.y, items);
+    return [...byExtension].map(([extId, { name, entries }]) => ({
+      label: name,
+      badge: this.summary(extId)?.iconUrl || "/assets/imgs/icons/default-extension.png",
+      submenu: entries.map(toItem),
+    }));
+  }
+
+  showContextMenu(request) {
+    showMenu(request.x, request.y, this.menuItems(request));
   }
 
   notify(extId, id, options = {}, callbacks = {}) {

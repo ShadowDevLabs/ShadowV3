@@ -1,44 +1,6 @@
-const menuButton = document.getElementById("menu-button");
-const dropdown = document.getElementById("menu-dropdown");
-let isDropdownVisible = false;
-let menuButtons = [];
-try { menuButtons = dropdown.querySelectorAll("button[data-add-tab]"); } catch (_) { };
-const iframesContainer = document.getElementById("iframes-container");
+// Window actions used by the toolbar menu (built in tabs.js): fullscreen and the
+// about:blank cloaks.
 
-menuButtons.forEach((button) => {
-  button.addEventListener("click", () => {
-    dropdown.style.display = "none";
-    isDropdownVisible = false;
-  });
-});
-
-function toggleDropdown() {
-  if (isDropdownVisible) {
-    dropdown.style.display = "none";
-  } else {
-    dropdown.style.display = "block";
-  }
-  isDropdownVisible = !isDropdownVisible;
-}
-
-function closeMenu(event) {
-  if (isDropdownVisible) {
-    if (
-      event.target !== menuButton &&
-      !dropdown.contains(event.target) &&
-      event.target !== menuButton
-    ) {
-      dropdown.style.display = "none";
-      isDropdownVisible = false;
-    }
-  }
-}
-
-try { menuButton.addEventListener("click", toggleDropdown); } catch (_) { }
-// Clicking anywhere else closes the menu.
-document.addEventListener("click", closeMenu);
-
-// Menu Buttons
 
 function iframefullscreen() {
   // Look the iframe up through the tab list: tabs can be reordered, iframes are not.
@@ -85,6 +47,8 @@ function abtblank() {
     } else {
       const doc = popup.document;
       const iframe = doc.createElement("iframe");
+      // Screenshot, picture-in-picture and clipboard features need these inside the cloak window.
+      iframe.allow = "display-capture; picture-in-picture; fullscreen; clipboard-read; clipboard-write";
       const style = iframe.style;
       const link = doc.createElement("link");
 
@@ -103,9 +67,7 @@ function abtblank() {
 }
 
 function iframeabtblank() {
-  // Proxied pages are served by the Scramjet controller living in *this* page, so
-  // the encoded iframe URL dies as soon as we navigate away. Open a fresh Shadow
-  // inside the about:blank window instead, pointed straight at the tab's real URL.
+  // The proxied iframe URL dies once we navigate away, so open a fresh Shadow in the about:blank window at the real URL.
   const current = tabs.parseUrl();
   const url = `${location.origin}/?url=${encodeURIComponent(current)}`;
   const width = window.innerWidth;

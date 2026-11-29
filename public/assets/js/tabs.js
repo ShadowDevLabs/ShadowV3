@@ -1,52 +1,123 @@
 import { HistoryHelper } from "/assets/js/history_helper.js";
 import { SettingsManager } from "/assets/js/settings_manager.js";
-import { Controller, Sapphire, ShadowPlugin } from "/dist/shadow-proxy.js";
 import { ExtensionUI } from "/assets/js/extension_ui.js";
-import { showMenu, hideMenu, toast } from "/assets/js/ui.js";
+import { showMenu, hideMenu, menuOpenFor, hidePopover, toast, svgIcon, faviconFor } from "/assets/js/ui.js";
+import { TabGroups } from "/assets/js/tabgroups.js";
+import { watchAudio, setTabMuted, forgetAudio, sameOriginFrames, ICON_SOUND, ICON_MUTED } from "/assets/js/tabaudio.js";
 import { applySitePatches } from "/assets/js/site-patches.js";
 import { openCommandPalette, openFind, closeFind, resetFind } from "/assets/js/features.js";
+import { Downloads, isInlineType, filenameFromDisposition } from "/assets/js/downloads.js";
+import { SiteSettings, showSitePanel } from "/assets/js/sitesettings.js";
+import { Workspaces } from "/assets/js/workspaces.js";
+import { maskDocument } from "/assets/js/textmask.js";
+import {
+  showPageMenu,
+  toolsMenuItems,
+  toggleReader,
+  closeReader,
+  readerIsOpen,
+  readerTabChanged,
+  screenshot,
+  togglePictureInPicture,
+  downloadVideo,
+  setDarkMode,
+  refreshTabDarkMode,
+} from "/assets/js/pagetools.js";
+
+// The proxy stack (Scramjet, Sapphire, ShadowPlugin) only loads on the first proxied page. See bootProxy().
+let Controller, Sapphire, ShadowPlugin;
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    if (document.querySelector(`script[data-lazy="${src}"]`)) return resolve();
+    const el = document.createElement("script");
+    el.src = src;
+    el.dataset.lazy = src;
+    el.onload = () => resolve();
+    el.onerror = () => {
+      el.remove();
+      reject(new Error(`Couldn't load ${src}`));
+    };
+    document.head.append(el);
+  });
+}
 
 const searchInput = document.getElementById("__shadow-search-bar");
 const addTabButton = document.getElementById("add-tab");
 const tabStrip = document.getElementById("tabs-container");
 const iframesContainer = document.getElementById("iframes-container");
+// With more tabs than fit, a mouse wheel scrolls the strip sideways (its scrollbar is hidden).
+tabStrip?.addEventListener(
+  "wheel",
+  (e) => {
+    if (document.body.classList.contains("vertical-tabs") || tabStrip.scrollWidth <= tabStrip.clientWidth) return;
+    if (Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return; // a trackpad's own sideways scroll
+    tabStrip.scrollLeft += e.deltaY;
+    e.preventDefault();
+  },
+  { passive: false },
+);
 
 const DEFAULT_ICON = "/assets/imgs/icons/logo.png";
+// A site whose icon can't be loaded gets a plain globe, not Shadow's logo.
+const GLOBE_ICON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#9aa0a6" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 2.5 15.4 0 18M12 3c-2.5 2.6-2.5 15.4 0 18"/></svg>')}`;
+const googleFavicon = (host) => `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=32`;
 const MAX_CLOSED_TABS = 25;
+// Recently closed tabs survive a reload of the shell (but not the browser tab closing).
+const CLOSED_TABS_KEY = "shadow-closed-tabs";
+// Back/Forward entries kept per tab.
+const MAX_TAB_HISTORY = 50;
 const wsScheme = location.protocol === "https:" ? "wss" : "ws";
 const defaultWisp = `${wsScheme}://${location.host}/wisp/`;
 
-// Proxied URLs look like /~/s/<controller id>/<frame id>/<encoded url>. The ids are
-// random per page load, so an encoded URL is never valid after a reload — anything
-// that has to survive one (saved tabs, history, bookmarks) stores the real URL.
+// Proxied URLs look like /~/s/<controller id>/<frame id>/<encoded url>. The ids change on
+// every load, so saved tabs, history and bookmarks store the real URL instead.
 //
-// The codec functions are stringified into every proxied document by the
-// controller, so they must be self-contained (no closures, no imports).
-const proxyConfig = {
-  prefix: "/~/s/",
-  codec: {
-    // Same XOR scheme Ultraviolet used: keeps hostnames out of the URL bar/filters.
-    encode: (url) => {
-      if (!url) return url;
-      let out = "";
-      for (let i = 0; i < url.length; i++)
-        out += i % 2 ? String.fromCharCode(url.charCodeAt(i) ^ 2) : url[i];
-      return encodeURIComponent(out);
-    },
-    decode: (url) => {
-      if (!url) return url;
-      const [input, ...search] = url.split("?");
-      const dec = decodeURIComponent(input);
-      let out = "";
-      for (let i = 0; i < dec.length; i++)
-        out += i % 2 ? String.fromCharCode(dec.charCodeAt(i) ^ 2) : dec[i];
-      return out + (search.length ? "?" + search.join("?") : "");
-    },
+// The codec gets stringified into each proxied page, so it has to be self-contained.
+// The server normally swaps in per-deploy versions (see loadProxyConfig).
+const uvCodec = {
+  // Same XOR scheme Ultraviolet used.
+  encode: (url) => {
+    if (!url) return url;
+    let out = "";
+    for (let i = 0; i < url.length; i++)
+      out += i % 2 ? String.fromCharCode(url.charCodeAt(i) ^ 2) : url[i];
+    return encodeURIComponent(out);
+  },
+  decode: (url) => {
+    if (!url) return url;
+    const [input, ...search] = url.split("?");
+    const dec = decodeURIComponent(input);
+    let out = "";
+    for (let i = 0; i < dec.length; i++)
+      out += i % 2 ? String.fromCharCode(dec.charCodeAt(i) ^ 2) : dec[i];
+    return out + (search.length ? "?" + search.join("?") : "");
   },
 };
+const proxyConfig = { prefix: "/~/s/", codec: uvCodec };
 
-// Sapphire only knows how to undo Scramjet's default codec; scripts/build.mjs
-// patches it to ask us when it sees a URL encoded with ours.
+/** XORs character i by key digit i (0-7). The key is inlined to stay self-contained. */
+function keyedCodec(key) {
+  const xor = `for(var k="${key}",o="",i=0;i<s.length;i++)o+=String.fromCharCode(s.charCodeAt(i)^(k.charCodeAt(i%k.length)-48));`;
+  return {
+    encode: new Function("u", `if(!u)return u;var s=u;${xor}return encodeURIComponent(o);`),
+    decode: new Function("u", `if(!u)return u;var p=u.split("?"),s=decodeURIComponent(p[0]);${xor}return p.length>1?o+"?"+p.slice(1).join("?"):o;`),
+  };
+}
+
+/** Takes this deployment's proxy prefix and codec from the server; keeps the built-in ones if it has none. */
+async function loadProxyConfig() {
+  try {
+    const { prefix, codecKey } = await fetch("/v1/api/config", { cache: "no-store" }).then((r) => r.json());
+    // Validated: the key is pasted into function source above.
+    if (/^\/[a-z0-9]+\/$/.test(prefix ?? "")) proxyConfig.prefix = prefix;
+    if (/^[0-7]{4,64}$/.test(codecKey ?? "")) proxyConfig.codec = keyedCodec(codecKey);
+  } catch {
+    // offline or an older server: the defaults work everywhere
+  }
+}
+
+// Sapphire only understands Scramjet's default codec, so scripts/build.mjs patches it to ask us for ours.
 globalThis.__shadowUnproxy = (ref) => {
   const path = new URL(String(ref), location.href).pathname;
   if (!path.startsWith(proxyConfig.prefix)) return ref;
@@ -55,10 +126,30 @@ globalThis.__shadowUnproxy = (ref) => {
   return encoded ? proxyConfig.codec.decode(encoded) : ref;
 };
 
+// Material Symbols path data for the toolbar menu (see showMainMenu).
+const ICON = {
+  newTab: "M440-440H200v-80h240v-240h80v240h240v80H520v240h-80v-240Z",
+  private: "M240-80q-33 0-56.5-23.500T160-160v-400q0-33 23.500-56.5T240-640h40v-80q0-83 58.500-141.500T480-920q83 0 141.500 58.500T680-720v80h40q33 0 56.5 23.500T800-560v400q0 33-23.500 56.5T720-80H240Zm0-80h480v-400H240v400Zm240-120q33 0 56.5-23.500T560-360q0-33-23.500-56.5T480-440q-33 0-56.5 23.500T400-360q0 33 23.500 56.5T480-280ZM360-640h240v-80q0-50-35-85t-85-35q-50 0-85 35t-35 85v80ZM240-160v-400 400Z",
+  reopen: "M280-200v-80h284q63 0 109.500-40T720-420q0-60-46.500-100T564-560H312l104 104-56 56-200-200 200-200 56 56-104 104h252q97 0 166.500 63T800-420q0 94-69.500 157T564-200H280Z",
+  downloads: "M480-320 280-520l56-58 104 104v-326h80v326l104-104 56 58-200 200ZM240-160q-33 0-56.500-23.500T160-240v-120h80v120h480v-120h80v120q0 33-23.500 56.500T720-160H240Z",
+  history: "M480-120q-138 0-240.500-91.500T122-440h82q14 104 92.500 172T480-200q117 0 198.500-81.500T760-480q0-117-81.500-198.500T480-760q-69 0-129 32t-101 88h110v80H120v-240h80v94q51-64 124.500-99T480-840q75 0 140.500 28.500t114 77q48.500 48.500 77 114T840-480q0 75-28.500 140.500t-77 114q-48.500 48.500-114 77T480-120Zm112-192L440-464v-216h80v184l128 128-56 56Z",
+  workspaces: "M480-118 120-398l66-50 294 228 294-228 66 50-360 280Zm0-202L120-600l360-280 360 280-360 280Zm0-280Zm0 178 230-178-230-178-230 178 230 178Z",
+  view: "M160-160q-33 0-56.500-23.500T80-240v-480q0-33 23.500-56.500T160-800h640q33 0 56.500 23.500T880-720v480q0 33-23.500 56.500T800-160H160Zm0-80h280v-480H160v480Zm360 0h280v-480H520v480Z",
+  tools: "M120-520v-320h320v320H120Zm0 400v-320h320v320H120Zm400-400v-320h320v320H520Zm0 400v-320h320v320H520Z",
+  settings: "m370-80-16-128q-13-5-24.5-12T307-235l-119 50L78-375l103-78q-1-7-1-13.5v-27q0-6.5 1-13.5L78-585l110-190 119 50q11-8 23-15t24-12l16-128h220l16 128q13 5 24.5 12t22.5 15l119-50 110 190-103 78q1 7 1 13.5v27q0 6.5-2 13.5l103 78-110 190-118-50q-11 8-23 15t-24 12L590-80H370Zm70-80h79l14-106q31-8 57.5-23.5T639-327l99 41 39-68-86-65q5-14 7-29.5t2-31.5q0-16-2-31.5t-7-29.5l86-65-39-68-99 42q-22-23-48.5-38.5T533-694l-13-106h-79l-14 106q-31 8-57.5 23.5T321-633l-99-41-39 68 86 64q-5 15-7 30t-2 32q0 16 2 31t7 30l-86 65 39 68 99-42q22 23 48.5 38.5T427-266l13 106Zm42-180q58 0 99-41t41-99q0-58-41-99t-99-41q-59 0-99.5 41T342-480q0 58 40.5 99t99.5 41Zm-2-140Z",
+  extensions: "M352-120H200q-33 0-56.500-23.500T120-200v-152q48 0 84-30.500t36-77.500q0-47-36-77.500T120-568v-152q0-33 23.500-56.500T200-800h160q0-42 29-71t71-29q42 0 71 29t29 71h160q33 0 56.500 23.500T800-720v160q42 0 71 29t29 71q0 42-29 71t-71 29v160q0 33-23.500 56.500T720-120H568q0-50-31.500-85T460-240q-45 0-76.500 35T352-120Zm-152-80h85q24-66 77-93t98-27q45 0 98 27t77 93h85v-240h80q8 0 14-6t6-14q0-8-6-14t-14-6h-80v-240H480v-80q0-8-6-14t-14-6q-8 0-14 6t-6 14v80H200v88q54 20 87 67t33 105q0 57-33 104t-87 68v88Zm260-260Z",
+  games: "M189-160q-60 0-102.5-43T42-307q0-9 1-18t3-18l84-336q14-54 57-87.5t98-33.5h390q55 0 98 33.5t57 87.5l84 336q2 9 3.5 18.5T919-306q0 61-43.5 103.5T771-160q-42 0-78-22t-54-60l-28-58q-5-10-15-15t-21-5H385q-11 0-21 5t-15 15l-28 58q-18 38-54 60t-78 22Zm3-80q19 0 34.5-10t23.5-27l28-57q15-31 44-48.5t63-17.5h190q34 0 63 18t45 48l28 57q8 17 23.5 27t34.5 10q28 0 48-18.5t21-46.5q0 1-2-19l-84-335q-7-27-28-44t-49-17H285q-28 0-49.5 17T208-659l-84 335q-2 6-2 18 0 28 20.5 47t49.5 19Zm348-280q17 0 28.5-11.5T580-560q0-17-11.5-28.5T540-600q-17 0-28.5 11.5T500-560q0 17 11.5 28.5T540-520Zm80-80q17 0 28.5-11.5T660-640q0-17-11.5-28.5T620-680q-17 0-28.5 11.5T580-640q0 17 11.5 28.5T620-600Zm0 160q17 0 28.5-11.5T660-480q0-17-11.5-28.5T620-520q-17 0-28.5 11.5T580-480q0 17 11.5 28.5T620-440Zm80-80q17 0 28.5-11.5T740-560q0-17-11.5-28.5T700-600q-17 0-28.5 11.5T660-560q0 17 11.5 28.5T700-520Zm-360 60q13 0 21.5-8.5T370-490v-40h40q13 0 21.5-8.5T440-560q0-13-8.5-21.5T410-590h-40v-40q0-13-8.5-21.5T340-660q-13 0-21.5 8.5T310-630v40h-40q-13 0-21.5 8.5T240-560q0 13 8.5 21.5T270-530h40v40q0 13 8.5 21.5T340-460Zm140-20Z",
+  more: "M240-400q-33 0-56.500-23.500T160-480q0-33 23.500-56.500T240-560q33 0 56.500 23.500T320-480q0 33-23.500 56.500T240-400Zm240 0q-33 0-56.500-23.500T400-480q0-33 23.500-56.500T480-560q33 0 56.500 23.500T560-480q0 33-23.500 56.500T480-400Zm240 0q-33 0-56.500-23.500T640-480q0-33 23.500-56.500T720-560q33 0 56.500 23.500T800-480q0 33-23.500 56.500T720-400Z",
+  bookmark: "m354-287 126-76 126 77-33-144 111-96-146-13-58-136-58 135-146 13 111 97-33 143ZM233-120l65-281L80-590l288-25 112-265 112 265 288 25-218 189 65 281-247-149-247 149Z",
+  zoom: "M784-120 532-372q-30 24-69 38t-83 14q-109 0-184.5-75.5T120-580q0-109 75.5-184.5T380-840q109 0 184.5 75.5T640-580q0 44-14 83t-38 69l252 252-56 56ZM380-400q75 0 127.5-52.5T560-580q0-75-52.5-127.5T380-760q-75 0-127.5 52.5T200-580q0 75 52.5 127.5T380-400Zm-40-60v-80h-80v-80h80v-80h80v80h80v80h-80v80h-80Z",
+  fullscreen: "M120-120v-200h80v120h120v80H120Zm520 0v-80h120v-120h80v200H640ZM120-640v-200h200v80H200v120h-80Zm640 0v-120H640v-80h200v200h-80Z",
+};
+
 const isInternal = (url) => url.startsWith("shadow://");
-// A same-origin Shadow page loaded straight into the iframe (arcade embed, games),
-// never run through the proxy.
-const isLocalPath = (url) => /^\/[^/]/.test(url);
+// Shadow pages and blob: downloads load directly, never through the proxy.
+const isLocalPath = (url) => /^\/[^/\\]/.test(url) || url.startsWith(`blob:${location.origin}/`);
+// Pages that talk to the extension runtime, so they need the proxy booted first.
+const needsProxy = (url) => /^shadow:\/\/(extensions|store)\b/.test(url);
 const internalPath = (url) => `/pages/${url.slice("shadow://".length)}.html`;
 const internalIcon = (url) =>
   `/assets/imgs/icons/pages/${url.slice("shadow://".length).split("/")[0]}.png`;
@@ -71,11 +162,24 @@ function hostnameOf(url) {
   }
 }
 
+/** A small icon for a URL in a menu (recently closed, back/forward lists). */
+const menuIconFor = (url) => (isInternal(url) ? internalIcon(url) : /^https?:/i.test(url) ? faviconFor(url) : DEFAULT_ICON);
+
 class Tab {
   constructor() {
     this.activeTabIndex = -1;
     this.tabsArr = [];
     this.closedTabs = [];
+    try {
+      const stored = JSON.parse(sessionStorage.getItem(CLOSED_TABS_KEY) || "[]");
+      if (Array.isArray(stored)) {
+        this.closedTabs = stored
+          .filter((entry) => entry && typeof entry.url === "string" && entry.url)
+          .slice(-MAX_CLOSED_TABS)
+          .map((entry) => ({ url: entry.url, title: String(entry.title ?? ""), pinned: !!entry.pinned, index: Number(entry.index) || 0 }));
+      }
+    } catch {}
+    this.groups = new TabGroups(this, tabStrip);
     this.nextTabId = 1;
     this.controller = null;
     this.sapphire = null;
@@ -90,6 +194,15 @@ class Tab {
     this.brokenSitesLastUpdated = Date.now();
     this.history = new HistoryHelper();
     this.settings = new SettingsManager();
+    this.siteSettings = new SiteSettings(this.settings);
+    this.downloads = new Downloads(this);
+    this.workspaces = new Workspaces(this);
+    /** Split view: {left, right} tab objects while two tabs share the window, else null. */
+    this.split = null;
+    this.forceDark = false;
+    this.verticalTabs = false;
+    this.proxyBoot = null;
+    this.warmed = new Map();
 
     document.getElementById("uv-form").addEventListener("submit", (e) => {
       e.preventDefault();
@@ -122,6 +235,10 @@ class Tab {
           break;
       }
     });
+    // Changes made in other frames (the settings page, sync) arrive here.
+    try {
+      new BroadcastChannel("shadow-settings").addEventListener("message", (e) => this.onRemoteSetting(e.data?.key));
+    } catch {}
 
     this.defaults = [
       { key: "search-suggestions", value: true },
@@ -146,9 +263,7 @@ class Tab {
   // ---------------------------------------------------------------- startup
 
   async setDefaults() {
-    for (const i of this.defaults) {
-      await this.settings.default(i.key, i.value);
-    }
+    await Promise.all(this.defaults.map((i) => this.settings.default(i.key, i.value)));
   }
 
   async init() {
@@ -156,17 +271,29 @@ class Tab {
     this.searchSuggestionsEngine = await this.settings.get("search-suggestions-engine");
     this.searchSuggestions = await this.settings.get("search-suggestions");
     this.searchEngine = await this.settings.get("search-engine");
-    this.userAgent = (await this.settings.get("user-agent")) || null;
     await this.settings.default("panic-url", "https://classroom.google.com");
-    this.panicKey = (await this.settings.get("panic-key")) || null;
+    const [userAgent, panicKey, forceDark, maskText, autoSave, verticalTabs] = await Promise.all([
+      this.settings.get("user-agent"),
+      this.settings.get("panic-key"),
+      this.settings.get("force-dark"),
+      this.settings.get("mask-text"),
+      this.settings.get("downloads-autosave"),
+      this.settings.get("vertical-tabs"),
+      this.siteSettings.ready,
+    ]);
+    this.userAgent = userAgent || null;
+    this.panicKey = panicKey || null;
     this.panicUrl = (await this.settings.get("panic-url")) || "https://www.google.com";
+    this.forceDark = !!forceDark;
+    this.maskText = maskText !== false;
+    this.downloads.autoSave = autoSave !== false;
+    this.setVerticalTabs(!!verticalTabs, false);
 
-    try {
-      await this.bootProxy();
-    } catch (e) {
-      // Internal pages still work without the proxy; proxied loads show the error.
-      this.proxyError = e;
-      console.error("[PROXY] Failed to start Scramjet:", e);
+    // Register the service worker now; Scramjet waits for the first proxied page.
+    this.registerServiceWorker().catch((e) => console.debug("[SW]", e));
+    if (await this.hasExtensions()) {
+      // Extensions need their background pages and toolbar buttons up front.
+      this.ensureProxy().catch(() => {});
     }
 
     // /?url=<address> opens straight to a page (used by "Open Tab in Abt:Blank").
@@ -178,28 +305,81 @@ class Tab {
       history.replaceState(null, "", location.pathname + (query ? `?${query}` : ""));
     }
 
-    const open = await this.history.getOpen();
-    if (!deepLink && (await this.settings.get("save-tabs")) && Array.isArray(open) && open.length > 1) {
-      await this.loadAllTabs(open);
+    if (!deepLink && (await this.settings.get("save-tabs"))) {
+      const open = await this.history.getOpen();
+      if (Array.isArray(open) && open.length > 1) await this.loadAllTabs(open);
     }
     if (deepLink) await this.createTab(deepLink);
     if (this.tabsArr.length === 0) await this.createTab();
     return true;
   }
 
+  registerServiceWorker() {
+    if (!("serviceWorker" in navigator)) {
+      return Promise.reject(new Error("This browser doesn't support service workers."));
+    }
+    this.swRegistration ??= navigator.serviceWorker.register("/sw.js", { scope: "/" });
+    return this.swRegistration;
+  }
+
+  /** Whether any extension is installed, without booting the extension runtime. */
+  async hasExtensions() {
+    const known = await this.settings.get("has-extensions");
+    if (typeof known === "boolean") return known;
+    // Never recorded (first run of this version): look for Sapphire's database.
+    try {
+      if (!indexedDB.databases) return true;
+      return (await indexedDB.databases()).some((db) => db.name === "sapphire_extensions");
+    } catch {
+      return true;
+    }
+  }
+
+  /**
+   * Boots the proxy once, on first use. Rejects if it can't start; the next call retries.
+   */
+  ensureProxy() {
+    if (this.controller) return Promise.resolve();
+    this.proxyBoot ??= this.bootProxy().then(
+      () => {
+        this.proxyError = null;
+      },
+      (e) => {
+        this.proxyError = e;
+        this.proxyBoot = null;
+        console.error("[PROXY] Failed to start Scramjet:", e);
+        throw e;
+      },
+    );
+    return this.proxyBoot;
+  }
+
   /** Service worker -> transport -> Scramjet controller -> Sapphire (extensions). */
   async bootProxy() {
-    if (!("serviceWorker" in navigator)) {
-      throw new Error("This browser doesn't support service workers.");
-    }
-    if (typeof $scramjet === "undefined" || typeof $scramjetController === "undefined") {
-      throw new Error("Scramjet failed to load.");
+    const configReady = loadProxyConfig();
+    const controllerUrl = "/controller/controller.api.js";
+    const bundleUrl = "/dist/shadow-proxy.js";
+    // Fetch dependencies together while keeping execution in dependency order.
+    const apiPreload = Object.assign(document.createElement("link"), { rel: "preload", as: "script", href: controllerUrl });
+    const bundlePreload = Object.assign(document.createElement("link"), { rel: "modulepreload", href: bundleUrl });
+    document.head.append(apiPreload, bundlePreload);
+    try {
+      if (typeof $scramjet === "undefined") await loadScript("/scramjet/scramjet.js");
+      if (typeof $scramjetController === "undefined") await loadScript(controllerUrl);
+      if (typeof $scramjet === "undefined" || typeof $scramjetController === "undefined") {
+        throw new Error("Scramjet failed to load.");
+      }
+      ({ Controller, Sapphire, ShadowPlugin } = await import(bundleUrl));
+    } finally {
+      apiPreload.remove();
+      bundlePreload.remove();
     }
 
-    await navigator.serviceWorker.register("/sw.js", { scope: "/" });
-    const registration = await navigator.serviceWorker.ready;
-    if (!navigator.serviceWorker.controller) {
-      // First visit (or a hard reload): wait for the worker to claim this page.
+    const registration = await this.registerServiceWorker();
+    await navigator.serviceWorker.ready;
+    // After a first visit, hard reload or deploy the new worker takes over right away.
+    // Wait for it, or the controller binds to the worker being replaced.
+    if (!navigator.serviceWorker.controller || registration.installing || registration.waiting) {
       await new Promise((resolve) => {
         navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true });
         setTimeout(resolve, 3000);
@@ -208,25 +388,54 @@ class Tab {
     const serviceworker = navigator.serviceWorker.controller ?? registration.active;
     if (!serviceworker) throw new Error("The service worker never became active.");
 
-    await this.setTransport();
+    await Promise.all([this.setTransport(), configReady]);
 
-    this.controller = new Controller({
+    const controller = new Controller({
       serviceworker,
       transport: this.transport,
       config: proxyConfig,
     });
-    await this.controller.wait();
+    await controller.wait();
 
     this.extensions = new ExtensionUI(this);
     this.sapphire = new Sapphire({ host: this.hostBindings() });
-    this.sapphire.attachController(this.controller);
+    this.sapphire.attachController(controller);
     this.extensions.attach(this.sapphire);
     try {
       await this.sapphire.init(); // starts previously installed extensions
     } catch (e) {
       console.error("[EXT] Failed to restore extensions:", e);
     }
+    // Only now can proxied pages load: every tab opened so far gets its frame.
+    this.controller = controller;
+    for (const tab of this.tabsArr) {
+      this.ensureFrame(tab);
+      this.sapphire.notifyTabCreated(tab.id);
+    }
+    const rememberExtensions = () => {
+      try {
+        const has = this.sapphire.getInstalledExtensions(null).length > 0;
+        if (has !== this.knownHasExtensions) this.settings.set("has-extensions", (this.knownHasExtensions = has));
+      } catch {}
+    };
+    this.sapphire.onChange(rememberExtensions);
+    rememberExtensions();
     this.extensions.render();
+  }
+
+  /** Attaches a Scramjet frame (and the extension + Shadow plugins) to a tab's iframe. */
+  ensureFrame(tab) {
+    if (tab.frame || !this.controller) return;
+    const plugins = [
+      new ShadowPlugin({
+        onDocument: (ctx) => this.onDocument(tab, ctx),
+        getUserAgent: () => this.siteSettings.userAgentFor(this.hostFor(tab)) ?? this.userAgent,
+        onNavigationResponse: (info) => this.onNavigationResponse(tab, info),
+        onResponse: (info) => this.onProxyResponse(tab, info),
+      }),
+    ];
+    if (this.sapphire) plugins.unshift(this.sapphire.createPlugin(tab.id));
+    tab.frame = this.controller.createFrame(tab.iframe, { plugins });
   }
 
   /** What Sapphire needs from the browser shell to back chrome.tabs & friends. */
@@ -243,8 +452,10 @@ class Tab {
       getActiveTabId: () => this.tabsArr[this.activeTabIndex]?.id ?? null,
       getTabWindow: (id) => byId(id)?.iframe.contentWindow ?? null,
       createTab: async (url, { active } = { active: true }) => {
+        // (Not "the last tab": a new tab doesn't always land at the end.)
+        const id = this.nextTabId;
         await this.createTab(url || "shadow://new", undefined, { active: active !== false });
-        return this.tabsArr[this.tabsArr.length - 1].id;
+        return id;
       },
       navigateTab: (id, url) => {
         if (id === null) return void this.createTab(url);
@@ -277,7 +488,17 @@ class Tab {
       createNotification: (extId, id, options, callbacks) =>
         this.extensions.notify(extId, id, options, callbacks),
       clearNotification: (extId, id) => this.extensions.clearNotification(extId, id),
-      showContextMenu: (request) => this.extensions.showContextMenu(request),
+      // Sapphire's contextmenu listener fires first. Park its entries for our menu to pick up.
+      showContextMenu: (request) => {
+        this.pendingExtMenu = request;
+        setTimeout(() => {
+          if (this.pendingExtMenu !== request) return;
+          this.pendingExtMenu = null;
+          this.extensions.showContextMenu(request);
+        }, 60);
+      },
+      // No docked side panel here, so it opens in split view.
+      openSidePanel: (extId, path) => void this.openInSplit(`chrome-extension://${extId}/${String(path).replace(/^\/+/, "")}`),
       requestPermissions: (extId, permissions, origins) =>
         this.extensions.requestPermissions(extId, permissions, origins),
     };
@@ -292,7 +513,10 @@ class Tab {
       url: this.currentUrl(tab),
       title: this.titleFor(tab),
       active: index === this.activeTabIndex,
+      incognito: !!tab.private,
       pinned: tab.pinned,
+      audible: !!tab.audio?.audible,
+      mutedInfo: { muted: !!tab.muted },
       status: tab.loading ? "loading" : "complete",
       favIconUrl: tab.img.src || undefined,
     };
@@ -303,7 +527,9 @@ class Tab {
   async setTransport(url, transport) {
     url = url ?? ((await this.settings.get("server")) || defaultWisp);
     transport = transport ?? ((await this.settings.get("transport")) || "/epoxy/index.mjs");
-    if (!/^\/(epoxy|libcurl)\/index\.mjs$/.test(transport)) transport = "/epoxy/index.mjs";
+    // The server may rewrite these paths per seed, so older saved values are matched by name.
+    const transports = ["/epoxy/index.mjs", "/libcurl/index.mjs"];
+    if (!transports.includes(transport)) transport = transports[/libcurl/.test(transport) ? 1 : 0];
     // A saved "default server" URL follows the page's scheme (wss on https, ws on http).
     try {
       const parsed = new URL(url);
@@ -332,39 +558,86 @@ class Tab {
     this.searchEngine = await this.settings.get("search-engine");
   }
 
-  async load(src, i = this.activeTabIndex) {
+  /**
+   * @param {{history?: boolean}} [options] history=false means Back/Forward revisiting an entry.
+   */
+  async load(src, i = this.activeTabIndex, { history = true } = {}) {
     this.hideSuggestions();
     const tab = this.tabsArr[i];
     if (!tab || typeof src !== "string" || !src.trim()) return false;
+    if (history) {
+      // Typed, clicked in the shell, or opened by it: a navigation the user asked for.
+      tab.shellNav = true;
+      tab.expecting = false;
+    }
 
     let url = self.resolveInput(src, this.searchEngine);
-    if (/^https?:/i.test(url)) {
+    // An extension can replace the new tab page (manifest chrome_url_overrides.newtab), as in Chrome.
+    if (url === "shadow://new") url = (await this.newTabOverride()) ?? url;
+    if (/^https?:/i.test(url) && !this.isExtensionUrl(url)) {
       const broken = await this.checkSite(url);
       if (broken && (await this.brokenDisclaimer(broken))) {
         url = self.resolveInput(broken, this.searchEngine);
       }
     }
 
+    // The tab went away while the broken-site prompt was up.
+    if (!this.tabsArr.includes(tab)) return false;
+    // A fixed title/icon (a game's name, set by createTab or the embed page)
+    // belongs to the page it was given for, not to wherever the tab goes next.
+    if (tab.fixedFor !== url) {
+      tab.title = null;
+      tab.icon = null;
+      tab.fixedFor = null;
+    }
     tab.url = url;
     tab.pendingUrl = null;
+    tab.proxyFailed = false;
+    const token = (tab.navToken = (tab.navToken ?? 0) + 1);
     this.setLoading(tab, true);
     if (i === this.activeTabIndex) resetFind();
+    readerTabChanged(tab);
+    this.renderTab(tab);
+    if (i === this.activeTabIndex) this.updateOmni();
 
+    const proxied = !isInternal(url) && !isLocalPath(url) && url !== "about:blank";
+    if (proxied || needsProxy(url)) {
+      try {
+        await this.ensureProxy();
+      } catch {
+        // Internal pages still work without the proxy; proxied loads show the error.
+      }
+      // The tab was closed or sent somewhere else while the proxy was starting.
+      if (!this.tabsArr.includes(tab) || tab.navToken !== token) return false;
+    }
+
+    // srcdoc (the "proxy unavailable" notice) wins over src for as long as it's set.
+    tab.iframe.removeAttribute("srcdoc");
     if (isInternal(url)) {
       tab.iframe.src = internalPath(url);
-    } else if (isLocalPath(url)) {
-      tab.iframe.src = url;
-    } else if (url === "about:blank") {
+    } else if (!proxied) {
       tab.iframe.src = url;
     } else if (!this.controller) {
       this.showProxyError(tab, url);
     } else {
+      this.ensureFrame(tab);
       tab.frame.go(this.sapphire.resolveUrl(url));
     }
-    this.renderTab(tab);
-    if (i === this.activeTabIndex) this.updateOmni();
     this.saveTabs();
     return true;
+  }
+
+  /** The URL of the extension page that replaces the new tab page, if an enabled extension asks to. */
+  async newTabOverride() {
+    if (!this.sapphire) {
+      if (!(await this.hasExtensions())) return null;
+      await this.ensureProxy().catch(() => {});
+    }
+    return this.sapphire?.getNewTabOverride()?.url ?? null;
+  }
+
+  isExtensionUrl(url) {
+    return /^https:\/\/[a-p]{32}\.sapphire-extension\.invalid\//.test(url);
   }
 
   showProxyError(tab, url) {
@@ -373,6 +646,8 @@ class Tab {
 <div style="max-width:520px;padding:24px"><h2>Shadow couldn't start the proxy</h2>
 <p id="m"></p><p id="u" style="opacity:.6;word-break:break-all"></p>
 <p>Try reloading the page, or use a current version of Chrome, Edge or Firefox.</p></div></body>`;
+    this.setLoading(tab, false);
+    tab.proxyFailed = true; // reload retries the address instead of this notice
     tab.iframe.srcdoc = doc;
     tab.iframe.addEventListener(
       "load",
@@ -390,13 +665,15 @@ class Tab {
   /**
    * @param {string} [src] URL / search text / shadow:// page
    * @param {string} [title] fixed title for the tab
-   * @param {{active?: boolean, lazy?: boolean, pinned?: boolean, index?: number}} [options]
-   *   lazy tabs aren't loaded until they're first shown (used when restoring a session).
+   * @param {{active?: boolean, lazy?: boolean, pinned?: boolean, index?: number, private?: boolean, groupId?: string|null}} [options]
+   *   lazy: don't load until first shown (session restore).
+   *   private: leaves no trace in history, the saved session or "reopen closed tab".
+   *   groupId: tab group to join. A tab opened at a position joins the previous tab's group.
    */
   async createTab(
     src = this.tabsArr.length === 0 ? "shadow://home" : "shadow://new",
     title,
-    { active = true, lazy = false, pinned = false, index } = {},
+    { active = true, lazy = false, pinned = false, index, private: isPrivate = false, groupId } = {},
   ) {
     const tab = {
       id: this.nextTabId++,
@@ -408,12 +685,29 @@ class Tab {
       url: self.resolveInput(src, this.searchEngine),
       pendingUrl: null,
       pinned: false,
+      private: !!isPrivate,
       loading: false,
       zoom: 1,
       lastHistoryUrl: null,
+      icon: null,
+      fixedFor: null,
+      proxyFailed: false,
+      groupId: null,
+      muted: false,
+      audio: null,
+      audioEl: null,
+      // Back/Forward: this tab's own list of pages (see recordHistory).
+      hist: [],
+      histIndex: -1,
+      userActed: false,
+      shellNav: false,
+      expecting: false,
+      leavingUrl: null,
     };
+    if (tab.title) tab.fixedFor = tab.url;
 
     tab.tab.classList.add("tab");
+    tab.tab.classList.toggle("private", tab.private);
     tab.tab.dataset.tabId = String(tab.id);
     this.createTabItems(tab);
     tab.iframe.title = "Content IFrame";
@@ -421,24 +715,25 @@ class Tab {
     tab.iframe.addEventListener("load", () => this.onFrameLoad(tab));
     iframesContainer.appendChild(tab.iframe);
 
-    if (this.controller) {
-      tab.frame = this.controller.createFrame(tab.iframe, {
-        plugins: [
-          this.sapphire.createPlugin(tab.id),
-          new ShadowPlugin({
-            onDocument: (ctx) => this.onDocument(tab, ctx),
-            getUserAgent: () => this.userAgent,
-          }),
-        ],
-      });
-    }
+    // Before the proxy has booted there is no frame yet; bootProxy() adds one
+    // to every open tab when it finishes.
+    this.ensureFrame(tab);
 
     const at = typeof index === "number" ? Math.min(Math.max(index, 0), this.tabsArr.length) : this.tabsArr.length;
     this.tabsArr.splice(at, 0, tab);
     if (at <= this.activeTabIndex) this.activeTabIndex++;
     tabStrip.insertBefore(tab.tab, this.tabsArr[at + 1]?.tab ?? addTabButton);
     if (pinned) this.setPinned(at, true, false);
-    this.sapphire?.notifyTabCreated(tab.id);
+    else {
+      if (groupId === undefined && typeof index === "number") groupId = this.tabsArr[at - 1]?.groupId ?? null;
+      if (groupId && this.groups.get(groupId)) {
+        if (typeof index === "number") tab.groupId = groupId;
+        else this.groups.add(tab, groupId); // no position asked for: the end of the group
+      }
+      this.groups.settle(tab);
+    }
+    this.groups.render();
+    if (this.controller) this.sapphire?.notifyTabCreated(tab.id);
 
     if (lazy && !active) {
       tab.pendingUrl = tab.url;
@@ -454,8 +749,13 @@ class Tab {
     tab.img.className = "tab-icon";
     tab.img.alt = "";
     tab.img.draggable = false;
+    // The site's own icon failed (none, or it doesn't load through the proxy): try Google's copy of
+    // it, then a globe. Only the tab's internal pages fall back to Shadow's logo.
     tab.img.onerror = () => {
-      if (!tab.img.src.endsWith(DEFAULT_ICON)) tab.img.src = DEFAULT_ICON;
+      const url = tab.pendingUrl ?? tab.url ?? "";
+      const host = /^https?:/i.test(url) && hostnameOf(url);
+      const next = !host ? DEFAULT_ICON : tab.img.src === googleFavicon(host) ? GLOBE_ICON : googleFavicon(host);
+      if (tab.img.src !== next && tab.img.src !== GLOBE_ICON) tab.img.src = next;
     };
     tab.tab.appendChild(tab.img);
 
@@ -466,6 +766,17 @@ class Tab {
     const titleContainer = document.createElement("div");
     titleContainer.className = "tab-title";
     tab.tab.appendChild(titleContainer);
+
+    // Speaker: shown while the tab is making sound (or muted); click to mute.
+    const audioBtn = document.createElement("span");
+    audioBtn.className = "tab-audio";
+    audioBtn.setAttribute("role", "button");
+    audioBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.toggleMute(this.tabsArr.indexOf(tab));
+    });
+    tab.audioEl = audioBtn;
+    tab.tab.appendChild(audioBtn);
 
     const closeBtn = document.createElement("span");
     closeBtn.className = "close-tab-button";
@@ -491,16 +802,29 @@ class Tab {
     this.makeDraggable(tab);
   }
 
-  closeTab(i = this.activeTabIndex, force = false) {
+  /**
+   * @param {boolean} [force] don't open a fresh tab when the last one closes
+   * @param {{remember?: boolean}} [options] remember=false keeps it out of "reopen closed tab"
+   */
+  closeTab(i = this.activeTabIndex, force = false, { remember = true } = {}) {
     const tab = this.tabsArr[i];
     if (!tab) return;
 
     const url = tab.pendingUrl ?? this.currentUrl(tab);
-    if (url && url !== "shadow://new" && url !== "about:blank") {
-      this.closedTabs.push({ url, pinned: tab.pinned, index: i });
+    if (remember && !tab.private && url && url !== "shadow://new" && url !== "about:blank" && !url.startsWith("blob:")) {
+      this.closedTabs.push({ url, title: this.titleFor(tab), pinned: tab.pinned, index: i, groupId: tab.groupId });
       if (this.closedTabs.length > MAX_CLOSED_TABS) this.closedTabs.shift();
+      this.saveClosedTabs();
     }
+    forgetAudio(tab);
 
+    readerTabChanged(tab);
+    if (this.split && (this.split.left === tab || this.split.right === tab)) {
+      // The other half takes over the whole window.
+      const other = this.split.left === tab ? this.split.right : this.split.left;
+      this.endSplit();
+      if (this.tabsArr[this.activeTabIndex] === tab) this.switchTab(this.tabsArr.indexOf(other));
+    }
     const wasActive = this.activeTabIndex === i;
     tab.iframe.remove();
     tab.tab.remove();
@@ -509,7 +833,8 @@ class Tab {
       const at = this.controller.frames.indexOf(tab.frame);
       if (at !== -1) this.controller.frames.splice(at, 1);
     }
-    this.sapphire?.notifyTabRemoved(tab.id);
+    if (this.controller) this.sapphire?.notifyTabRemoved(tab.id);
+    this.groups.render(); // a group that just lost its last tab goes with it
 
     if (this.tabsArr.length === 0) {
       this.activeTabIndex = -1;
@@ -522,17 +847,31 @@ class Tab {
     this.saveTabs();
   }
 
-  reopenClosedTab() {
-    const closed = this.closedTabs.pop();
-    if (!closed) return false;
-    this.createTab(closed.url, undefined, { pinned: closed.pinned, index: closed.index });
+  saveClosedTabs() {
+    try {
+      sessionStorage.setItem(CLOSED_TABS_KEY, JSON.stringify(this.closedTabs.map(({ url, title, pinned, index }) => ({ url, title, pinned, index }))));
+    } catch {}
+  }
+
+  /** Reopens the most recently closed tab, or a specific entry of this.closedTabs. */
+  reopenClosedTab(entry) {
+    const at = entry ? this.closedTabs.indexOf(entry) : this.closedTabs.length - 1;
+    if (at < 0) return false;
+    const [closed] = this.closedTabs.splice(at, 1);
+    this.saveClosedTabs();
+    this.createTab(closed.url, undefined, {
+      pinned: closed.pinned,
+      index: closed.index,
+      // Back into its group if that group is still around.
+      groupId: closed.groupId && this.groups.get(closed.groupId) ? closed.groupId : null,
+    });
     return true;
   }
 
   duplicateTab(i = this.activeTabIndex) {
     const tab = this.tabsArr[i];
     if (!tab) return;
-    this.createTab(tab.pendingUrl ?? this.currentUrl(tab), undefined, { index: i + 1 });
+    this.createTab(tab.pendingUrl ?? this.currentUrl(tab), undefined, { index: i + 1, private: tab.private });
   }
 
   closeOtherTabs(i = this.activeTabIndex) {
@@ -553,13 +892,14 @@ class Tab {
     const tab = this.tabsArr[i];
     if (!tab || tab.pinned === pinned) return;
     tab.pinned = pinned;
+    if (pinned) tab.groupId = null; // pinned tabs live outside groups
     tab.tab.classList.toggle("pinned", pinned);
     const pinnedCount = this.tabsArr.filter((t) => t.pinned && t !== tab).length;
     this.moveTab(i, pinnedCount, save);
   }
 
   /** Reorders the strip only — iframes never move in the DOM, so nothing reloads. */
-  moveTab(from, to, save = true) {
+  moveTab(from, to, save = true, { regroup = true } = {}) {
     if (from === to || !this.tabsArr[from]) return;
     const active = this.tabsArr[this.activeTabIndex];
     const [tab] = this.tabsArr.splice(from, 1);
@@ -570,6 +910,9 @@ class Tab {
     this.tabsArr.splice(to, 0, tab);
     tabStrip.insertBefore(tab.tab, this.tabsArr[to + 1]?.tab ?? addTabButton);
     this.activeTabIndex = this.tabsArr.indexOf(active);
+    // Dropped between two tabs of a group it joins them; away from its own, it leaves.
+    if (regroup) this.groups.settle(tab);
+    this.groups.render();
     if (save) this.saveTabs();
   }
 
@@ -588,13 +931,21 @@ class Tab {
       this.saveTabs();
     });
     el.addEventListener("dragover", (e) => {
+      if (this.draggingGroup) {
+        if (tab.groupId === this.draggingGroup) return;
+        e.preventDefault();
+        const rect = el.getBoundingClientRect();
+        const before = this.verticalTabs ? e.clientY < rect.top + rect.height / 2 : e.clientX < rect.left + rect.width / 2;
+        this.groups.moveGroup(this.draggingGroup, tab, before);
+        return;
+      }
       const dragged = this.dragging;
       if (!dragged || dragged === tab) return;
       e.preventDefault();
       // Pinned and unpinned tabs each stay in their own group.
       if (dragged.pinned !== tab.pinned) return;
       const rect = el.getBoundingClientRect();
-      const before = e.clientX < rect.left + rect.width / 2;
+      const before = this.verticalTabs ? e.clientY < rect.top + rect.height / 2 : e.clientX < rect.left + rect.width / 2;
       const from = this.tabsArr.indexOf(dragged);
       let to = this.tabsArr.indexOf(tab);
       if (from < to && before) to -= 1;
@@ -606,10 +957,16 @@ class Tab {
   showTabMenu(i, x, y) {
     const tab = this.tabsArr[i];
     if (!tab) return;
+    const inSplit = !!this.split && (this.split.left === tab || this.split.right === tab);
     showMenu(x, y, [
       { label: "Reload", onclick: () => this.refresh(i) },
       { label: "Duplicate", onclick: () => this.duplicateTab(i) },
       { label: tab.pinned ? "Unpin" : "Pin", onclick: () => this.setPinned(i, !tab.pinned) },
+      { label: tab.muted ? "Unmute tab" : "Mute tab", onclick: () => this.toggleMute(this.tabsArr.indexOf(tab)) },
+      ...this.groups.menuItemsFor(tab),
+      inSplit
+        ? { label: "Exit split view", onclick: () => this.endSplit() }
+        : { label: "Open in split view", onclick: () => this.splitWith(i), disabled: this.tabsArr.length < 2 || i === this.activeTabIndex },
       { separator: true },
       { label: "Close", onclick: () => this.closeTab(i) },
       { label: "Close other tabs", onclick: () => this.closeOtherTabs(i), disabled: this.tabsArr.length < 2 },
@@ -622,12 +979,22 @@ class Tab {
   switchTab(i) {
     const tab = this.tabsArr[i];
     if (!tab) return;
+    const previous = this.tabsArr[this.activeTabIndex];
+    if (previous !== tab) readerTabChanged();
+    if (this.split && tab !== this.split.left && tab !== this.split.right) {
+      // A tab from outside the pair replaces whichever half has focus.
+      const side = previous === this.split.right ? "right" : "left";
+      this.split[side] = tab;
+    }
     document
       .querySelectorAll(".tab.active, #iframes-container > iframe.active")
       .forEach((elem) => elem.classList.remove("active"));
     tab.iframe.classList.add("active");
     tab.tab.classList.add("active");
     this.activeTabIndex = i;
+    // A tab inside a folded group can't be the one on screen: unfold it.
+    if (this.groups.of(tab)?.collapsed) this.groups.setCollapsed(tab.groupId, false);
+    this.renderSplit();
     tab.tab.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     this.extensions?.hidePopup();
 
@@ -637,23 +1004,139 @@ class Tab {
       this.updateOmni();
       this.renderTab(tab);
     }
-    this.sapphire?.notifyTabActivated(tab.id);
+    if (this.controller) this.sapphire?.notifyTabActivated(tab.id);
     this.extensions?.render();
     this.saveTabs();
+  }
+
+  // ---------------------------------------------------------------- split view
+
+  /** Shows tab `i` beside the active tab. */
+  splitWith(i) {
+    const other = this.tabsArr[i];
+    const active = this.tabsArr[this.activeTabIndex];
+    if (!other || !active || other === active) return;
+    this.split = { left: active, right: other };
+    this.renderSplit();
+    if (other.pendingUrl) this.load(other.pendingUrl, i); // a restored tab that hasn't loaded yet
+  }
+
+  /** Opens a URL in a new tab beside the active one. */
+  async openInSplit(url = "shadow://new") {
+    const active = this.tabsArr[this.activeTabIndex];
+    await this.createTab(url, undefined, { active: false, index: this.activeTabIndex + 1, private: active?.private });
+    this.splitWith(this.tabsArr.indexOf(active) + 1);
+  }
+
+  /** Menu / Alt+S: split with the neighbouring tab (or a new one), or leave split view. */
+  toggleSplit() {
+    if (this.split) return this.endSplit();
+    if (this.tabsArr.length < 2) return void this.openInSplit();
+    const i = this.activeTabIndex;
+    this.splitWith(i + 1 < this.tabsArr.length ? i + 1 : i - 1);
+  }
+
+  endSplit() {
+    if (!this.split) return;
+    this.split = null;
+    this.renderSplit();
+  }
+
+  renderSplit() {
+    const split = this.split;
+    iframesContainer.classList.toggle("split", !!split);
+    for (const tab of this.tabsArr) {
+      tab.iframe.classList.toggle("split-left", !!split && split.left === tab);
+      tab.iframe.classList.toggle("split-right", !!split && split.right === tab);
+      tab.tab.classList.toggle("in-split", !!split && (split.left === tab || split.right === tab));
+    }
+    let divider = document.getElementById("split-divider");
+    if (!split) return void divider?.remove();
+    if (!divider) {
+      divider = document.createElement("div");
+      divider.id = "split-divider";
+      divider.title = "Drag to resize, double-click to reset";
+      // Iframes swallow pointer events, so they're made inert while dragging.
+      divider.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        divider.setPointerCapture(e.pointerId);
+        iframesContainer.classList.add("resizing");
+      });
+      divider.addEventListener("pointermove", (e) => {
+        if (!iframesContainer.classList.contains("resizing")) return;
+        const rect = iframesContainer.getBoundingClientRect();
+        const ratio = Math.min(0.8, Math.max(0.2, (e.clientX - rect.left) / rect.width));
+        iframesContainer.style.setProperty("--split", String(ratio));
+      });
+      const stop = () => iframesContainer.classList.remove("resizing");
+      divider.addEventListener("pointerup", stop);
+      divider.addEventListener("pointercancel", stop);
+      divider.addEventListener("dblclick", () => iframesContainer.style.removeProperty("--split"));
+      iframesContainer.append(divider);
+    }
+  }
+
+  /** A click or key press landed in a tab's page: in split view that half takes focus. */
+  focusPane(tab) {
+    if (!this.split || this.tabsArr[this.activeTabIndex] === tab) return;
+    if (tab === this.split.left || tab === this.split.right) this.switchTab(this.tabsArr.indexOf(tab));
   }
 
   // ---------------------------------------------------------------- frame events
 
   /**
-   * Called by ShadowPlugin for every proxied document (top level and subframes)
-   * as soon as Scramjet has initialised it. This replaces the old onload hook
-   * that lived in uv.config.js and the 5 second polling loop.
+   * Called by ShadowPlugin for each proxied document (top level and subframes).
    */
   onDocument(tab, { window: win, isTopLevel, client }) {
-    const refresh = () => this.noteNavigation(tab);
+    const refresh = (how) => this.noteNavigation(tab, typeof how === "string" ? how : undefined);
+    if (this.maskText) {
+      try {
+        maskDocument(win);
+      } catch (e) {
+        console.warn("[shadow] text masking failed", e);
+      }
+    }
 
-    win.addEventListener("keydown", (e) => this.handleKey(e), true);
-    win.addEventListener("mousedown", () => this.dismissOverlays(), true);
+    win.addEventListener(
+      "keydown",
+      (e) => {
+        tab.userActed = true;
+        this.handleKey(e);
+      },
+      true,
+    );
+    win.addEventListener(
+      "mousedown",
+      () => {
+        tab.userActed = true;
+        this.dismissOverlays();
+        this.focusPane(tab);
+      },
+      true,
+    );
+    try {
+      watchAudio(this, tab, win);
+    } catch {}
+    // Our own right-click menu. Shift+right-click keeps the browser's.
+    win.addEventListener(
+      "contextmenu",
+      (e) => {
+        if (e.shiftKey) return;
+        e.preventDefault();
+        const ext = this.pendingExtMenu; // parked by Sapphire's listener, which runs first
+        this.pendingExtMenu = null;
+        this.focusPane(tab);
+        showPageMenu(this, tab, win, e, ext ? this.extensions.menuItems(ext) : []);
+      },
+      true,
+    );
+    // Inject forced dark mode early so the page doesn't flash white. Re-checked after styles load.
+    const dark = () => setDarkMode(win, isTopLevel, this.darkModeFor(tab) && (isTopLevel || !!tab.iframe.contentDocument?.getElementById("__shadow-dark")));
+    try {
+      dark();
+      win.addEventListener("DOMContentLoaded", dark);
+      win.addEventListener("load", dark);
+    } catch {}
 
     // target="_blank" links and window.open() become Shadow tabs instead of
     // escaping into real browser tabs.
@@ -661,19 +1144,25 @@ class Tab {
       if (e.defaultPrevented || e.button !== 0) return;
       const link = e.target?.closest?.("a[href]");
       if (!link) return;
+      const href = link.href; // the element's own (Scramjet) getter returns the real URL
+      // <a download>: fetch it into the downloads manager instead of navigating.
+      if (link.hasAttribute("download") && /^(https?|blob|data):/i.test(href)) {
+        e.preventDefault();
+        this.downloads.start({ url: href, win, name: link.getAttribute("download") || "" });
+        return;
+      }
       const newTab = link.target === "_blank" || e.ctrlKey || e.metaKey;
       if (!newTab) return;
-      const href = link.href; // the element's own (Scramjet) getter returns the real URL
       if (!/^https?:/i.test(href)) return;
       e.preventDefault();
-      this.createTab(href, undefined, { active: !(e.ctrlKey || e.metaKey), index: this.tabsArr.indexOf(tab) + 1 });
+      this.createTab(href, undefined, { active: !(e.ctrlKey || e.metaKey), index: this.tabsArr.indexOf(tab) + 1, private: tab.private });
     });
     win.open = (url) => {
       let target = "shadow://new";
       try {
         if (url) target = new URL(String(url), String(client.url)).href;
       } catch {}
-      this.createTab(target, undefined, { index: this.tabsArr.indexOf(tab) + 1 });
+      this.createTab(target, undefined, { index: this.tabsArr.indexOf(tab) + 1, private: tab.private });
       return null;
     };
 
@@ -681,15 +1170,17 @@ class Tab {
 
     tab.url = String(client.url);
     win.addEventListener("beforeunload", () => this.setLoading(tab, true));
-    win.addEventListener("DOMContentLoaded", refresh);
-    win.addEventListener("popstate", refresh);
-    win.addEventListener("hashchange", refresh);
+    win.addEventListener("DOMContentLoaded", () => refresh());
+    win.addEventListener("popstate", () => refresh("traverse"));
+    win.addEventListener("hashchange", () => refresh());
+    const historyProto = Object.getPrototypeOf(win.history);
     for (const method of ["pushState", "replaceState"]) {
-      const original = win.history[method];
-      if (typeof original !== "function") continue;
+      if (typeof historyProto?.[method] !== "function") continue;
+      const how = method === "replaceState" ? "replace" : undefined;
       win.history[method] = function (...args) {
-        const result = original.apply(this, args);
-        queueMicrotask(refresh);
+        // Looked up per call because proxy-entry.js may wrap these later.
+        const result = historyProto[method].apply(this, args);
+        queueMicrotask(() => refresh(how));
         return result;
       };
     }
@@ -720,19 +1211,101 @@ class Tab {
       // Internal pages aren't run through Scramjet, so wire their shortcuts here.
       if (win && !this.isProxied(tab) && !win.__shadowWired) {
         win.__shadowWired = true;
-        win.addEventListener("keydown", (e) => this.handleKey(e), true);
-        win.addEventListener("mousedown", () => this.dismissOverlays(), true);
+        win.addEventListener(
+          "keydown",
+          (e) => {
+            tab.userActed = true;
+            this.handleKey(e);
+          },
+          true,
+        );
+        win.addEventListener(
+          "mousedown",
+          () => {
+            tab.userActed = true;
+            this.dismissOverlays();
+            this.focusPane(tab);
+          },
+          true,
+        );
+        // Our page menu here too, as on proxied pages. The browser's own menu over the shell eats
+        // the click that dismisses it, so the next click (often on ⋮) did nothing. Bubble phase:
+        // a page's own right-click menu (shortcuts on the new tab page) calls preventDefault first.
+        win.addEventListener("contextmenu", (e) => {
+          if (e.defaultPrevented || e.shiftKey) return;
+          e.preventDefault();
+          this.focusPane(tab);
+          showPageMenu(this, tab, win, e);
+        });
       }
+      // Shadow's own pages and the games they embed don't go through Scramjet,
+      // so there's no earlier moment to hook their audio than this.
+      if (win && !this.isProxied(tab)) for (const frame of sameOriginFrames(win)) watchAudio(this, tab, frame);
     } catch {}
-    this.applyZoom(tab);
     this.noteNavigation(tab);
+    this.applyZoom(tab);
+  }
+
+  /**
+   * A navigation got its response. Attachments and types the browser can't show go to downloads;
+      * returning true answers with a 204 so the tab stays put.
+   */
+  onNavigationResponse(tab, { url, headers, body }) {
+    const header = (name) => headers.find(([key]) => key.toLowerCase() === name)?.[1] ?? "";
+    const disposition = header("content-disposition");
+    const type = header("content-type");
+    const attachment = /^\s*attachment/i.test(disposition);
+    if (!attachment && isInlineType(type)) return false;
+
+    this.downloads.fromBody({
+      body,
+      url,
+      name: filenameFromDisposition(disposition),
+      mime: type,
+      size: Number(header("content-length")),
+    });
+    // Nothing navigates, so undo the "loading" state the click put the tab in.
+    setTimeout(() => {
+      if (!this.tabsArr.includes(tab)) return;
+      this.setLoading(tab, false);
+      let blank = true;
+      try {
+        const href = tab.iframe.contentWindow.location.href;
+        blank = href === "about:blank" || href === "about:srcdoc";
+      } catch {}
+      if (blank) {
+        // The tab was opened just for this file (a download link in a new tab).
+        if (this.tabsArr.length > 1) this.closeTab(this.tabsArr.indexOf(tab), false, { remember: false });
+        else this.load("shadow://new", this.tabsArr.indexOf(tab));
+      } else {
+        this.noteNavigation(tab);
+      }
+    }, 0);
+    return true;
+  }
+
+  /** Every proxied response, after rewriting: the place for per-site response rules. */
+  onProxyResponse(tab, { url, destination, headers }) {
+    if (destination !== "document" && destination !== "iframe") return;
+    // The top document decides by its own host; frames follow the tab they're in.
+    let host = this.hostFor(tab);
+    if (destination === "document") {
+      try {
+        host = new URL(url).hostname;
+      } catch {}
+    }
+    if (this.siteSettings.get(host).js === false) {
+      // Scramjet strips the site's own CSP; this one switches scripts off entirely.
+      headers.set("content-security-policy", "script-src 'none'");
+    }
   }
 
   /** The tab's URL may have changed: refresh the strip, omnibox, history, saved tabs. */
-  noteNavigation(tab) {
+  noteNavigation(tab, how) {
     if (!this.tabsArr.includes(tab)) return;
     const url = this.currentUrl(tab);
     if (url && url !== "about:blank") tab.url = url;
+    this.recordHistory(tab, url, how);
     // Websites assume a white canvas; Shadow's own pages paint their own background.
     tab.iframe.classList.toggle("proxied", this.isProxied(tab));
     this.renderTab(tab);
@@ -740,7 +1313,14 @@ class Tab {
       this.updateOmni();
       this.extensions?.render();
     }
-    if (/^https?:/i.test(url) && url !== tab.lastHistoryUrl && !tab.loading) {
+    // Per-site zoom: applied when the tab lands on a different site.
+    const host = this.hostFor(tab);
+    if (host !== tab.zoomHost) {
+      tab.zoomHost = host;
+      tab.zoom = this.siteSettings.get(host).zoom ?? 1;
+      this.applyZoom(tab);
+    }
+    if (!tab.private && /^https?:/i.test(url) && url !== tab.lastHistoryUrl && !tab.loading) {
       tab.lastHistoryUrl = url;
       this.updateHistory(
         url,
@@ -751,13 +1331,120 @@ class Tab {
     this.saveTabs();
   }
 
-  dismissOverlays() {
+  // ---------------------------------------------------------------- back / forward
+
+  /**
+   * Each tab keeps its own history, since the browser's is shared by every iframe.
+   *
+   * User-caused navigations (typing, clicking) add an entry. Ones the page makes itself
+   * (redirects, replaceState) replace the current one, so Back never bounces off a redirect.
+   *
+   * @param {"replace" | "traverse"} [how] replaceState, or the page moving through history (popstate)
+   */
+  recordHistory(tab, url, how) {
+    if (!url || url === "about:blank") return;
+    const current = tab.hist[tab.histIndex];
+    if (tab.expecting) {
+      // Our own Back/Forward is on its way; the page being left is still showing.
+      if (url === tab.leavingUrl) return;
+      tab.expecting = false;
+      tab.leavingUrl = null;
+      if (current && current.url !== url) {
+        current.url = url; // the entry redirected somewhere else this time
+        current.title = "";
+      }
+    } else {
+      if (current?.url === url) return;
+      if (how === "traverse") {
+        if (tab.hist[tab.histIndex - 1]?.url === url) tab.histIndex -= 1;
+        else if (tab.hist[tab.histIndex + 1]?.url === url) tab.histIndex += 1;
+        else how = undefined;
+      }
+      if (how !== "traverse") {
+        if (current && (how === "replace" || !(tab.userActed || tab.shellNav))) {
+          current.url = url;
+          current.title = "";
+        } else {
+          tab.hist.length = tab.histIndex + 1; // anything "forward" is gone
+          tab.hist.push({ url, title: "" });
+          if (tab.hist.length > MAX_TAB_HISTORY) tab.hist.shift();
+          tab.histIndex = tab.hist.length - 1;
+        }
+      }
+    }
+    tab.userActed = false;
+    tab.shellNav = false;
+    if (this.tabsArr[this.activeTabIndex] === tab) this.updateNavButtons();
+  }
+
+  /** Revisits entry `to` of a tab's own history. */
+  goToHistory(tab, to) {
+    const entry = tab?.hist[to];
+    const i = this.tabsArr.indexOf(tab);
+    if (!entry || i === -1 || to === tab.histIndex) return;
+    tab.leavingUrl = tab.hist[tab.histIndex]?.url ?? null;
+    tab.histIndex = to;
+    tab.expecting = true;
+    this.updateNavButtons();
+    this.load(entry.url, i, { history: false });
+  }
+
+  updateNavButtons() {
+    const tab = this.tabsArr[this.activeTabIndex];
+    document.getElementById("back-button")?.classList.toggle("disabled", !tab || tab.histIndex <= 0);
+    document.getElementById("forward-button")?.classList.toggle("disabled", !tab || tab.histIndex >= tab.hist.length - 1);
+  }
+
+  /** Right-click on Back / Forward: the pages that button can reach, nearest first. */
+  showHistoryMenu(direction, anchor) {
+    const tab = this.tabsArr[this.activeTabIndex];
+    if (!tab) return;
+    if (menuOpenFor(anchor)) return hideMenu();
+    const indexes = [];
+    if (direction < 0) for (let n = tab.histIndex - 1; n >= 0; n--) indexes.push(n);
+    else for (let n = tab.histIndex + 1; n < tab.hist.length; n++) indexes.push(n);
+    if (indexes.length === 0) return;
+    showMenu(
+      0,
+      0,
+      indexes.slice(0, 15).map((n) => {
+        const entry = tab.hist[n];
+        return { label: entry.title || entry.url, title: entry.url, image: menuIconFor(entry.url), onclick: () => this.goToHistory(tab, n) };
+      }),
+      { anchor, align: "start" },
+    );
+  }
+
+  // ---------------------------------------------------------------- sound
+
+  toggleMute(i = this.activeTabIndex) {
+    const tab = this.tabsArr[i];
+    if (!tab) return;
+    setTabMuted(this, tab, !tab.muted);
+    toast(tab.muted ? "Tab muted." : "Tab unmuted.", { timeout: 1200 });
+  }
+
+  /** Shows / hides a tab's speaker button (tabaudio.js calls this when its state changes). */
+  renderAudio(tab) {
+    const audible = !!tab.audio?.audible;
+    const state = tab.muted ? "muted" : audible ? "sound" : "";
+    tab.tab.classList.toggle("audible", state === "sound");
+    tab.tab.classList.toggle("muted", state === "muted");
+    const button = tab.audioEl;
+    if (!button || button.dataset.state === state) return;
+    button.dataset.state = state;
+    button.replaceChildren(...(state ? [svgIcon(state === "muted" ? ICON_MUTED : ICON_SOUND, 16)] : []));
+    button.title = state === "muted" ? "Unmute tab" : "Mute tab";
+  }
+
+  dismissOverlays({ keepReader = false } = {}) {
     this.hideSuggestions();
     hideMenu();
+    hidePopover();
     this.extensions?.hidePopup();
     closeFind();
+    if (!keepReader && readerIsOpen()) closeReader();
     if (this.immersive) this.toggleImmersive(false);
-    window.closeMenu?.({ target: document.body });
   }
 
   setLoading(tab, loading) {
@@ -793,7 +1480,9 @@ class Tab {
         return tab.url;
       }
     }
-    if (loc.origin !== location.origin) return tab.url;
+    if (loc.origin !== location.origin || loc.protocol === "blob:") return tab.url;
+    // Local pages that aren't shadow:// pages (the arcade, embeds) keep their path.
+    if (isLocalPath(tab.url ?? "") && !tab.url.startsWith("blob:") && loc.pathname.startsWith(tab.url.split(/[?#]/)[0].replace(/[^/]*$/, ""))) return tab.url;
     const page = loc.pathname.replace(".html", "").replace("/pages/", "").replace(/\//g, "");
     return "shadow://" + (page || "home");
   }
@@ -806,6 +1495,9 @@ class Tab {
 
   titleFor(tab) {
     if (tab.title) return tab.title;
+    // Fixed names: the cloak rewrites these pages' <title>.
+    const start = (tab.pendingUrl ?? tab.url ?? "").match(/^shadow:\/\/(home|new)$/)?.[1];
+    if (start) return start === "home" ? "Home" : "New Tab";
     let title = "";
     if (!tab.pendingUrl) {
       try {
@@ -822,6 +1514,7 @@ class Tab {
   }
 
   iconFor(tab) {
+    if (tab.icon) return tab.icon;
     const url = tab.pendingUrl ?? this.currentUrl(tab) ?? "";
     if (isInternal(url)) return internalIcon(url);
     if (!tab.pendingUrl && this.isProxied(tab)) {
@@ -829,10 +1522,7 @@ class Tab {
         const doc = tab.iframe.contentDocument;
         const link = doc?.querySelector('link[rel~="icon" i], link[rel="shortcut icon" i], link[rel="apple-touch-icon" i]');
         if (link) {
-          // Scramjet already rewrote the attribute in the document, so the raw
-          // value is a proxied URL that loads through this tab's frame. Read it
-          // with this window's untouched getAttribute — the frame's own one is
-          // hooked to hand pages back the original, unproxied value.
+          // Scramjet already rewrote this; use this window's getAttribute, since the frame's returns the original.
           const raw = Element.prototype.getAttribute.call(link, "href");
           if (raw) return new URL(raw, tab.iframe.contentWindow.location.href).href;
         }
@@ -845,7 +1535,7 @@ class Tab {
       } catch {}
     }
     const host = hostnameOf(url);
-    return host ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=32` : DEFAULT_ICON;
+    return host ? googleFavicon(host) : DEFAULT_ICON;
   }
 
   renderTab(tab) {
@@ -853,6 +1543,9 @@ class Tab {
     const titleEl = tab.tab.querySelector(".tab-title");
     if (titleEl.textContent !== title) titleEl.textContent = title;
     tab.tab.title = title;
+    // The Back/Forward list shows page titles; a page's title is only known once it has loaded.
+    const entry = tab.hist[tab.histIndex];
+    if (entry && !tab.loading && !tab.expecting && !tab.pendingUrl) entry.title = title;
     const icon = this.iconFor(tab);
     if (tab.iconUrl !== icon) {
       tab.iconUrl = icon;
@@ -862,9 +1555,23 @@ class Tab {
 
   updateOmni() {
     const tab = this.tabsArr[this.activeTabIndex];
+    this.updateNavButtons();
     if (!tab || document.activeElement === searchInput) return;
     const url = this.currentUrl(tab) ?? "";
-    searchInput.value = url === "shadow://new" || url === "shadow://home" ? "" : url;
+    // An extension's new tab page keeps the bar empty too, like Chrome's.
+    const override = this.sapphire?.getNewTabOverride();
+    const newTab = url === "shadow://new" || (!!override && url === this.sapphire.displayUrl(override.url));
+    searchInput.value = newTab || url === "shadow://home" || url.startsWith("blob:") ? "" : url;
+    document.getElementById("uv-form").classList.toggle("private", !!tab.private);
+    // The page info chip, as in Chrome: tune icon on websites, "Not secure" on plain http, an info
+    // icon on Shadow's own pages and a plain search icon (not clickable) on the new tab page.
+    const site = document.getElementById("site-button");
+    if (site) {
+      const kind = !searchInput.value ? "search" : /^http:/i.test(url) ? "insecure" : /^https:/i.test(url) ? "secure" : "internal";
+      site.dataset.kind = kind;
+      site.disabled = kind === "search";
+    }
+    window.bookmarksManager?.updateStar(url);
   }
 
   getTabInfo(i = this.activeTabIndex) {
@@ -902,6 +1609,14 @@ class Tab {
       container.classList.add("hidden");
       return;
     }
+    // CSS anchor positioning handles this (index.css); measure only as a fallback.
+    if (!CSS.supports("anchor-name: --a")) {
+      const form = document.getElementById("uv-form").getBoundingClientRect();
+      const wrap = container.parentElement.getBoundingClientRect();
+      container.style.marginLeft = `${form.left - wrap.left}px`;
+      container.style.width = `${form.width}px`;
+      container.style.top = `${form.bottom - wrap.top - 1}px`;
+    }
     container.classList.remove("hidden");
     [...container.children].forEach((elem, i) => {
       const text = suggestions[i];
@@ -922,14 +1637,18 @@ class Tab {
 
   async saveTabsNow() {
     if (this.restoring) return;
-    const entries = this.tabsArr.map((tab) => ({
+    // Private tabs and opened downloads (blob: URLs die with the page) aren't saved.
+    const saved = this.tabsArr.filter((tab) => !tab.private && !(tab.pendingUrl ?? tab.url ?? "").startsWith("blob:"));
+    const entries = saved.map((tab) => ({
       url: tab.pendingUrl ?? tab.url,
       pinned: tab.pinned,
+      group: this.groups.serialize(tab),
     }));
+    const active = Math.max(0, saved.indexOf(this.tabsArr[this.activeTabIndex]));
     try {
       (await navigator.serviceWorker.getRegistration()).active.postMessage({
         reason: "save-open-tabs",
-        data: [...entries, this.activeTabIndex],
+        data: [...entries, active],
       });
     } catch (e) {
       console.log(`[ATL] Issue with sending request to service worker: ${e}`);
@@ -937,14 +1656,13 @@ class Tab {
   }
 
   /**
-   * Saved tabs are [...entries, activeIndex]. Entries are {url, pinned}; sessions
-   * saved before the Scramjet migration are strings holding Ultraviolet-encoded
-   * paths, which are decoded here so nobody loses their tabs on update.
+   * Saved tabs are [...entries, activeIndex], entries being {url, pinned}. Old sessions
+   * stored Ultraviolet-encoded strings, which are decoded here.
    */
   async loadAllTabs(open) {
     const legacyDecode = (src) => {
       const prefix = "/uv/service/";
-      if (src.startsWith(prefix)) return proxyConfig.codec.decode(src.slice(prefix.length));
+      if (src.startsWith(prefix)) return uvCodec.decode(src.slice(prefix.length));
       if (src.startsWith("/pages/")) return "shadow://" + src.replace("/pages/", "").replace(".html", "");
       return src;
     };
@@ -957,11 +1675,15 @@ class Tab {
     if (!Number.isInteger(active) || active < 0 || active >= entries.length) active = 0;
 
     this.restoring = true;
+    const restored = [];
     try {
       for (const entry of entries) {
         // Only the active tab loads now; the rest load when first clicked.
+        const id = this.nextTabId;
         await this.createTab(entry.url, undefined, { active: false, lazy: true, pinned: !!entry.pinned });
+        restored.push(this.tabsArr.find((tab) => tab.id === id));
       }
+      this.groups.restore(restored, entries.map((entry) => entry.group));
     } finally {
       this.restoring = false;
     }
@@ -990,17 +1712,29 @@ class Tab {
   refresh(i = this.activeTabIndex) {
     const tab = this.tabsArr[i];
     if (!tab) return;
-    if (tab.pendingUrl) return void this.load(tab.pendingUrl, i);
+    this.hideSuggestions();
+    const url = this.currentUrl(tab);
+    if (tab.pendingUrl || tab.proxyFailed) return this.load(url, i, { history: false });
     this.setLoading(tab, true);
-    tab.iframe.contentWindow.location.reload();
+    try {
+      const frame = tab.iframe.contentWindow;
+      if (!frame || (frame.location.href === "about:blank" && url !== "about:blank")) {
+        return this.load(url, i, { history: false });
+      }
+      frame.location.reload();
+    } catch {
+      return this.load(url, i, { history: false });
+    }
   }
 
   forward(i = this.activeTabIndex) {
-    this.tabsArr[i]?.iframe.contentWindow.history.forward();
+    const tab = this.tabsArr[i];
+    if (tab) this.goToHistory(tab, tab.histIndex + 1);
   }
 
   backward(i = this.activeTabIndex) {
-    this.tabsArr[i]?.iframe.contentWindow.history.back();
+    const tab = this.tabsArr[i];
+    if (tab) this.goToHistory(tab, tab.histIndex - 1);
   }
 
   async checkSite(url) {
@@ -1044,8 +1778,7 @@ class Tab {
           return res.text();
         });
         const source = await this.erudaSource;
-        // Run it with the frame's own Function constructor so it lands in that realm
-        // without going through the proxy's script rewriting.
+        // Use the frame's own Function so it runs in that realm, skipping script rewriting.
         new win.Function(source).call(win);
       }
       win.eruda.init();
@@ -1060,13 +1793,12 @@ class Tab {
   // ---------------------------------------------------------------- keyboard
 
   /**
-   * Shortcuts use Alt because the real browser owns the Ctrl ones. Bound on the
-   * shell and inside every tab, so they work wherever focus is.
+   * Shortcuts use Alt since the browser owns Ctrl. Bound on the shell and in every tab.
    */
   // ---------------------------------------------------------------- view
 
   /** Page zoom for one tab. action: "in" | "out" | "reset" | a number. */
-  setZoom(i, action) {
+  setZoom(i, action, { quiet = false } = {}) {
     const tab = this.tabsArr[i];
     if (!tab) return;
     const steps = [0.3, 0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
@@ -1077,7 +1809,239 @@ class Tab {
       tab.zoom = steps[Math.max(0, Math.min(steps.length - 1, idx + (action === "in" ? 1 : -1)))];
     }
     this.applyZoom(tab);
-    if (tab.zoom !== 1) toast(`Zoom ${Math.round(tab.zoom * 100)}%`, { timeout: 1000 });
+    const host = this.hostFor(tab);
+    if (host) {
+      tab.zoomHost = host;
+      this.siteSettings.set(host, { zoom: tab.zoom });
+      // Other tabs on the same site follow, like in any other browser.
+      for (const other of this.tabsArr) {
+        if (other !== tab && this.hostFor(other) === host) {
+          other.zoom = tab.zoom;
+          this.applyZoom(other);
+        }
+      }
+    }
+    // The menu's zoom row shows the level itself.
+    if (!quiet) toast(`Zoom ${Math.round(tab.zoom * 100)}%`, { timeout: 1000 });
+  }
+
+  // ---------------------------------------------------------------- per-site state
+
+  /** Hostname of the website a tab is showing ("" for Shadow's own pages). */
+  hostFor(tab) {
+    const url = tab?.pendingUrl ?? tab?.url ?? "";
+    return /^https?:/i.test(url) ? hostnameOf(url) : "";
+  }
+
+  darkModeFor(tab) {
+    const site = this.siteSettings.get(this.hostFor(tab)).dark;
+    return site ?? this.forceDark;
+  }
+
+  setForceDark(on) {
+    this.forceDark = !!on;
+    this.settings.set("force-dark", this.forceDark);
+    this.refreshDarkMode();
+    toast(`Dark mode for every site: ${this.forceDark ? "on" : "off"}`, { timeout: 1500 });
+  }
+
+  refreshDarkMode() {
+    for (const tab of this.tabsArr) refreshTabDarkMode(this, tab);
+  }
+
+  showSitePanel() {
+    showSitePanel(this, document.getElementById("site-button"));
+  }
+
+  openFind() {
+    openFind(this);
+  }
+
+  /** A setting changed in another frame (settings page, sync): pick up the ones cached here. */
+  async onRemoteSetting(key) {
+    switch (key) {
+      case "force-dark": {
+        const on = !!(await this.settings.get(key));
+        if (on !== this.forceDark) {
+          this.forceDark = on;
+          this.refreshDarkMode();
+        }
+        break;
+      }
+      case "mask-text": // pages loaded from now on
+        this.maskText = (await this.settings.get(key)) !== false;
+        break;
+      case "vertical-tabs":
+        this.setVerticalTabs(!!(await this.settings.get(key)), false);
+        break;
+      case "site-settings":
+        await this.siteSettings.load();
+        this.refreshDarkMode();
+        break;
+      case "workspaces":
+        await this.workspaces.load();
+        break;
+      case "bookmarks":
+      case "bookmarks-bar":
+        await window.bookmarksManager?.load();
+        break;
+      case "downloads-autosave":
+        this.downloads.autoSave = (await this.settings.get(key)) !== false;
+        break;
+      case "search-engine":
+      case "search-suggestions":
+      case "search-suggestions-engine":
+      case "user-agent":
+      case "panic-key":
+      case "panic-url": {
+        const value = await this.settings.get(key);
+        window.dispatchEvent(new CustomEvent("settings", { detail: { key, newValue: value } }));
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  // ---------------------------------------------------------------- layout
+
+  setVerticalTabs(on, save = true) {
+    this.verticalTabs = !!on;
+    document.body.classList.toggle("vertical-tabs", this.verticalTabs);
+    if (save) this.settings.set("vertical-tabs", this.verticalTabs);
+    window.bookmarksManager?.layout();
+  }
+
+  /**
+   * The toolbar (three dots) menu. View, Page tools and More open beside their row.
+   */
+  showMainMenu(anchor = document.getElementById("menu-button")) {
+    if (menuOpenFor(anchor)) return hideMenu();
+    hidePopover();
+    this.hideSuggestions();
+    const bookmarks = window.bookmarksManager;
+    const zoomed = () => `${Math.round((this.tabsArr[this.activeTabIndex]?.zoom ?? 1) * 100)}%`;
+    const zoom = (action) => this.setZoom(this.activeTabIndex, action, { quiet: true });
+    showMenu(
+      0,
+      0,
+      [
+        { label: "New tab", icon: ICON.newTab, shortcut: "Alt+T", onclick: () => this.createTab("shadow://new") },
+        { label: "New private tab", icon: ICON.private, shortcut: "Alt+Shift+N", onclick: () => this.createTab("shadow://new", undefined, { private: true }) },
+        { separator: true },
+        { label: bookmarks?.isBookmarked() ? "Remove bookmark" : "Bookmark this page", icon: ICON.bookmark, onclick: () => bookmarks?.toggleCurrent() },
+        { label: "Downloads", icon: ICON.downloads, shortcut: "Alt+J", onclick: () => this.downloads.togglePanel(true) },
+        { label: "History", icon: ICON.history, submenu: () => this.historyMenuItems() },
+        { label: "Workspaces", icon: ICON.workspaces, onclick: () => this.workspaces.showPanel(anchor) },
+        { separator: true },
+        {
+          label: "Zoom",
+          icon: ICON.zoom,
+          controls: [
+            { label: "\u2212", title: "Zoom out (Alt+-)", onclick: () => zoom("out") },
+            { text: zoomed },
+            { label: "+", title: "Zoom in (Alt+=)", onclick: () => zoom("in") },
+            { icon: ICON.fullscreen, title: "Fullscreen", close: true, onclick: () => window.iframefullscreen?.() },
+          ],
+        },
+        { separator: true },
+        { label: "View", icon: ICON.view, submenu: () => this.viewMenuItems() },
+        { label: "Page tools", icon: ICON.tools, submenu: () => toolsMenuItems(this) },
+        { separator: true },
+        { label: "Settings", icon: ICON.settings, onclick: () => this.createTab("shadow://settings") },
+        { label: "Extensions", icon: ICON.extensions, onclick: () => this.createTab("shadow://extensions") },
+        { label: "G@me$", icon: ICON.games, onclick: () => this.createTab("shadow://books") },
+        { label: "More", icon: ICON.more, submenu: () => this.moreMenuItems() },
+      ],
+      { anchor, width: 290 },
+    );
+  }
+
+  /** Main menu → History: the history page and the tabs closed most recently. */
+  historyMenuItems() {
+    const closed = this.closedTabs.slice(-8).reverse();
+    return [
+      { label: "Show full history", icon: ICON.history, onclick: () => this.createTab("shadow://history") },
+      // Here rather than in the main menu, which ran past the bottom of short (and zoomed) windows.
+      { label: "Reopen closed tab", icon: ICON.reopen, shortcut: "Alt+Shift+T", disabled: this.closedTabs.length === 0, onclick: () => this.reopenClosedTab() },
+      { separator: true },
+      { header: true, label: "Recently closed" },
+      ...(closed.length
+        ? closed.map((entry) => ({ label: entry.title || entry.url, title: entry.url, image: menuIconFor(entry.url), onclick: () => this.reopenClosedTab(entry) }))
+        : [{ label: "No tabs closed yet", disabled: true }]),
+    ];
+  }
+
+  /** Main menu → View. */
+  viewMenuItems() {
+    const bookmarks = window.bookmarksManager;
+    return [
+      { label: "Split view", shortcut: "Alt+S", checked: !!this.split, onclick: () => this.toggleSplit() },
+      { label: "Vertical tabs", shortcut: "Alt+V", checked: this.verticalTabs, onclick: () => this.setVerticalTabs(!this.verticalTabs) },
+      { label: "Bookmarks bar", shortcut: "Alt+B", checked: !!bookmarks?.visible, onclick: () => bookmarks?.setVisible(!bookmarks.visible) },
+      { label: "Immersive mode", shortcut: "Alt+Enter", checked: !!this.immersive, onclick: () => this.toggleImmersive() },
+      { separator: true },
+      { label: "Reset zoom", shortcut: "Alt+0", checked: false, disabled: (this.tabsArr[this.activeTabIndex]?.zoom ?? 1) === 1, onclick: () => this.setZoom(this.activeTabIndex, "reset") },
+    ];
+  }
+
+  /** Main menu → More: the less-used destinations and window actions. */
+  moreMenuItems() {
+    const pwa = window.shadowPwa;
+    return [
+      { label: "Store", onclick: () => this.createTab("shadow://store") },
+      { label: "AI", onclick: () => this.createTab("shadow://ai") },
+      { label: "Chat", onclick: () => toast("Coming in Shadow 3.1.1", { timeout: 2500 }) },
+      { label: "Discord", onclick: () => this.createTab("discord.gg/goshadow") },
+      { separator: true },
+      { label: "Command palette", shortcut: "Alt+K", onclick: () => openCommandPalette(this) },
+      { label: "Open in about:blank", onclick: () => window.abtblank?.() },
+      { label: "Open tab in about:blank", onclick: () => window.iframeabtblank?.() },
+      ...(pwa?.canInstall ? [{ label: "Install Shadow", onclick: () => pwa.install() }] : []),
+      { separator: true },
+      { label: "Devtools", onclick: () => this.toggleDevTools() },
+      {
+        label: "Copy debug info",
+        onclick: () =>
+          navigator.clipboard.writeText(window.dewasper.dump()).then(
+            () => toast("Debug info copied.", { timeout: 1500 }),
+            () => toast("Couldn't reach the clipboard.", { timeout: 2000 }),
+          ),
+      },
+    ];
+  }
+
+  // ---------------------------------------------------------------- prewarm
+
+  /**
+   * Warms up the connection to a site the user is likely to visit next, skipping DNS + TLS later.
+   * One cheap HEAD per origin, rate limited.
+   */
+  prewarm(input) {
+    let url;
+    try {
+      url = new URL(self.resolveInput(String(input ?? ""), this.searchEngine));
+    } catch {
+      return;
+    }
+    if (!/^https?:$/.test(url.protocol)) return;
+    if (!this.controller) {
+      // First sign of intent to browse: get the proxy itself ready instead.
+      this.ensureProxy().catch(() => {});
+      return;
+    }
+    const now = Date.now();
+    const last = this.warmed.get(url.origin);
+    if (last && now - last < 120_000) return;
+    if ([...this.warmed.values()].filter((t) => now - t < 10_000).length >= 4) return;
+    if (this.warmed.size > 200) this.warmed.clear();
+    this.warmed.set(url.origin, now);
+    try {
+      const headers = [["user-agent", this.userAgent ?? navigator.userAgent]];
+      Promise.resolve(this.transport.request(new URL(url.origin + "/"), "HEAD", null, headers, undefined))
+        .then((res) => res?.body?.cancel?.())
+        .catch(() => {});
+    } catch {}
   }
 
   applyZoom(tab) {
@@ -1095,8 +2059,7 @@ class Tab {
   }
 
   handleKey(e) {
-    // Panic key: one press anywhere (shell or inside a page) jumps the whole
-    // window to a safe site. Ignored while typing so the key can still be typed.
+    // Panic key: jumps the window to a safe site. Ignored while typing.
     if (this.panicKey && e.key === this.panicKey) {
       const el = e.target;
       const typing = el && (/^(input|textarea|select)$/i.test(el.tagName || "") || el.isContentEditable);
@@ -1116,10 +2079,19 @@ class Tab {
       let handled = true;
       if (key === "t" && e.shiftKey) this.reopenClosedTab();
       else if (key === "t") this.createTab();
+      else if (key === "n" && e.shiftKey) this.createTab("shadow://new", undefined, { private: true });
       else if (key === "w") this.closeTab();
+      else if (key === "r" && e.shiftKey) toggleReader(this);
       else if (key === "r") this.refresh();
+      else if (key === "s" && e.shiftKey) screenshot(this);
+      else if (key === "s") this.toggleSplit();
+      else if (key === "b") window.bookmarksManager?.setVisible(!window.bookmarksManager.visible);
+      else if (key === "j") this.downloads.togglePanel();
+      else if (key === "v") this.setVerticalTabs(!this.verticalTabs);
       else if (key === "d") this.duplicateTab();
+      else if (key === "g") this.groups.keyboard(this.tabsArr[this.activeTabIndex]);
       else if (key === "p") this.setPinned(this.activeTabIndex, !this.tabsArr[this.activeTabIndex]?.pinned);
+      else if (key === "m") this.toggleMute();
       else if (key === "k") openCommandPalette(this);
       else if (key === "f") openFind(this);
       else if (key === "Enter") this.toggleImmersive();
@@ -1168,8 +2140,49 @@ searchInput.addEventListener("focus", () => {
   if (searchInput.value != "") tabs.displaySearchSuggestions();
 });
 searchInput.addEventListener("blur", () => setTimeout(() => tabs.updateOmni(), 150));
+// Clicking the address bar means a visit is coming: start the proxy and warm the connection.
+searchInput.addEventListener("focus", () => tabs.prewarm(tabs.searchEngine?.replace("%s", "") ?? ""));
+let warmTimer;
+searchInput.addEventListener("input", () => {
+  clearTimeout(warmTimer);
+  const value = searchInput.value.trim();
+  if (value.length < 4 || value.startsWith("shadow://")) return;
+  warmTimer = setTimeout(() => tabs.prewarm(value), 350);
+});
+document.getElementById("suggestions").addEventListener("mouseover", (e) => {
+  const item = e.target.closest?.(".suggestion-item");
+  if (item?.dataset.url) tabs.prewarm(item.dataset.url);
+});
+document.getElementById("site-button")?.addEventListener("click", () => tabs.showSitePanel());
+// Right-click Back / Forward for the list of pages behind them.
+for (const [id, direction] of [["back-button", -1], ["forward-button", 1]]) {
+  const button = document.getElementById(id);
+  button?.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    tabs.showHistoryMenu(direction, button);
+  });
+}
+const menuButton = document.getElementById("menu-button");
+menuButton?.addEventListener("click", () => tabs.showMainMenu(menuButton));
+menuButton?.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" && e.key !== " " && e.key !== "ArrowDown") return;
+  e.preventDefault();
+  e.stopPropagation();
+  tabs.showMainMenu(menuButton);
+});
 document.addEventListener("click", (e) => {
   if (e.target !== searchInput) tabs.hideSuggestions();
+});
+// No browser context menu over the shell's own chrome (tab strip, toolbar, bookmarks bar): like
+// Chrome's UI, and dismissing that menu swallows the next click. Only those bars, so third-party
+// elements on the page (ads) behave exactly as their scripts intend. Text fields keep it for paste,
+// Shift+right-click keeps it anywhere, and elements with their own menu call preventDefault first.
+document.addEventListener("contextmenu", (e) => {
+  if (e.defaultPrevented || e.shiftKey) return;
+  const t = e.target;
+  if (!t?.closest?.("#tabs-container, #header, .input-wrapper, #bookmarks-container")) return;
+  if (t.isContentEditable || t.closest("input, textarea, [contenteditable]")) return;
+  e.preventDefault();
 });
 window.addEventListener("message", (message) => {
   if (message.data === "hide-suggestions") tabs.hideSuggestions();
