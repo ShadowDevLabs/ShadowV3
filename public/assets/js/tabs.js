@@ -751,7 +751,9 @@ class Tab {
     };
     if (tab.title) tab.fixedFor = tab.url;
 
-    tab.tab.classList.add("tab");
+    tab.tab.classList.add("tab", "entering");
+    // Once: a class, not a plain animation, so moving the tab in the strip doesn't replay it.
+    tab.tab.addEventListener("animationend", () => tab.tab.classList.remove("entering"), { once: true });
     tab.tab.classList.toggle("private", tab.private);
     tab.tab.dataset.tabId = String(tab.id);
     this.createTabItems(tab);

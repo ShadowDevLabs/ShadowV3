@@ -1,3 +1,12 @@
+// The shell's modal when it's reachable (covers the whole window), the browser's alert() otherwise.
+function shadowNotice(title, message) {
+  try {
+    const ui = window.top.shadowUI;
+    if (ui) return ui.dialog({ title, message, confirm: "Got it", cancel: false, icon: "M480-280q17 0 28.5-11.5T520-320v-160q0-17-11.5-28.5T480-520q-17 0-28.5 11.5T440-480v160q0 17 11.5 28.5T480-280Zm0-320q17 0 28.5-11.5T520-640q0-17-11.5-28.5T480-680q-17 0-28.5 11.5T440-640q0 17 11.5 28.5T480-600Zm0 520q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Z" });
+  } catch {}
+  alert(message);
+}
+
 // Window actions used by the toolbar menu (built in tabs.js): fullscreen and the
 // about:blank cloaks.
 
@@ -41,9 +50,7 @@ function abtblank() {
     );
 
     if (!popup || popup.closed) {
-      alert(
-        "Allow popups and redirects to hide this from showing up in your history.",
-      );
+      shadowNotice("Allow pop-ups to hide Shadow", "Your browser blocked the pop-up that hides Shadow from your history. Allow pop-ups and redirects for this site, then try again.");
     } else {
       const doc = popup.document;
       const iframe = doc.createElement("iframe");
@@ -89,9 +96,7 @@ function iframeabtblank() {
 
 
     if (!popup || popup.closed) {
-      alert(
-        "Allow popups and redirects to hide this from showing up in your history.",
-      );
+      shadowNotice("Allow pop-ups to hide Shadow", "Your browser blocked the pop-up that hides Shadow from your history. Allow pop-ups and redirects for this site, then try again.");
     } else {
       const doc = popup.document;
       const iframe = doc.createElement("iframe");
@@ -113,8 +118,11 @@ function iframeabtblank() {
 }
 
 
-function exit() {
-  if (window.confirm("Are you sure you want to close this tab?")) {
-    window.close();
-  }
+async function exit() {
+  let ok;
+  try {
+    ok = await window.top.shadowUI?.confirmDialog("Close Shadow?", "All your open tabs close with it.", { confirm: "Close", danger: true });
+  } catch {}
+  if (ok === undefined) ok = window.confirm("Are you sure you want to close this tab?");
+  if (ok) window.close();
 }

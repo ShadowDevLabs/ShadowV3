@@ -2,7 +2,7 @@
 //
 // Sapphire emulates chrome.* and runs the extensions. This is the shell side: toolbar icons, popups,
 // context menus, notifications, permission prompts and installs. shadow://extensions uses parent.tabs.extensions.
-import { showMenu, toast } from "/assets/js/ui.js";
+import { showMenu, toast, dialog } from "/assets/js/ui.js";
 
 const MAX_PACKAGE_BYTES = 64 * 1024 * 1024;
 const STORE_ID = /^[a-p]{32}$/;
@@ -211,9 +211,18 @@ export class ExtensionUI {
     this.notifications.get(`${extId}\n${id}`)?.();
   }
 
-  requestPermissions(extId, permissions = [], origins = []) {
+  async requestPermissions(extId, permissions = [], origins = []) {
     const name = this.summary(extId)?.name ?? extId;
-    return confirm(`"${name}" is asking for extra permissions:\n\n${[...permissions, ...origins].join("\n")}\n\nAllow?`);
+    const list = document.createElement("ul");
+    list.className = "permission-list";
+    for (const item of [...permissions, ...origins]) {
+      const li = document.createElement("li");
+      li.textContent = item;
+      list.append(li);
+    }
+    const SHIELD = "M480-80q-139-35-229.5-159.5T160-516v-244l320-120 320 120v244q0 152-90.5 276.5T480-80Z";
+    const result = await dialog({ title: `Allow “${name}” more access?`, message: "The extension is asking for:", body: list, confirm: "Allow", cancel: "Deny", icon: SHIELD });
+    return result !== null;
   }
 
   // ---------------------------------------------------------------- management API

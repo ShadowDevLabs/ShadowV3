@@ -1,0 +1,755 @@
+/* shadow://history (assets/js/history.js). On the shared tokens in themes.css; history.css has the
+   page background, which shadow://downloads shares. */
+
+.hp {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 44px 24px 96px;
+}
+
+/* ---- header -------------------------------------------------------------------------------- */
+
+.hp-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin-bottom: 22px;
+}
+
+.hp-heading h1 {
+  margin: 0;
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.hp-status {
+  min-height: 1.4em;
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hp-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.hp-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 260px;
+  height: 40px;
+  box-sizing: border-box;
+  padding: 0 10px 0 38px;
+  background: color-mix(in srgb, var(--primary) 70%, transparent);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  transition: border-color var(--dur-fast) linear, box-shadow var(--dur-fast) linear, width var(--dur) var(--ease-out);
+}
+
+.hp-search:focus-within {
+  width: 300px;
+  border-color: color-mix(in srgb, var(--accent) 75%, transparent);
+  box-shadow: var(--ring);
+}
+
+.hp-search svg {
+  position: absolute;
+  left: 12px;
+  width: 18px;
+  height: 18px;
+  fill: var(--muted);
+  pointer-events: none;
+}
+
+.hp-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+
+.hp-search input::placeholder {
+  color: var(--faint);
+}
+
+.hp-search input::-webkit-search-cancel-button {
+  filter: grayscale(1) opacity(0.6);
+  cursor: pointer;
+}
+
+.hp-search kbd {
+  padding: 1px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  color: var(--faint);
+  font: 500 11px/1.5 var(--font);
+  transition: opacity var(--dur-fast) linear;
+}
+
+.hp-search:focus-within kbd {
+  opacity: 0;
+}
+
+/* ---- switch ------------------------------------------------------------------------------- */
+
+.hp-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 40px;
+  padding: 0 12px 0 10px;
+  border-radius: 12px;
+  color: var(--text);
+  font-size: 13.5px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--dur-fast) linear;
+}
+
+.hp-switch:hover {
+  background: var(--surface-hover);
+}
+
+.hp-switch input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.hp-switch-track {
+  position: relative;
+  width: 34px;
+  height: 20px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: var(--surface-strong);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  transition: background-color var(--dur) var(--ease-out), box-shadow var(--dur) linear;
+}
+
+.hp-switch-track::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: transform var(--dur-slow) var(--ease-spring), width var(--dur-fast) var(--ease-out);
+}
+
+.hp-switch:active .hp-switch-track::after {
+  width: 18px;
+}
+
+.hp-switch input:checked + .hp-switch-track {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.hp-switch input:checked + .hp-switch-track::after {
+  transform: translateX(14px);
+  background: #fff;
+}
+
+.hp-switch:active input:checked + .hp-switch-track::after {
+  transform: translateX(10px);
+}
+
+.hp-switch input:focus-visible + .hp-switch-track {
+  box-shadow: var(--ring);
+}
+
+/* ---- buttons ------------------------------------------------------------------------------ */
+
+.hp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  box-sizing: border-box;
+  padding: 0 16px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  font: 500 13.5px var(--font);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--dur-fast) linear, border-color var(--dur-fast) linear, color var(--dur-fast) linear, transform var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) linear;
+}
+
+.hp-btn svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+
+.hp-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.hp-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.hp-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.hp-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.hp-btn-danger-outline:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--hover-danger) 12%, transparent);
+  border-color: color-mix(in srgb, var(--hover-danger) 55%, transparent);
+  color: var(--hover-danger);
+}
+
+.hp-btn-danger {
+  background: color-mix(in srgb, var(--hover-danger) 78%, #3a0008);
+  border-color: color-mix(in srgb, var(--hover-danger) 78%, #3a0008);
+  color: #fff;
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--hover-danger) 30%, transparent);
+}
+
+.hp-btn-danger:hover:not(:disabled) {
+  background: var(--hover-danger);
+}
+
+.hp-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) linear, color var(--dur-fast) linear;
+}
+
+.hp-icon-btn svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+}
+
+.hp-icon-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.hp-more {
+  display: flex;
+  margin: 8px auto 0;
+}
+
+.hp-more[hidden] {
+  display: none;
+}
+
+/* ---- checkbox ----------------------------------------------------------------------------- */
+/* A real input (keyboard, screen readers) under a drawn box whose tick draws itself in. */
+
+.hp-check {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  margin: -5px 0 -5px -6px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) linear;
+}
+
+.hp-check:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.hp-check input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.hp-box {
+  position: relative;
+  pointer-events: none; /* clicks reach the input under it, Shift and all */
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  border: 1.5px solid color-mix(in srgb, var(--text) 32%, transparent);
+  border-radius: 6px;
+  background: transparent;
+  transition: background-color var(--dur-fast) linear, border-color var(--dur-fast) linear, box-shadow var(--dur-fast) linear;
+}
+
+.hp-check:hover .hp-box {
+  border-color: color-mix(in srgb, var(--accent) 80%, var(--text));
+}
+
+.hp-box svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: var(--on-accent);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 16;
+  stroke-dashoffset: 16;
+  transition: stroke-dashoffset var(--dur) var(--ease-out);
+}
+
+/* The partly-selected dash (a day or site with some of its visits checked). */
+.hp-box::after {
+  content: "";
+  position: absolute;
+  width: 8px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--on-accent);
+  transform: scaleX(0);
+  transition: transform var(--dur) var(--ease-out);
+}
+
+.hp-check input:checked + .hp-box,
+.hp-check input:indeterminate + .hp-box {
+  background: var(--accent);
+  border-color: var(--accent);
+  animation: hp-check-pop var(--dur-slow) var(--ease-spring);
+}
+
+.hp-check input:checked + .hp-box svg {
+  stroke-dashoffset: 0;
+  transition-delay: 40ms;
+}
+
+.hp-check input:indeterminate + .hp-box svg {
+  stroke-dashoffset: 16;
+}
+
+.hp-check input:indeterminate + .hp-box::after {
+  transform: scaleX(1);
+}
+
+.hp-check input:focus-visible + .hp-box {
+  box-shadow: var(--ring);
+}
+
+@keyframes hp-check-pop {
+  40% {
+    transform: scale(0.86);
+  }
+}
+
+/* ---- selection bar ------------------------------------------------------------------------ */
+
+.hp-selbar {
+  position: sticky;
+  top: 12px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 18px;
+  padding: 8px 8px 8px 14px;
+  background: color-mix(in srgb, var(--primary) 88%, transparent);
+  backdrop-filter: blur(16px) saturate(1.4);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line-strong));
+  border-radius: 16px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.4), 0 0 0 4px color-mix(in srgb, var(--accent) 8%, transparent);
+  animation: hp-bar-in var(--dur-slow) var(--ease-spring) both;
+}
+
+.hp-selbar[hidden] {
+  display: none;
+}
+
+.hp-selbar.hp-leaving {
+  animation: hp-bar-out var(--dur-fast) var(--ease-in) both;
+}
+
+.hp-selbar .hp-check {
+  margin: 0;
+}
+
+.hp-selbar .hp-btn {
+  height: 36px;
+  padding: 0 14px;
+}
+
+.hp-selcount {
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.hp-spacer {
+  flex: 1;
+}
+
+@keyframes hp-bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.98);
+  }
+}
+
+@keyframes hp-bar-out {
+  to {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+}
+
+/* ---- days and rows ------------------------------------------------------------------------ */
+
+.hp-day {
+  margin-bottom: 26px;
+}
+
+.hp-ready .hp-day {
+  animation: hp-rise var(--dur-slow) var(--ease-out) both;
+}
+
+.hp-ready .hp-day:nth-child(2) { animation-delay: 30ms; }
+.hp-ready .hp-day:nth-child(3) { animation-delay: 60ms; }
+.hp-ready .hp-day:nth-child(n + 4) { animation-delay: 90ms; }
+
+@keyframes hp-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.hp-day-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+  padding: 0 12px;
+}
+
+.hp-day-head h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.hp-day-sub {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.hp-day-count {
+  margin-left: auto;
+  color: var(--faint);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hp-list {
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+
+.hp-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: 7px 10px 7px 12px;
+  border-radius: 12px;
+  overflow: hidden;
+  cursor: pointer;
+  outline: none;
+  transition: background-color var(--dur-fast) linear;
+}
+
+.hp-row:hover {
+  background: var(--surface-hover);
+}
+
+.hp-row:focus-visible {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+.hp-row.hp-selected {
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+}
+
+.hp-row.hp-selected:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+/* Checkboxes stay quiet until a row is hovered or something is selected. */
+.hp-row .hp-check,
+.hp-day-head .hp-check {
+  opacity: 0.38;
+  transition: opacity var(--dur-fast) linear, background-color var(--dur-fast) linear;
+}
+
+.hp-row:hover .hp-check,
+.hp-row:focus-visible .hp-check,
+.hp-day-head:hover .hp-check,
+.hp-selecting .hp-check,
+.hp-check:has(input:focus-visible) {
+  opacity: 1;
+}
+
+.hp-favicon {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--surface);
+  object-fit: contain;
+}
+
+.hp-favicon-missing {
+  visibility: hidden;
+}
+
+.hp-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.hp-title,
+.hp-host {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-title {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.hp-host {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.hp-text mark {
+  padding: 0 1px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
+  color: inherit;
+}
+
+.hp-time {
+  flex: 0 0 auto;
+  color: var(--faint);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  transition: opacity var(--dur-fast) linear;
+}
+
+.hp-remove {
+  position: absolute;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  background: color-mix(in srgb, var(--primary) 85%, transparent);
+  border: 0;
+  border-radius: 9px;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  transform: scale(0.85);
+  transition: opacity var(--dur-fast) linear, transform var(--dur) var(--ease-out), color var(--dur-fast) linear, background-color var(--dur-fast) linear;
+}
+
+.hp-remove svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+
+.hp-row:hover .hp-remove,
+.hp-row:focus-within .hp-remove {
+  opacity: 1;
+  transform: none;
+}
+
+.hp-row:hover .hp-time,
+.hp-row:focus-within .hp-time {
+  opacity: 0;
+}
+
+.hp-remove:hover {
+  color: var(--hover-danger);
+  background: color-mix(in srgb, var(--hover-danger) 14%, var(--primary));
+}
+
+/* ---- sites folded into one row ------------------------------------------------------------ */
+
+.hp-site > summary {
+  list-style: none;
+}
+
+.hp-site > summary::-webkit-details-marker {
+  display: none;
+}
+
+.hp-chevron {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  fill: var(--muted);
+  transform: rotate(-90deg);
+  transition: transform var(--dur) var(--ease-out);
+}
+
+.hp-site[open] > summary .hp-chevron {
+  transform: none;
+}
+
+.hp-site-row .hp-time {
+  margin-right: 2px;
+}
+
+.hp-site[open] > .hp-site-visits {
+  animation: hp-rise var(--dur) var(--ease-out);
+}
+
+.hp-site-visits {
+  margin-left: 20px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+
+/* ---- clear-all exit ----------------------------------------------------------------------- */
+
+.hp-clearing .hp-day {
+  animation: hp-clear var(--dur) var(--ease-in) both;
+}
+
+@keyframes hp-clear {
+  to {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.99);
+  }
+}
+
+/* ---- empty -------------------------------------------------------------------------------- */
+
+.hp-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 72px 24px;
+  text-align: center;
+  animation: hp-rise var(--dur-slow) var(--ease-out) both;
+}
+
+.hp-empty[hidden] {
+  display: none;
+}
+
+.hp-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin-bottom: 16px;
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.hp-empty-icon svg {
+  width: 32px;
+  height: 32px;
+  fill: var(--accent-light, var(--accent));
+}
+
+.hp-empty h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.hp-empty p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+/* ---- small windows and reduced motion ----------------------------------------------------- */
+
+@media (max-width: 720px) {
+  .hp {
+    padding: 28px 14px 80px;
+  }
+
+  .hp-search,
+  .hp-search:focus-within {
+    width: 100%;
+  }
+
+  .hp-tools {
+    width: 100%;
+  }
+
+  .hp-selbar .hp-btn:not(.hp-btn-danger) {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hp *,
+  .hp *::before,
+  .hp *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
