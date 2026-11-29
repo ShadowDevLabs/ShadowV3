@@ -7,12 +7,12 @@ import { dirname, join } from "node:path";
 import { buildUiRewrite, minifyAsset, applyCloak, resolveCloak, proxyConfig, CLOAK_PRESETS, domainMatcher, installObfuscation, __testing } from "../src/server/obfuscation.mjs";
 import { gunzipSync } from "node:zlib";
 
-test("cloak swaps the head block, lang and brand, and never leaks its markers", () => {
+test("cloak updates the head and language while preserving the visible loader brand", () => {
   const page = `<html lang="en"><head>\n  <!--CLOAK:START-->\n  <title>Shadow</title>\n  <!--CLOAK:END-->\n</head><span>ShadowV3</span>`;
   const cloak = { ...CLOAK_PRESETS.ixl, title: 'A "quoted" <title>', lang: "fr" };
   const out = applyCloak(page, cloak);
   assert.ok(out.includes("<title>A &quot;quoted&quot; &lt;title&gt;</title>") && out.includes('<html lang="fr"'));
-  assert.ok(!out.includes("CLOAK") && !out.includes("ShadowV3") && !out.includes("<title>Shadow</title>"));
+  assert.ok(!out.includes("CLOAK") && out.includes("<span>ShadowV3</span>") && !out.includes("<title>Shadow</title>"));
   const off = applyCloak(page, null);
   assert.ok(off.includes("<title>Shadow</title>") && !off.includes("CLOAK") && off.includes("ShadowV3"));
   assert.equal(resolveCloak("off", "s"), null);
