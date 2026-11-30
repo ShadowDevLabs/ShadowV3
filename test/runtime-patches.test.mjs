@@ -8,6 +8,15 @@ import { patchRuntime } from "../src/server/runtime-patches.mjs";
 const require = createRequire(import.meta.url);
 const scramjet = join(require("@mercuryworkshop/scramjet/path").scramjetPath, "scramjet.js");
 
+test("runtime patch targets still match the vendored bundles exactly once", () => {
+  const controllerPath = require("@mercuryworkshop/scramjet-controller/path").controllerPath;
+  for (const [url, path] of [
+    ["/scramjet/scramjet.js", scramjet],
+    ["/controller/controller.inject.js", join(controllerPath, "controller.inject.js")],
+    ["/controller/controller.api.js", join(controllerPath, "controller.api.js")],
+  ]) assert.doesNotThrow(() => patchRuntime(url, readFileSync(path, "utf8")), url);
+});
+
 function srcdocMetadata(meta) {
   const text = patchRuntime("/scramjet/scramjet.js", readFileSync(scramjet, "utf8"));
   const start = text.indexOf("fn:(e,t,r)=>(0,i.Qs)(e,t,{origin:");
