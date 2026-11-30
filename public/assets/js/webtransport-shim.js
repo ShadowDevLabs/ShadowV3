@@ -11,348 +11,373 @@
 //
 // Modes: "auto" (direct, then relay), "direct" (the browser's own, untouched), "relay" (always
 // through Shadow).
+//
+// Everything lives in wtCore() and uses nothing from outside it, so the same code can also be
+// injected as text into a page's own workers (wtWorkerPreamble), where the shell can't reach.
 
-const T = {
-  DATAGRAM: 0x01, UNI_OPEN: 0x02, BIDI_OPEN: 0x03, STREAM_DATA: 0x04, STREAM_FIN: 0x05,
-  STREAM_RESET: 0x06, STREAM_STOP: 0x07, CLOSE: 0x08,
-  READY: 0x10, S_DATAGRAM: 0x11, S_UNI_OPEN: 0x12, S_BIDI_OPEN: 0x13, S_STREAM_DATA: 0x14,
-  S_STREAM_FIN: 0x15, S_STREAM_RESET: 0x16, CLOSED: 0x17, FAILED: 0x18,
-};
-const DIRECT_TIMEOUT = 3500;
-const NativeWebSocket = window.WebSocket; // the shell's: not proxied
-
-/** Hosts whose direct connection failed this session: straight to the relay next time. */
-const blockedHosts = new Set();
-/** Windows already done (kept here, not as a page-visible marker). */
-const installed = new WeakSet();
-
-function encode(type, id, payload) {
-  const body = payload ? new Uint8Array(payload.buffer ?? payload, payload.byteOffset ?? 0, payload.byteLength) : null;
-  const out = new Uint8Array(5 + (body?.byteLength ?? 0));
-  out[0] = type;
-  new DataView(out.buffer).setUint32(1, id >>> 0);
-  if (body) out.set(body, 5);
-  return out;
-}
-const u32 = (n) => {
-  const b = new Uint8Array(4);
-  new DataView(b.buffer).setUint32(0, n >>> 0);
-  return b;
-};
-const codeReason = (code, reason = "") => {
-  const text = new TextEncoder().encode(String(reason).slice(0, 120));
-  const out = new Uint8Array(4 + text.length);
-  out.set(u32(code));
-  out.set(text, 4);
-  return out;
-};
-const toBase64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes.buffer ?? bytes, bytes.byteOffset ?? 0, bytes.byteLength)));
-
-/**
- * One relayed session: the same surface as a native WebTransport, built from the page's classes.
- */
-function relaySession(win, relayUrl, url, options, onStatus, native = null) {
-  const P = win.Promise;
-  const error = (message, init = {}) => {
-    try {
-      return new win.WebTransportError(message, init);
-    } catch {
-      const e = new win.Error(message);
-      e.name = "WebTransportError";
-      return Object.assign(e, { source: init.source ?? "session", streamErrorCode: init.streamErrorCode ?? null });
-    }
+export function wtCore(NativeWebSocket) {
+  const T = {
+    DATAGRAM: 0x01, UNI_OPEN: 0x02, BIDI_OPEN: 0x03, STREAM_DATA: 0x04, STREAM_FIN: 0x05,
+    STREAM_RESET: 0x06, STREAM_STOP: 0x07, CLOSE: 0x08,
+    READY: 0x10, S_DATAGRAM: 0x11, S_UNI_OPEN: 0x12, S_BIDI_OPEN: 0x13, S_STREAM_DATA: 0x14,
+    S_STREAM_FIN: 0x15, S_STREAM_RESET: 0x16, CLOSED: 0x17, FAILED: 0x18,
   };
+  const DIRECT_TIMEOUT = 3500;
 
-  let resolveReady, rejectReady, resolveClosed, rejectClosed;
-  const ready = new P((res, rej) => ((resolveReady = res), (rejectReady = rej)));
-  const closed = new P((res, rej) => ((resolveClosed = res), (rejectClosed = rej)));
-  ready.catch(() => {});
-  closed.catch(() => {});
+  /** Hosts whose direct connection failed this session: straight to the relay next time. */
+  const blockedHosts = new Set();
+  /** Windows already done (kept here, not as a page-visible marker). */
+  const installed = new WeakSet();
 
-  const ws = new NativeWebSocket(relayUrl);
-  ws.binaryType = "arraybuffer";
-  let state = "connecting";
-  let maxDatagramSize = 1200;
-  let nextId = 0; // even: ours
-  const stats = { bytesSent: 0, bytesReceived: 0, packetsSent: 0, packetsReceived: 0, datagrams: { droppedIncoming: 0, expiredIncoming: 0, expiredOutgoing: 0, lostOutgoing: 0 } };
-  const send = (type, id, payload) => {
-    if (ws.readyState !== 1) return false;
-    const frame = encode(type, id, payload);
-    ws.send(frame);
-    stats.bytesSent += frame.byteLength;
-    stats.packetsSent++;
-    return true;
+  function encode(type, id, payload) {
+    const body = payload ? new Uint8Array(payload.buffer ?? payload, payload.byteOffset ?? 0, payload.byteLength) : null;
+    const out = new Uint8Array(5 + (body?.byteLength ?? 0));
+    out[0] = type;
+    new DataView(out.buffer).setUint32(1, id >>> 0);
+    if (body) out.set(body, 5);
+    return out;
+  }
+  const u32 = (n) => {
+    const b = new Uint8Array(4);
+    new DataView(b.buffer).setUint32(0, n >>> 0);
+    return b;
   };
-
-  // Incoming streams, by id: the page-side ReadableStream's controller.
-  const incomingControllers = new Map();
-  let datagramController, uniController, bidiController;
-  const datagramReadable = new win.ReadableStream({ start: (c) => (datagramController = c) }, { highWaterMark: 64 });
-  const incomingUnidirectionalStreams = new win.ReadableStream({ start: (c) => (uniController = c) });
-  const incomingBidirectionalStreams = new win.ReadableStream({ start: (c) => (bidiController = c) });
-
-  const readableFor = (id) =>
-    new win.ReadableStream({
-      start: (c) => incomingControllers.set(id, c),
-      cancel: (reason) => {
-        incomingControllers.delete(id);
-        send(T.STREAM_STOP, id, u32(typeof reason === "number" ? reason : 0));
-      },
-    });
-  const writableFor = (id) =>
-    new win.WritableStream({
-      write: (chunk) => {
-        if (state !== "connected") throw error("Session is closed", { source: "stream" });
-        const bytes = chunk instanceof Uint8Array || chunk instanceof win.Uint8Array ? chunk : new Uint8Array(chunk.buffer ?? chunk);
-        for (let at = 0; at < bytes.byteLength; at += 256 * 1024) send(T.STREAM_DATA, id, bytes.subarray(at, at + 256 * 1024));
-        // Backpressure: hold the page's next write while the socket is backed up.
-        if (ws.bufferedAmount > 4 << 20) return new P((resolve) => {
-          const wait = () => (ws.bufferedAmount < 1 << 20 || ws.readyState !== 1 ? resolve() : setTimeout(wait, 10));
-          wait();
-        });
-      },
-      close: () => void send(T.STREAM_FIN, id),
-      abort: (reason) => void send(T.STREAM_RESET, id, u32(typeof reason === "number" ? reason : 0)),
-    });
-
-  const makeDatagramWritable = () =>
-    new win.WritableStream({
-      write: (chunk) => {
-        const bytes = chunk instanceof Uint8Array || chunk instanceof win.Uint8Array ? chunk : new Uint8Array(chunk.buffer ?? chunk);
-        if (state !== "connected" || bytes.byteLength > maxDatagramSize) {
-          stats.datagrams.lostOutgoing++;
-          return; // datagrams are unreliable: dropped, never an error
-        }
-        if (ws.bufferedAmount > 1 << 20) return void stats.datagrams.lostOutgoing++;
-        send(T.DATAGRAM, 0, bytes);
-      },
-    });
-  const datagramWritable = makeDatagramWritable();
-
-  const finish = (how, value) => {
-    if (state === "closed" || state === "failed") return;
-    const wasReady = state === "connected";
-    state = how === "closed" ? "closed" : "failed";
-    const err = how === "failed" ? error(value || "Connection failed") : null;
-    for (const c of incomingControllers.values()) try { err ? c.error(err) : c.close(); } catch {}
-    incomingControllers.clear();
-    for (const c of [datagramController, uniController, bidiController]) try { err ? c.error(err) : c.close(); } catch {}
-    if (!wasReady) rejectReady(err ?? error("Session closed before it was ready"));
-    if (err) rejectClosed(err);
-    else resolveClosed(value);
-    try { ws.close(); } catch {}
+  const codeReason = (code, reason = "") => {
+    const text = new TextEncoder().encode(String(reason).slice(0, 120));
+    const out = new Uint8Array(4 + text.length);
+    out.set(u32(code));
+    out.set(text, 4);
+    return out;
   };
+  const toBase64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes.buffer ?? bytes, bytes.byteOffset ?? 0, bytes.byteLength)));
 
-  ws.onopen = () => {
-    const hashes = (options?.serverCertificateHashes ?? []).map((h) => toBase64(h.value));
-    ws.send(JSON.stringify(native ? { url, hashes, native: { joinScript: native } } : { url, hashes }));
-  };
-  ws.onmessage = ({ data }) => {
-    if (typeof data === "string") return;
-    const bytes = new Uint8Array(data);
-    if (bytes.byteLength < 5) return;
-    stats.bytesReceived += bytes.byteLength;
-    stats.packetsReceived++;
-    const type = bytes[0];
-    const id = new DataView(data).getUint32(1);
-    const payload = bytes.subarray(5);
-    switch (type) {
-      case T.READY:
-        maxDatagramSize = new DataView(data).getUint32(5);
-        state = "connected";
-        onStatus?.("relay", url);
-        resolveReady(undefined);
-        break;
-      case T.S_DATAGRAM:
-        if ((datagramController.desiredSize ?? 1) > 0) datagramController.enqueue(new win.Uint8Array(payload));
-        else stats.datagrams.droppedIncoming++;
-        break;
-      case T.S_UNI_OPEN:
-        uniController.enqueue(readableFor(id));
-        break;
-      case T.S_BIDI_OPEN:
-        bidiController.enqueue({ readable: readableFor(id), writable: writableFor(id) });
-        break;
-      case T.S_STREAM_DATA:
-        try { incomingControllers.get(id)?.enqueue(new win.Uint8Array(payload)); } catch {}
-        break;
-      case T.S_STREAM_FIN:
-        try { incomingControllers.get(id)?.close(); } catch {}
-        incomingControllers.delete(id);
-        break;
-      case T.S_STREAM_RESET: {
-        const code = payload.byteLength >= 4 ? new DataView(data).getUint32(5) : 0;
-        try { incomingControllers.get(id)?.error(error("Stream reset", { source: "stream", streamErrorCode: code })); } catch {}
-        incomingControllers.delete(id);
-        break;
+  /**
+   * One relayed session: the same surface as a native WebTransport, built from the page's classes.
+   */
+  function relaySession(win, relayUrl, url, options, onStatus, native = null) {
+    const P = win.Promise;
+    const error = (message, init = {}) => {
+      try {
+        return new win.WebTransportError(message, init);
+      } catch {
+        const e = new win.Error(message);
+        e.name = "WebTransportError";
+        return Object.assign(e, { source: init.source ?? "session", streamErrorCode: init.streamErrorCode ?? null });
       }
-      case T.CLOSED: {
-        const closeCode = payload.byteLength >= 4 ? new DataView(data).getUint32(5) : 0;
-        finish("closed", { closeCode, reason: new TextDecoder().decode(payload.subarray(4)) });
-        break;
-      }
-      case T.FAILED:
-        finish("failed", new TextDecoder().decode(payload));
-        break;
-    }
-  };
-  ws.onerror = () => finish("failed", "Couldn't reach Shadow's relay");
-  ws.onclose = () => finish(state === "connected" ? "failed" : "failed", state === "connected" ? "Connection lost" : "Couldn't reach Shadow's relay");
+    };
 
-  const session = {
-    ready,
-    closed,
-    get draining() { return new P(() => {}); },
-    reliability: "reliable-only",
-    congestionControl: "default",
-    datagrams: {
-      readable: datagramReadable,
-      writable: datagramWritable,
-      createWritable: makeDatagramWritable,
-      get maxDatagramSize() { return maxDatagramSize; },
-      incomingHighWaterMark: 64,
-      outgoingHighWaterMark: 64,
-      incomingMaxAge: null,
-      outgoingMaxAge: null,
-    },
-    incomingUnidirectionalStreams,
-    incomingBidirectionalStreams,
-    createUnidirectionalStream: async () => {
-      await ready;
-      const id = (nextId += 2);
-      send(T.UNI_OPEN, id);
-      return writableFor(id);
-    },
-    createBidirectionalStream: async () => {
-      await ready;
-      const id = (nextId += 2);
-      send(T.BIDI_OPEN, id);
-      return { readable: readableFor(id), writable: writableFor(id) };
-    },
-    close: ({ closeCode = 0, reason = "" } = {}) => {
-      if (state === "connected") send(T.CLOSE, 0, codeReason(closeCode, reason));
-      finish("closed", { closeCode, reason });
-    },
-    getStats: async () => ({ ...stats, datagrams: { ...stats.datagrams }, smoothedRtt: null, minRtt: null }),
-  };
-  // `instanceof WebTransport` holds, as for the browser's own (own properties shadow its getters).
-  if (win.WebTransport?.prototype) Object.setPrototypeOf(session, win.WebTransport.prototype);
-  return session;
-}
-
-/**
- * Replaces win.WebTransport. `options`: { mode: "auto" | "direct" | "relay", relayUrl, onStatus(kind, url),
- * nativeJoinFor(url) }. nativeJoinFor returns the join script for a desktop-joined Roblox server
- * (roblox-join.js): those sessions always go to the relay, whatever the mode, since only it can reach them.
- */
-export function installWebTransport(win, { mode = "auto", relayUrl, onStatus, nativeJoinFor } = {}) {
-  const Native = win.WebTransport;
-  if ((mode === "direct" && !nativeJoinFor) || installed.has(win)) return;
-  installed.add(win);
-  if (!Native && mode === "auto") mode = "relay";
-
-  function ShadowWebTransport(url, options = {}) {
-    if (!new.target) throw new win.TypeError("Failed to construct 'WebTransport': Please use the 'new' operator");
-    const target = new URL(url, win.location.href).href; // page URLs are already real ones here
-    const host = new URL(target).host;
-    const native = nativeJoinFor?.(target);
-    if (native) return relaySession(win, relayUrl, target, options, onStatus, native);
-    if (mode === "direct") return new Native(url, options);
-    if (mode === "relay" || blockedHosts.has(host)) return relaySession(win, relayUrl, target, options, onStatus);
-
-    // auto: the browser's own first. Fall back if it doesn't connect in time.
-    const direct = new Native(target, options);
-    const timeout = new win.Promise((resolve) => setTimeout(() => resolve("timeout"), DIRECT_TIMEOUT));
-    const outcome = win.Promise.race([direct.ready.then(() => "ok", () => "failed"), timeout]);
-    // A facade that starts as the direct session and switches to the relay if that fails.
-    let active = null;
-    let resolveReady, rejectReady;
-    const ready = new win.Promise((res, rej) => ((resolveReady = res), (rejectReady = rej)));
-    let resolveClosed, rejectClosed;
-    const closed = new win.Promise((res, rej) => ((resolveClosed = res), (rejectClosed = rej)));
+    let resolveReady, rejectReady, resolveClosed, rejectClosed;
+    const ready = new P((res, rej) => ((resolveReady = res), (rejectReady = rej)));
+    const closed = new P((res, rej) => ((resolveClosed = res), (rejectClosed = rej)));
     ready.catch(() => {});
     closed.catch(() => {});
-    // Streams the page may grab before the choice is made, fed from whichever session wins.
-    let dgIn, uniIn, bidiIn;
-    const datagramReadable = new win.ReadableStream({ start: (c) => (dgIn = c) }, { highWaterMark: 64 });
-    const uniReadable = new win.ReadableStream({ start: (c) => (uniIn = c) });
-    const bidiReadable = new win.ReadableStream({ start: (c) => (bidiIn = c) });
-    let datagramWriter = null;
-    const pendingDatagrams = [];
+
+    const ws = new NativeWebSocket(relayUrl);
+    ws.binaryType = "arraybuffer";
+    let state = "connecting";
+    let maxDatagramSize = 1200;
+    let nextId = 0; // even: ours
+    const stats = { bytesSent: 0, bytesReceived: 0, packetsSent: 0, packetsReceived: 0, datagrams: { droppedIncoming: 0, expiredIncoming: 0, expiredOutgoing: 0, lostOutgoing: 0 } };
+    const send = (type, id, payload) => {
+      if (ws.readyState !== 1) return false;
+      const frame = encode(type, id, payload);
+      ws.send(frame);
+      stats.bytesSent += frame.byteLength;
+      stats.packetsSent++;
+      return true;
+    };
+
+    // Incoming streams, by id: the page-side ReadableStream's controller.
+    const incomingControllers = new Map();
+    let datagramController, uniController, bidiController;
+    const datagramReadable = new win.ReadableStream({ start: (c) => (datagramController = c) }, { highWaterMark: 64 });
+    const incomingUnidirectionalStreams = new win.ReadableStream({ start: (c) => (uniController = c) });
+    const incomingBidirectionalStreams = new win.ReadableStream({ start: (c) => (bidiController = c) });
+
+    const readableFor = (id) =>
+      new win.ReadableStream({
+        start: (c) => incomingControllers.set(id, c),
+        cancel: (reason) => {
+          incomingControllers.delete(id);
+          send(T.STREAM_STOP, id, u32(typeof reason === "number" ? reason : 0));
+        },
+      });
+    const writableFor = (id) =>
+      new win.WritableStream({
+        write: (chunk) => {
+          if (state !== "connected") throw error("Session is closed", { source: "stream" });
+          const bytes = chunk instanceof Uint8Array || chunk instanceof win.Uint8Array ? chunk : new Uint8Array(chunk.buffer ?? chunk);
+          for (let at = 0; at < bytes.byteLength; at += 256 * 1024) send(T.STREAM_DATA, id, bytes.subarray(at, at + 256 * 1024));
+          // Backpressure: hold the page's next write while the socket is backed up.
+          if (ws.bufferedAmount > 4 << 20) return new P((resolve) => {
+            const wait = () => (ws.bufferedAmount < 1 << 20 || ws.readyState !== 1 ? resolve() : setTimeout(wait, 10));
+            wait();
+          });
+        },
+        close: () => void send(T.STREAM_FIN, id),
+        abort: (reason) => void send(T.STREAM_RESET, id, u32(typeof reason === "number" ? reason : 0)),
+      });
+
     const makeDatagramWritable = () =>
       new win.WritableStream({
         write: (chunk) => {
-          if (datagramWriter) return void datagramWriter.write(chunk).catch(() => {});
-          if (pendingDatagrams.length < 32) pendingDatagrams.push(chunk);
+          const bytes = chunk instanceof Uint8Array || chunk instanceof win.Uint8Array ? chunk : new Uint8Array(chunk.buffer ?? chunk);
+          if (state !== "connected" || bytes.byteLength > maxDatagramSize) {
+            stats.datagrams.lostOutgoing++;
+            return; // datagrams are unreliable: dropped, never an error
+          }
+          if (ws.bufferedAmount > 1 << 20) return void stats.datagrams.lostOutgoing++;
+          send(T.DATAGRAM, 0, bytes);
         },
       });
-    const forward = async (readable, controller) => {
-      const reader = readable.getReader();
-      try {
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          if ((controller.desiredSize ?? 1) > 0 || controller === uniIn || controller === bidiIn) controller.enqueue(value);
+    const datagramWritable = makeDatagramWritable();
+
+    const finish = (how, value) => {
+      if (state === "closed" || state === "failed") return;
+      const wasReady = state === "connected";
+      state = how === "closed" ? "closed" : "failed";
+      const err = how === "failed" ? error(value || "Connection failed") : null;
+      for (const c of incomingControllers.values()) try { err ? c.error(err) : c.close(); } catch {}
+      incomingControllers.clear();
+      for (const c of [datagramController, uniController, bidiController]) try { err ? c.error(err) : c.close(); } catch {}
+      if (!wasReady) rejectReady(err ?? error("Session closed before it was ready"));
+      if (err) rejectClosed(err);
+      else resolveClosed(value);
+      try { ws.close(); } catch {}
+    };
+
+    ws.onopen = () => {
+      const hashes = (options?.serverCertificateHashes ?? []).map((h) => toBase64(h.value));
+      ws.send(JSON.stringify(native ? { url, hashes, native: native === true ? true : { joinScript: native } } : { url, hashes }));
+    };
+    ws.onmessage = ({ data }) => {
+      if (typeof data === "string") return;
+      const bytes = new Uint8Array(data);
+      if (bytes.byteLength < 5) return;
+      stats.bytesReceived += bytes.byteLength;
+      stats.packetsReceived++;
+      const type = bytes[0];
+      const id = new DataView(data).getUint32(1);
+      const payload = bytes.subarray(5);
+      switch (type) {
+        case T.READY:
+          maxDatagramSize = new DataView(data).getUint32(5);
+          state = "connected";
+          onStatus?.("relay", url);
+          resolveReady(undefined);
+          break;
+        case T.S_DATAGRAM:
+          if ((datagramController.desiredSize ?? 1) > 0) datagramController.enqueue(new win.Uint8Array(payload));
+          else stats.datagrams.droppedIncoming++;
+          break;
+        case T.S_UNI_OPEN:
+          uniController.enqueue(readableFor(id));
+          break;
+        case T.S_BIDI_OPEN:
+          bidiController.enqueue({ readable: readableFor(id), writable: writableFor(id) });
+          break;
+        case T.S_STREAM_DATA:
+          try { incomingControllers.get(id)?.enqueue(new win.Uint8Array(payload)); } catch {}
+          break;
+        case T.S_STREAM_FIN:
+          try { incomingControllers.get(id)?.close(); } catch {}
+          incomingControllers.delete(id);
+          break;
+        case T.S_STREAM_RESET: {
+          const code = payload.byteLength >= 4 ? new DataView(data).getUint32(5) : 0;
+          try { incomingControllers.get(id)?.error(error("Stream reset", { source: "stream", streamErrorCode: code })); } catch {}
+          incomingControllers.delete(id);
+          break;
         }
-        controller.close();
-      } catch (e) {
-        try { controller.error(e); } catch {}
+        case T.CLOSED: {
+          const closeCode = payload.byteLength >= 4 ? new DataView(data).getUint32(5) : 0;
+          finish("closed", { closeCode, reason: new TextDecoder().decode(payload.subarray(4)) });
+          break;
+        }
+        case T.FAILED:
+          finish("failed", new TextDecoder().decode(payload));
+          break;
       }
     };
-    const adopt = (session, kind) => {
-      active = session;
-      session.ready.then(
-        () => {
-          datagramWriter = (session.datagrams.createWritable?.() ?? session.datagrams.writable).getWriter();
-          for (const chunk of pendingDatagrams.splice(0)) datagramWriter.write(chunk).catch(() => {});
-          forward(session.datagrams.readable, dgIn);
-          forward(session.incomingUnidirectionalStreams, uniIn);
-          if (session.incomingBidirectionalStreams) forward(session.incomingBidirectionalStreams, bidiIn);
-          if (kind === "direct") onStatus?.("direct", target);
-          resolveReady(undefined);
-        },
-        (e) => rejectReady(e),
-      );
-      session.closed.then(resolveClosed, rejectClosed);
-    };
-    outcome.then((result) => {
-      if (result === "ok") return adopt(direct, "direct");
-      try { direct.close(); } catch {}
-      blockedHosts.add(host);
-      adopt(relaySession(win, relayUrl, target, options, onStatus), "relay");
-    });
+    ws.onerror = () => finish("failed", "Couldn't reach Shadow's relay");
+    ws.onclose = () => finish(state === "connected" ? "failed" : "failed", state === "connected" ? "Connection lost" : "Couldn't reach Shadow's relay");
 
-    // Own properties via defineProperties: the native prototype has getter-only ones of the same names.
-    const facade = Object.create(Native?.prototype ?? Object.prototype);
-    const own = (value) => ({ value, enumerable: true, configurable: true });
-    const getter = (get) => ({ get, enumerable: true, configurable: true });
-    Object.defineProperties(facade, {
-      ready: own(ready),
-      closed: own(closed),
-      datagrams: own({
+    const session = {
+      ready,
+      closed,
+      get draining() { return new P(() => {}); },
+      reliability: "reliable-only",
+      congestionControl: "default",
+      datagrams: {
         readable: datagramReadable,
-        writable: makeDatagramWritable(),
+        writable: datagramWritable,
         createWritable: makeDatagramWritable,
-        get maxDatagramSize() { return active?.datagrams?.maxDatagramSize ?? 1200; },
-      }),
-      incomingUnidirectionalStreams: own(uniReadable),
-      incomingBidirectionalStreams: own(bidiReadable),
-      createUnidirectionalStream: own(async (...args) => (await ready, active.createUnidirectionalStream(...args))),
-      createBidirectionalStream: own(async (...args) => (await ready, active.createBidirectionalStream(...args))),
-      close: own((info) => (active ? active.close(info) : outcome.then(() => active?.close(info)))),
-      getStats: own(async () => (await ready, active.getStats?.() ?? {})),
-      reliability: getter(() => active?.reliability ?? "pending"),
-      congestionControl: getter(() => active?.congestionControl ?? "default"),
-    });
-    return facade;
+        get maxDatagramSize() { return maxDatagramSize; },
+        incomingHighWaterMark: 64,
+        outgoingHighWaterMark: 64,
+        incomingMaxAge: null,
+        outgoingMaxAge: null,
+      },
+      incomingUnidirectionalStreams,
+      incomingBidirectionalStreams,
+      createUnidirectionalStream: async () => {
+        await ready;
+        const id = (nextId += 2);
+        send(T.UNI_OPEN, id);
+        return writableFor(id);
+      },
+      createBidirectionalStream: async () => {
+        await ready;
+        const id = (nextId += 2);
+        send(T.BIDI_OPEN, id);
+        return { readable: readableFor(id), writable: writableFor(id) };
+      },
+      close: ({ closeCode = 0, reason = "" } = {}) => {
+        if (state === "connected") send(T.CLOSE, 0, codeReason(closeCode, reason));
+        finish("closed", { closeCode, reason });
+      },
+      getStats: async () => ({ ...stats, datagrams: { ...stats.datagrams }, smoothedRtt: null, minRtt: null }),
+    };
+    // `instanceof WebTransport` holds, as for the browser's own (own properties shadow its getters).
+    if (win.WebTransport?.prototype) Object.setPrototypeOf(session, win.WebTransport.prototype);
+    return session;
   }
-  ShadowWebTransport.prototype = Native?.prototype ?? Object.prototype;
-  Object.defineProperty(ShadowWebTransport, "name", { value: "WebTransport" });
-  // Pages feature-detect with `"WebTransport" in window` and toString() checks: look native.
-  ShadowWebTransport.toString = () => "function WebTransport() { [native code] }";
-  try {
-    Object.defineProperty(win, "WebTransport", { value: ShadowWebTransport, writable: true, configurable: true });
-  } catch {
-    win.WebTransport = ShadowWebTransport;
+
+  /**
+   * Replaces win.WebTransport. `options`: { mode: "auto" | "direct" | "relay", relayUrl, onStatus(kind, url),
+   * nativeJoinFor(url) }. nativeJoinFor returns the join script for a desktop-joined Roblox server
+   * (roblox-join.js): those sessions always go to the relay, whatever the mode, since only it can reach them.
+   */
+  function installWebTransport(win, { mode = "auto", relayUrl, onStatus, nativeJoinFor } = {}) {
+    const Native = win.WebTransport;
+    if ((mode === "direct" && !nativeJoinFor) || installed.has(win)) return;
+    installed.add(win);
+    if (!Native && mode === "auto") mode = "relay";
+
+    function ShadowWebTransport(url, options = {}) {
+      if (!new.target) throw new win.TypeError("Failed to construct 'WebTransport': Please use the 'new' operator");
+      const target = new URL(url, win.location.href).href; // page URLs are already real ones here
+      const host = new URL(target).host;
+      const native = nativeJoinFor?.(target);
+      if (native) return relaySession(win, relayUrl, target, options, onStatus, native);
+      if (mode === "direct") return new Native(url, options);
+      if (mode === "relay" || blockedHosts.has(host)) return relaySession(win, relayUrl, target, options, onStatus);
+
+      // auto: the browser's own first. Fall back if it doesn't connect in time.
+      const direct = new Native(target, options);
+      const timeout = new win.Promise((resolve) => setTimeout(() => resolve("timeout"), DIRECT_TIMEOUT));
+      const outcome = win.Promise.race([direct.ready.then(() => "ok", () => "failed"), timeout]);
+      // A facade that starts as the direct session and switches to the relay if that fails.
+      let active = null;
+      let resolveReady, rejectReady;
+      const ready = new win.Promise((res, rej) => ((resolveReady = res), (rejectReady = rej)));
+      let resolveClosed, rejectClosed;
+      const closed = new win.Promise((res, rej) => ((resolveClosed = res), (rejectClosed = rej)));
+      ready.catch(() => {});
+      closed.catch(() => {});
+      // Streams the page may grab before the choice is made, fed from whichever session wins.
+      let dgIn, uniIn, bidiIn;
+      const datagramReadable = new win.ReadableStream({ start: (c) => (dgIn = c) }, { highWaterMark: 64 });
+      const uniReadable = new win.ReadableStream({ start: (c) => (uniIn = c) });
+      const bidiReadable = new win.ReadableStream({ start: (c) => (bidiIn = c) });
+      let datagramWriter = null;
+      const pendingDatagrams = [];
+      const makeDatagramWritable = () =>
+        new win.WritableStream({
+          write: (chunk) => {
+            if (datagramWriter) return void datagramWriter.write(chunk).catch(() => {});
+            if (pendingDatagrams.length < 32) pendingDatagrams.push(chunk);
+          },
+        });
+      const forward = async (readable, controller) => {
+        const reader = readable.getReader();
+        try {
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            if ((controller.desiredSize ?? 1) > 0 || controller === uniIn || controller === bidiIn) controller.enqueue(value);
+          }
+          controller.close();
+        } catch (e) {
+          try { controller.error(e); } catch {}
+        }
+      };
+      const adopt = (session, kind) => {
+        active = session;
+        session.ready.then(
+          () => {
+            datagramWriter = (session.datagrams.createWritable?.() ?? session.datagrams.writable).getWriter();
+            for (const chunk of pendingDatagrams.splice(0)) datagramWriter.write(chunk).catch(() => {});
+            forward(session.datagrams.readable, dgIn);
+            forward(session.incomingUnidirectionalStreams, uniIn);
+            if (session.incomingBidirectionalStreams) forward(session.incomingBidirectionalStreams, bidiIn);
+            if (kind === "direct") onStatus?.("direct", target);
+            resolveReady(undefined);
+          },
+          (e) => rejectReady(e),
+        );
+        session.closed.then(resolveClosed, rejectClosed);
+      };
+      outcome.then((result) => {
+        if (result === "ok") return adopt(direct, "direct");
+        try { direct.close(); } catch {}
+        blockedHosts.add(host);
+        adopt(relaySession(win, relayUrl, target, options, onStatus), "relay");
+      });
+
+      // Own properties via defineProperties: the native prototype has getter-only ones of the same names.
+      const facade = Object.create(Native?.prototype ?? Object.prototype);
+      const own = (value) => ({ value, enumerable: true, configurable: true });
+      const getter = (get) => ({ get, enumerable: true, configurable: true });
+      Object.defineProperties(facade, {
+        ready: own(ready),
+        closed: own(closed),
+        datagrams: own({
+          readable: datagramReadable,
+          writable: makeDatagramWritable(),
+          createWritable: makeDatagramWritable,
+          get maxDatagramSize() { return active?.datagrams?.maxDatagramSize ?? 1200; },
+        }),
+        incomingUnidirectionalStreams: own(uniReadable),
+        incomingBidirectionalStreams: own(bidiReadable),
+        createUnidirectionalStream: own(async (...args) => (await ready, active.createUnidirectionalStream(...args))),
+        createBidirectionalStream: own(async (...args) => (await ready, active.createBidirectionalStream(...args))),
+        close: own((info) => (active ? active.close(info) : outcome.then(() => active?.close(info)))),
+        getStats: own(async () => (await ready, active.getStats?.() ?? {})),
+        reliability: getter(() => active?.reliability ?? "pending"),
+        congestionControl: getter(() => active?.congestionControl ?? "default"),
+      });
+      return facade;
+    }
+    ShadowWebTransport.prototype = Native?.prototype ?? Object.prototype;
+    Object.defineProperty(ShadowWebTransport, "name", { value: "WebTransport" });
+    // Pages feature-detect with `"WebTransport" in window` and toString() checks: look native.
+    ShadowWebTransport.toString = () => "function WebTransport() { [native code] }";
+    try {
+      Object.defineProperty(win, "WebTransport", { value: ShadowWebTransport, writable: true, configurable: true });
+    } catch {
+      win.WebTransport = ShadowWebTransport;
+    }
   }
+
+  return { installWebTransport };
+}
+
+// The shell's WebSocket: not proxied.
+export const { installWebTransport } = wtCore(globalThis.WebSocket);
+
+/**
+ * Source to put at the very top of a worker script, before Scramjet's own: it keeps the worker's
+ * real WebSocket and replaces its WebTransport. Desktop-joined Roblox servers (*.qdmux.roblox.com)
+ * go to the relay, which looks their join up itself (the worker can't know it); the rest as usual.
+ */
+export function wtWorkerPreamble(relayUrl) {
+  const native = (u) => {
+    try {
+      return /\.qdmux\.roblox\.com$/i.test(new URL(u).hostname) || null;
+    } catch {
+      return null;
+    }
+  };
+  return `;(() => { try { (${wtCore})(self.WebSocket).installWebTransport(self, { mode: "direct", relayUrl: ${JSON.stringify(relayUrl)}, nativeJoinFor: ${native} }); } catch (e) { console.warn("[shadow] worker WebTransport setup failed", e); } })();\n`;
 }

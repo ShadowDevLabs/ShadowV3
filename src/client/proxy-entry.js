@@ -11,6 +11,7 @@ import { Sapphire } from "@x8r/sapphire";
  *   - onNavigationResponse(...): raw navigation response before rewriting. Return true if a download took it (frame gets a 204)
  *   - onResponse(...): every response after rewriting; `headers` is live
  *   - answerRequest(client, url, init): a Response to answer a request with, or null to send it as usual
+ *   - bodyPrefix({url, destination}): text to put before a rewritten script's body, or null
  */
 export class ShadowPlugin extends ManagedPlugin {
   constructor(handlers = {}) {
@@ -103,6 +104,21 @@ export class ShadowPlugin extends ManagedPlugin {
       const empty = new Response(null, { status: 204, statusText: "No Content" });
       empty.rawHeaders = [];
       props.response = empty;
+    });
+
+    // Text to put at the top of a rewritten response (handlers.bodyPrefix decides; workers only use).
+    this.tap(frame.hooks.fetch.response, (ctx, props) => {
+      const handler = this.handlers.bodyPrefix;
+      const response = props?.response;
+      if (!handler || typeof response?.body !== "string") return;
+      try {
+        const prefix = handler({ url: String(ctx.parsed.url), destination: ctx.parsed.destination });
+        if (!prefix) return;
+        response.body = prefix + response.body;
+        response.headers?.delete?.("content-length");
+      } catch (e) {
+        console.error("[shadow] body hook failed", e);
+      }
     });
 
     this.tap(frame.hooks.fetch.response, (ctx, props) => {

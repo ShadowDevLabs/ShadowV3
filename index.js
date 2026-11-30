@@ -20,6 +20,7 @@ import { patchRuntime, PATCHES as RUNTIME_PATCHES } from "./src/server/runtime-p
 import { readFileSync } from "node:fs";
 import { installDev } from "./src/server/dev.mjs";
 import { createWebTransportRelay } from "./src/server/webtransport-relay.mjs";
+import { registerNativeJoin } from "./src/server/native-joins.mjs";
 import { subresourceFallback } from "./src/server/subresource-fallback.mjs";
 import { Readable } from "node:stream";
 
@@ -239,6 +240,14 @@ app.get("/v1/api/isolation-probe", (req, res) => {
   res.set("Document-Isolation-Policy", "isolate-and-credentialless");
   res.set("Cache-Control", "no-store");
   res.type("html").send("<!doctype html><script>parent.postMessage({ isolationProbe: true, isolated: self.crossOriginIsolated }, location.origin)</script>");
+});
+
+// A desktop join for the relay to find by server name (roblox-join.js; native-joins.mjs).
+app.post("/v1/api/native-join", rateLimit(30), express.json({ limit: "80kb" }), (req, res) => {
+  if (req.get("sec-fetch-site") && req.get("sec-fetch-site") !== "same-origin") return res.status(403).end();
+  if (process.env.SHADOW_NATIVE_JOIN === "off") return res.status(404).end();
+  const host = registerNativeJoin(req.body?.joinScript);
+  res.status(host ? 204 : 400).end();
 });
 
 app.get("/v1/api/version", (req, res) => {

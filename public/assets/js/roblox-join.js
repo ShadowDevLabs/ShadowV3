@@ -53,6 +53,25 @@ function setNames(o, name) {
   }
 }
 
+/**
+ * Tells Shadow's server about a desktop join. The engine connects from a worker thread the page can't
+ * reach, so the relay looks the join up by server name (src/server/native-joins.mjs).
+ */
+async function registerJoin(text) {
+  let joinScript;
+  try {
+    const body = JSON.parse(text);
+    joinScript = body?.joinScript ?? body?.JoinScript;
+  } catch {}
+  if (!Array.isArray(joinScript?.UdmuxEndpoints) || typeof location === "undefined") return;
+  try {
+    const res = await fetch("/v1/api/native-join", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ joinScript }) });
+    if (!res.ok) console.warn(`[desktop join] the server didn't take the join (HTTP ${res.status})`);
+  } catch (e) {
+    console.warn("[desktop join] couldn't register the join with the server", e);
+  }
+}
+
 /** A join response with its server name filled in; remembers the unmodified script for the bridge. */
 export function prepareJoin(text) {
   let body;
@@ -182,6 +201,7 @@ async function joinRequest(client, url, init) {
     result += `, status ${j.status}${j.message ? `, "${j.message}"` : ""}${j.joinScript ? ", got a server" : ""}`;
   } catch {}
   console.info(`[desktop join] place ${place}: desktop launcher's request -> ${result}`);
+  if (res.status === 200) await registerJoin(text);
   return answer(res, res.status === 200 ? prepareJoin(text) : text);
 }
 
