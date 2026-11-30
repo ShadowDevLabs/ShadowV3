@@ -406,7 +406,14 @@ before lunch.” The complete subject is “Maya and Eli.” The complete predic
 is “mapped the trail before lunch.”</pre>
   </div>
 
-  <script src="https://partner.senty.com.au/partner.js"></script>
+  <script>
+    fetch("/v1/api/account/ads", { cache: "no-store" }).then(r => r.json()).then(({showAds}) => {
+      if (!showAds) return;
+      const script = document.createElement("script");
+      script.src = "https://partner.senty.com.au/partner.js";
+      document.body.appendChild(script);
+    }).catch(() => {});
+  </script>
 </body>
 
 </html>
