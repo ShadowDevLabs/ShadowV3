@@ -15,7 +15,7 @@
 // Everything lives in wtCore() and uses nothing from outside it, so the same code can also be
 // injected as text into a page's own workers (wtWorkerPreamble), where the shell can't reach.
 
-export function wtCore(NativeWebSocket) {
+export function wtCore(NativeWebSocket, NativeWebTransport) {
   const T = {
     DATAGRAM: 0x01, UNI_OPEN: 0x02, BIDI_OPEN: 0x03, STREAM_DATA: 0x04, STREAM_FIN: 0x05,
     STREAM_RESET: 0x06, STREAM_STOP: 0x07, CLOSE: 0x08,
@@ -51,10 +51,133 @@ export function wtCore(NativeWebSocket) {
   };
   const toBase64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes.buffer ?? bytes, bytes.byteOffset ?? 0, bytes.byteLength)));
 
+  // The channel to Shadow's relay. Over HTTP/3 when the shell found UDP gets through (h3 = { url,
+  // hashes }): one reliable stream carries the relay's frames ([u32 BE length][frame]) and game
+  // datagrams go as QUIC datagrams ([type][payload]), so a lost packet doesn't hold up the rest. If
+  // that doesn't come up quickly it becomes the WebSocket (TCP), and stays that for this page. Either
+  // way it looks like a WebSocket to relaySession.
+  let h3Down = false;
+  const H3_TIMEOUT = 2500;
+  function openChannel(relayUrl, h3) {
+    if (!h3?.url || h3Down || !NativeWebTransport) return new NativeWebSocket(relayUrl);
+    const ch = { binaryType: "arraybuffer", onopen: null, onmessage: null, onerror: null, onclose: null };
+    let inner = null;
+    let state = 0;
+    let buffered = 0;
+    let wt, writer, dgWriter;
+    let maxDg = 1024;
+    Object.defineProperty(ch, "readyState", { get: () => (inner ? inner.readyState : state) });
+    Object.defineProperty(ch, "bufferedAmount", { get: () => (inner ? inner.bufferedAmount : buffered) });
+    const end = () => {
+      if (inner || state === 3) return;
+      state = 3;
+      ch.onclose?.({ code: 1006 });
+    };
+    const fallback = () => {
+      if (inner || state === 3) return;
+      h3Down = true;
+      try { wt?.close(); } catch {}
+      inner = new NativeWebSocket(relayUrl);
+      inner.binaryType = "arraybuffer";
+      inner.onopen = (e) => ch.onopen?.(e);
+      inner.onmessage = (e) => ch.onmessage?.(e);
+      inner.onerror = (e) => ch.onerror?.(e);
+      inner.onclose = (e) => ch.onclose?.(e);
+    };
+    const bytesOf = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    try {
+      wt = new NativeWebTransport(h3.url, h3.hashes?.length ? { serverCertificateHashes: h3.hashes.map((h) => ({ algorithm: "sha-256", value: bytesOf(h) })) } : {});
+      wt.closed.catch(() => {});
+    } catch {
+      fallback();
+      return ch;
+    }
+    const timer = setTimeout(fallback, H3_TIMEOUT);
+    const readStream = async (readable) => {
+      const reader = readable.getReader();
+      let buf = new Uint8Array(0);
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const joined = new Uint8Array(buf.byteLength + value.byteLength);
+        joined.set(buf);
+        joined.set(value, buf.byteLength);
+        buf = joined;
+        while (buf.byteLength >= 4) {
+          const n = new DataView(buf.buffer, buf.byteOffset).getUint32(0);
+          if (buf.byteLength < 4 + n) break;
+          const frame = buf.slice(4, 4 + n);
+          buf = buf.subarray(4 + n);
+          ch.onmessage?.({ data: frame.buffer });
+        }
+      }
+    };
+    const readDatagrams = async () => {
+      const reader = wt.datagrams.readable.getReader();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (!value.byteLength) continue;
+        const frame = new Uint8Array(value.byteLength + 4); // [type][u32 id 0][payload]
+        frame[0] = value[0];
+        frame.set(value.subarray(1), 5);
+        ch.onmessage?.({ data: frame.buffer });
+      }
+    };
+    wt.ready.then(
+      async () => {
+        if (inner) return;
+        clearTimeout(timer);
+        try {
+          const stream = await wt.createBidirectionalStream();
+          writer = stream.writable.getWriter();
+          dgWriter = wt.datagrams.writable.getWriter();
+          maxDg = wt.datagrams.maxDatagramSize || maxDg;
+          state = 1;
+          readStream(stream.readable).catch(() => {}).finally(end);
+          readDatagrams().catch(() => {});
+          wt.closed.then(end, end);
+          ch.onopen?.({});
+        } catch {
+          fallback();
+        }
+      },
+      () => {
+        clearTimeout(timer);
+        fallback();
+      },
+    );
+    ch.send = (data) => {
+      if (inner) return inner.send(data);
+      if (state !== 1) return;
+      const text = typeof data === "string";
+      const bytes = text ? new TextEncoder().encode(data) : data instanceof Uint8Array ? data : new Uint8Array(data);
+      if (!text && bytes[0] === T.DATAGRAM && bytes.byteLength - 4 <= maxDg) {
+        const dg = new Uint8Array(bytes.byteLength - 4);
+        dg[0] = T.DATAGRAM;
+        dg.set(bytes.subarray(5), 1);
+        dgWriter.write(dg).catch(() => {}); // unreliable: never awaited
+        return;
+      }
+      const out = new Uint8Array(4 + bytes.byteLength);
+      new DataView(out.buffer).setUint32(0, bytes.byteLength);
+      out.set(bytes, 4);
+      buffered += out.byteLength;
+      writer.write(out).then(() => (buffered -= out.byteLength), end);
+    };
+    ch.close = () => {
+      if (inner) return inner.close();
+      try { writer?.close().catch(() => {}); } catch {}
+      setTimeout(() => { try { wt.close(); } catch {} }, 50);
+      end();
+    };
+    return ch;
+  }
+
   /**
    * One relayed session: the same surface as a native WebTransport, built from the page's classes.
    */
-  function relaySession(win, relayUrl, url, options, onStatus, native = null) {
+  function relaySession(win, relayUrl, url, options, onStatus, native = null, h3 = null) {
     const P = win.Promise;
     const error = (message, init = {}) => {
       try {
@@ -72,7 +195,7 @@ export function wtCore(NativeWebSocket) {
     ready.catch(() => {});
     closed.catch(() => {});
 
-    const ws = new NativeWebSocket(relayUrl);
+    const ws = openChannel(relayUrl, h3);
     ws.binaryType = "arraybuffer";
     let state = "connecting";
     let maxDatagramSize = 1200;
@@ -248,7 +371,8 @@ export function wtCore(NativeWebSocket) {
    * nativeJoinFor(url) }. nativeJoinFor returns the join script for a desktop-joined Roblox server
    * (roblox-join.js): those sessions always go to the relay, whatever the mode, since only it can reach them.
    */
-  function installWebTransport(win, { mode = "auto", relayUrl, onStatus, nativeJoinFor } = {}) {
+  function installWebTransport(win, { mode = "auto", relayUrl, onStatus, nativeJoinFor, h3 = null } = {}) {
+    const h3Now = () => (typeof h3 === "function" ? h3() : h3);
     const Native = win.WebTransport;
     if ((mode === "direct" && !nativeJoinFor) || installed.has(win)) return;
     installed.add(win);
@@ -259,9 +383,9 @@ export function wtCore(NativeWebSocket) {
       const target = new URL(url, win.location.href).href; // page URLs are already real ones here
       const host = new URL(target).host;
       const native = nativeJoinFor?.(target);
-      if (native) return relaySession(win, relayUrl, target, options, onStatus, native);
+      if (native) return relaySession(win, relayUrl, target, options, onStatus, native, h3Now());
       if (mode === "direct") return new Native(url, options);
-      if (mode === "relay" || blockedHosts.has(host)) return relaySession(win, relayUrl, target, options, onStatus);
+      if (mode === "relay" || blockedHosts.has(host)) return relaySession(win, relayUrl, target, options, onStatus, null, h3Now());
 
       // auto: the browser's own first. Fall back if it doesn't connect in time.
       const direct = new Native(target, options);
@@ -322,7 +446,7 @@ export function wtCore(NativeWebSocket) {
         if (result === "ok") return adopt(direct, "direct");
         try { direct.close(); } catch {}
         blockedHosts.add(host);
-        adopt(relaySession(win, relayUrl, target, options, onStatus), "relay");
+        adopt(relaySession(win, relayUrl, target, options, onStatus, null, h3Now()), "relay");
       });
 
       // Own properties via defineProperties: the native prototype has getter-only ones of the same names.
@@ -364,14 +488,14 @@ export function wtCore(NativeWebSocket) {
 }
 
 // The shell's WebSocket: not proxied.
-export const { installWebTransport } = wtCore(globalThis.WebSocket);
+export const { installWebTransport } = wtCore(globalThis.WebSocket, globalThis.WebTransport);
 
 /**
  * Source to put at the very top of a worker script, before Scramjet's own: it keeps the worker's
  * real WebSocket and replaces its WebTransport. Desktop-joined Roblox servers (*.qdmux.roblox.com)
  * go to the relay, which looks their join up itself (the worker can't know it); the rest as usual.
  */
-export function wtWorkerPreamble(relayUrl) {
+export function wtWorkerPreamble(relayUrl, h3 = null) {
   const native = (u) => {
     try {
       return /\.qdmux\.roblox\.com$/i.test(new URL(u).hostname) || null;
@@ -379,5 +503,5 @@ export function wtWorkerPreamble(relayUrl) {
       return null;
     }
   };
-  return `;(() => { try { (${wtCore})(self.WebSocket).installWebTransport(self, { mode: "direct", relayUrl: ${JSON.stringify(relayUrl)}, nativeJoinFor: ${native} }); } catch (e) { console.warn("[shadow] worker WebTransport setup failed", e); } })();\n`;
+  return `;(() => { try { (${wtCore})(self.WebSocket, self.WebTransport).installWebTransport(self, { mode: "direct", relayUrl: ${JSON.stringify(relayUrl)}, nativeJoinFor: ${native}, h3: ${JSON.stringify(h3)} }); } catch (e) { console.warn("[shadow] worker WebTransport setup failed", e); } })();\n`;
 }
