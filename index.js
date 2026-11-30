@@ -62,6 +62,7 @@ const accountService = process.env.SHADOW_ACCOUNT_ORIGIN
   ? (await import("./src/server/accounts/index.mjs")).accounts()
   : null;
 if (accountService) app.use(accountService.middleware);
+app.get("/v1/api/account/access/roblox", async (req,res) => res.set("Cache-Control","no-store").sendStatus(!accountService || await accountService.allowed(req,"roblox") ? 204 : 403));
 app.get("/v1/api/account/ads", (_req,res) => res.set("Cache-Control","no-store").json({ showAds:true }));
 app.get("/v1/api/account/start", (_req,res) => res.status(503).type("text").send("Accounts are not configured on this mirror."));
 
@@ -266,7 +267,7 @@ let h3Relay = null;
 app.get("/v1/api/relay-h3", (req, res) => {
   res.set("Cache-Control", "no-store");
   if (!h3Relay) return res.status(404).json({});
-  res.json(h3Relay.info());
+  res.json({ ...h3Relay.info(), restrictRoblox: accountService ? !accountService.publicRoblox() : false });
 });
 
 // A desktop join for the relay to find by server name (roblox-join.js; native-joins.mjs).
@@ -600,6 +601,7 @@ if (process.env.WISP_ALLOW_PRIVATE === "1") {
 // WebTransport for proxied pages whose network blocks the real host (public/assets/js/webtransport-shim.js).
 // The same client-IP rule as Express's: Caddy's X-Forwarded-For, trusted only from loopback.
 const relayWebTransport = createWebTransportRelay({
+  allowRoblox: req => accountService ? accountService.allowed(req,"roblox") : true,
   allowPrivate: process.env.WISP_ALLOW_PRIVATE === "1",
   perIp: Number(process.env.SHADOW_WT_PER_IP) || 4,
   max: Number(process.env.SHADOW_WT_MAX) || 2000,

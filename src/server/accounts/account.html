@@ -35,6 +35,19 @@
         <button id="link">Link Discord</button
         ><button id="unlink" hidden>Unlink Discord</button>
         <button id="continue" hidden>Continue to Shadow</button>
+        <details id="admin" hidden>
+          <summary>Admin · Role permissions</summary>
+          <p id="guild"></p>
+          <button id="loadRules">Load server roles</button>
+          <div id="editor" hidden>
+            <label>Permission<select id="feature"></select></label>
+            <fieldset>
+              <legend>Grant access to any selected group</legend>
+              <div id="groups"></div>
+            </fieldset>
+            <button id="saveRule">Save permission</button>
+          </div>
+        </details>
         <button id="logout">Sign out on all mirrors</button>
       </section>
     </main>

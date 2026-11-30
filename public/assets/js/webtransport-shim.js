@@ -195,7 +195,9 @@ export function wtCore(NativeWebSocket, NativeWebTransport) {
     ready.catch(() => {});
     closed.catch(() => {});
 
-    const ws = openChannel(relayUrl, h3);
+    // Restricted Roblox joins use the mirror WebSocket, which carries the host-only session cookie.
+    const restricted = h3?.restrictRoblox && (native || /(^|\.)roblox\.com\.?$/i.test(new URL(url).hostname));
+    const ws = openChannel(relayUrl, restricted ? null : h3);
     ws.binaryType = "arraybuffer";
     let state = "connecting";
     let maxDatagramSize = 1200;

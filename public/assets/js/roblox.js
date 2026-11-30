@@ -159,6 +159,8 @@ export class RobloxBridge {
   async play(placeId) {
     const id = String(placeId).replace(/\D/g, "");
     if (!id) return;
+    const access = await fetch("/v1/api/account/access/roblox", {cache:"no-store"});
+    if (!access.ok) return this.tabs.createTab("shadow://roblox");
     // Shows in the console which way the join will go (games not made for web need it on).
     console.info(`[desktop join] ${this.tabs?.robloxDesktopJoin ? "on" : "off"} for place ${id}`);
     const params = new URLSearchParams({ placeId: id });

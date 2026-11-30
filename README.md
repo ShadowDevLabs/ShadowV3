@@ -70,38 +70,100 @@ Starting Shadow starts [Invidious](https://invidious.io) (with invidious-compani
 
 ## Accounts and Discord ad removal
 
-Accounts use a shared SQLite database on the Shadow host. Use Node 24.7+ for this feature. All mirror hostnames and login endpoints must route to the same deployment and persistent local volume. Each mirror gets its own 30-day, host-only HTTPS session. The account page can revoke sessions on every mirror. Guests and regular accounts load the partner script. A linked account skips it when Discord confirms an active server boost or one of the configured premium roles. The server rechecks membership on use after five minutes. Discord outages deny expired benefits and retry on use after 30 seconds.
+### 1. Prepare the host
 
-Example server environment (replace the example hostnames and IDs):
+Use Node 24.7+ and npm. Run these in the existing Shadow checkout. For a fresh install, clone with `git clone --branch slop https://github.com/ShadowDevLabs/ShadowV3.git` first and enter the directory.
+
+```sh
+git switch slop
+git pull --ff-only
+node --version
+npm ci
+npm run build
+```
+
+All hostnames must reach the same Shadow deployment. The default database is `data/accounts/shadow.sqlite` under the working directory. Give the Shadow service user a private writable persistent directory. Workers on one host share this SQLite database. Use SQLite's online backup or stop all workers before copying the database and its WAL files.
+
+### 2. Create the Discord app and choose admins
+
+1. Open [Discord Developer Portal → Applications](https://discord.com/developers/applications), create or select an application, and copy its **Application ID**. Under **OAuth2**, copy its **Client Secret**. Under **Bot**, generate or retrieve the **bot token**.
+2. In **Installation**, enable **Guild Install**, add the **bot** scope, then open the install link and choose the Shadow server (`1187434330033758329`). Shadow reads role names and checks individual members. It does not need permission to assign roles. Discord role assignments stay in Discord.
+3. Under **OAuth2 → Redirects**, add one exact HTTPS callback per login origin. For the example configuration below, add all three:
+
+   ```text
+   https://accounts.example.org/discord/callback
+   https://mirror-one.example.org:8443/discord/callback
+   https://mirror-two.example.net:8443/discord/callback
+   ```
+
+4. In Discord **User Settings → Advanced**, enable **Developer Mode**. Right-click each person who should manage Shadow feature permissions and choose **Copy User ID**. These user IDs go into the server-side admin allowlist. Access to the admin panel requires a Shadow account linked to one of those Discord identities.
+
+### 3. Configure Shadow
+
+Add these values to the repo's existing `.env` (or your process manager's environment). Replace example domains and placeholders. Keep secrets on the server. Restrict a local env file with `chmod 600 .env`.
 
 ```dotenv
 SHADOW_ACCOUNT_ORIGIN=https://accounts.example.org
 SHADOW_ACCOUNT_MIRRORS=https://mirror-one.example.org,https://mirror-two.example.net
 SHADOW_ACCOUNT_PORT=8443
-SHADOW_ACCOUNT_DB=/var/lib/shadow/accounts/shadow.sqlite
-DISCORD_CLIENT_ID=
-DISCORD_CLIENT_SECRET=
-DISCORD_BOT_TOKEN=
-DISCORD_GUILD_ID=
-DISCORD_PREMIUM_ROLE_IDS=111111111111111111,222222222222222222
+SHADOW_ACCOUNT_DB=./data/accounts/shadow.sqlite
+DISCORD_GUILD_ID=1187434330033758329
+DISCORD_CLIENT_ID=your_application_id
+DISCORD_CLIENT_SECRET=your_oauth_client_secret
+DISCORD_BOT_TOKEN=your_bot_token
+SHADOW_ADMIN_DISCORD_IDS=your_discord_user_id,second_admin_user_id
+SHUTTLEAI_API_KEY=your_provider_key_for_shadow_ai
+CSRF_SECRET=your_persistent_random_secret
 ```
 
-1. Give the Shadow service user a private, writable database directory. Keep it on persistent storage. Use SQLite's online backup API or stop all workers before copying the database and its WAL files.
-2. Add the login hostname and each mirror's fallback HTTPS port to Caddy. Preserve the incoming Host header including the port. For example, with Shadow on port 8080:
+Generate the CSRF secret once with `openssl rand -hex 32` and copy the result into the environment. All workers should use the same secret. A running installation with `DISCORD_PREMIUM_ROLE_IDS` imports those IDs into the initial **No ads** rule. Subsequent edits are made in the admin panel. Changes to the environment require restarting the service.
 
-   ```caddyfile
-   accounts.example.org, mirror-one.example.org:8443, mirror-two.example.net:8443 {
-       reverse_proxy 127.0.0.1:8080
-   }
-   ```
+### 4. Route HTTPS through Caddy
 
-   Keep the existing mirror sites on 443. Open TCP 8443 (or your configured port) through the firewall and any CDN. Use a fresh dedicated login origin and fallback origins that have never served the proxy service worker. Keep HTTPS end to end up to your trusted reverse proxy.
-3. Install the application’s bot in the configured Discord server. It needs access to look up guild members. Set the app ID, client secret, bot token, guild ID, and any premium role IDs in the server environment. Boost status comes from the guild member’s boost timestamp. Only the identify scope is requested from users.
-4. Register the exact OAuth redirect for the primary origin and each fallback origin in the Discord Developer Portal, for example `https://accounts.example.org/discord/callback` and `https://mirror-one.example.org:8443/discord/callback`. Restart Shadow after changing configuration. Existing links keep working across all mirrors even when OAuth was completed on another mirror.
-5. Open **Settings → Manage Shadow account**. The browser checks the dedicated login domain and automatically selects the current mirror's login port if the check fails. **Use mirror login** opens it directly. Enter credentials or create an account, link Discord, then choose **Continue** to sign in to the original mirror.
+Point DNS for all three example hostnames at your VPS. Keep the existing mirror site blocks on port 443. Add the login hostname and fallback ports to the Caddyfile. The upstream below uses Shadow's default port 8080.
 
-Passwords use Argon2id with a random 128-bit salt per account, 64 MiB of memory and three passes. Account management uses a separate browser origin. The proxy mirror receives only an ad-entitlement session through a short-lived, single-use exchange. Discord user access and refresh tokens are never persisted.
+```caddyfile
+accounts.example.org, mirror-one.example.org:8443, mirror-two.example.net:8443 {
+    reverse_proxy 127.0.0.1:8080
+}
+```
 
+For a fresh Caddy install, also add `mirror-one.example.org, mirror-two.example.net { ... }` with the same reverse proxy on the default HTTPS port. Preserve the incoming Host header including the port. Allow TCP 443 and 8443 through the VPS firewall and any CDN. Both the primary login origin and mirror fallback origins must be fresh origins that have never served the proxy service worker.
+
+```sh
+sudo caddy validate --config /etc/caddy/Caddyfile
+sudo systemctl reload caddy
+```
+
+Restart the existing Shadow service through its process manager, or run `npm start` from the checkout for a new installation. Check both login paths:
+
+```sh
+curl -fsS https://accounts.example.org/available
+curl -fsS https://mirror-one.example.org:8443/available
+```
+
+Each should print `shadow-accounts`. Add every new mirror to the env list, HTTPS routing and Discord redirects.
+
+### 5. Set role permissions
+
+Open **Shadow Settings → Manage Shadow account**, create or sign in to your account, and choose **Link Discord**. Authorize with the Discord identity you put in the admin allowlist. Expand **Admin · Role permissions → Load server roles**. Select a feature, check the groups that can use it, then choose **Save permission**. Hover over a role to see its ID when names repeat.
+
+| Permission | Initial access | What it controls |
+| --- | --- | --- |
+| No ads | Active server boosters and imported premium roles | Shadow's partner ad script |
+| Roblox player | Everyone | Shadow's Roblox launcher, player page, native join and Roblox relay sessions |
+| Shadow AI | Everyone | The AI page and the server endpoint that calls ShuttleAI |
+| Invidious video | Everyone | Shadow's built-in video service under `/in/` |
+
+To make AI premium-only, select **Shadow AI**, clear **Everyone (including guests)**, check your Premium role, and save. To also allow boosters, check **Active server boosters**. Any checked group grants access. Clearing every group disables the feature for everyone, including admins. An admin can always reopen the panel to change the rule. Roblox permissions apply to Shadow's integrated player and relay. General web browsing is a separate feature.
+
+Rules apply to subsequent requests across mirrors immediately. Discord membership changes are refreshed on use after five minutes. A failed check denies role-based benefits and retries on use after 30 seconds. For restricted Roblox sessions the relay uses the authenticated mirror WebSocket. An already-open game can finish its session.
+
+### 6. Verify the rollout
+
+Use a private window to check a guest against a restricted feature (for example `curl -i https://mirror-one.example.org/ai.html` should return 403 after restricting AI). Sign in as a member with the selected role, choose **Continue to** the mirror, then reopen the feature. Repeat on a second mirror. The account and permissions are shared, and each mirror gets its own host-only session. **Use mirror login** in Settings tests the fallback directly. A regular linked user should see their benefits and no admin controls.
+
+Passwords use Argon2id with a random 128-bit salt per account, 64 MiB of memory and three passes. Account management runs on a separate browser origin. Discord user tokens are never persisted.
 
 ## UDP for games
 

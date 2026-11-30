@@ -24,6 +24,7 @@ test(
         SHADOW_ACCOUNT_ORIGIN: main,
         SHADOW_ACCOUNT_MIRRORS: mirror + "," + other,
         SHADOW_ACCOUNT_DB: join(dir, "accounts.sqlite"),
+        SHADOW_ADMIN_DISCORD_IDS: "123456789123456789",
         DISCORD_CLIENT_ID: "id",
         DISCORD_CLIENT_SECRET: "secret",
         DISCORD_BOT_TOKEN: "bot",
@@ -35,6 +36,8 @@ test(
           return Response.json({ access_token: "token" });
         if (url.endsWith("/users/@me"))
           return Response.json({ id: "123456789123456789" });
+        if (url.endsWith("/roles"))
+          return Response.json([{ id: "123", name: "Premium", position: 1 }]);
         assert.match(url, /guilds\/guild\/members\/123456789123456789$/);
         return Response.json({
           roles,
@@ -44,6 +47,7 @@ test(
     );
     const app = express();
     app.use(service.middleware);
+    app.use((_req, res) => res.sendStatus(204));
     const server = await new Promise((resolve) => {
       const s = app.listen(0, "127.0.0.1", () => resolve(s));
     });
@@ -177,11 +181,93 @@ test(
       );
       return result.body;
     }
+    assert.equal((await hit(local, "/admin/roles", {}, auth)).status, 403);
+    assert.equal((await hit(mirror, "/ask", {})).status, 204);
     assert.equal((await link()).premium, true);
+    const listing = await hit(local, "/admin/roles", {}, auth);
+    assert.deepEqual(listing.body.roles, [{ id: "123", name: "Premium" }]);
+    for (const [feature, path] of [
+      ["ai", "/ask"],
+      ["roblox", "/v1/api/native-join"],
+      ["video", "/in/"],
+    ]) {
+      const rule = { feature, groups: ["123"], revision: 0 };
+      assert.equal(
+        (
+          await hit(
+            local,
+            "/admin/save",
+            { ...rule, groups: ["unknown"] },
+            auth,
+          )
+        ).status,
+        400,
+      );
+      assert.equal((await hit(local, "/admin/save", rule, auth)).status, 200);
+      assert.equal((await hit(local, "/admin/save", rule, auth)).status, 409);
+      assert.equal((await hit(mirror, path, {})).status, 403);
+      assert.equal(
+        (await hit(mirror, path, {}, { cookie: session })).status,
+        204,
+      );
+      assert.equal(
+        (await hit("https://unlisted.example", path, {})).status,
+        403,
+      );
+    }
+    assert.equal(await service.allowed(null, "roblox"), false);
+    assert.equal((await hit(mirror, "/pages/ai.html")).status, 403);
+    assert.equal((await hit(mirror, "/?player=roblox")).status, 403);
+    assert.equal(
+      (
+        await hit(mirror, "/v1/api/account/access/roblox", undefined, {
+          cookie: session,
+        })
+      ).status,
+      204,
+    );
+    assert.equal(
+      (
+        await hit(
+          local,
+          "/admin/save",
+          { feature: "noAds", groups: [], revision: 0 },
+          auth,
+        )
+      ).status,
+      200,
+    );
+    assert.equal(await ads(), true);
+    assert.equal(
+      (
+        await hit(
+          local,
+          "/admin/save",
+          { feature: "noAds", groups: ["boost", "123"], revision: 1 },
+          auth,
+        )
+      ).status,
+      200,
+    );
     assert.equal(await ads(), false);
     assert.equal(await ads(other), true);
     await hit(local, "/discord/unlink", {}, auth);
     assert.equal(await ads(), true);
+    assert.equal(
+      (
+        await hit(
+          local,
+          "/admin/save",
+          { feature: "ai", groups: ["public"], revision: 1 },
+          auth,
+        )
+      ).status,
+      403,
+    );
+    assert.equal(
+      (await hit(mirror, "/ask", {}, { cookie: session })).status,
+      403,
+    );
     roles.length = 0;
     boosted = true;
     assert.equal((await link()).booster, true);

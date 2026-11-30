@@ -168,6 +168,10 @@ self.addEventListener("fetch", (event) => {
   } catch {
     return;
   }
+  // Account-gated content must reach the server on every visit, including offline reloads.
+  if (url.origin === self.location.origin &&
+      (/^\/(?:pages\/)?(?:ai|roblox)\.html$/i.test(url.pathname) || /^\/(?:in|webclient)(?:\/|$)/i.test(url.pathname) ||
+       url.searchParams.get("player") === "roblox" || url.searchParams.get("url") === "shadow://roblox")) return;
   if (isCacheableStatic(url, event.request)) {
     event.respondWith(staleWhileRevalidate(event.request));
     return;

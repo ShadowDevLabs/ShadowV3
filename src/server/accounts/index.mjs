@@ -1,4 +1,6 @@
 import express from "express";
+import { posix } from "node:path";
+import { features, permissionStore } from "./permissions.mjs";
 import cookieParser from "cookie-parser";
 import { createHash, randomBytes, timingSafeEqual, argon2 } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -64,11 +66,15 @@ export function accounts(env = process.env, discordFetch = fetch) {
       .map((x) => x.trim())
       .filter(Boolean),
   );
+  const guild = env.DISCORD_GUILD_ID || "1187434330033758329";
+  const admins = new Set(
+    (env.SHADOW_ADMIN_DISCORD_IDS || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
   const discord = Boolean(
-    env.DISCORD_CLIENT_ID &&
-    env.DISCORD_CLIENT_SECRET &&
-    env.DISCORD_BOT_TOKEN &&
-    env.DISCORD_GUILD_ID,
+    env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET && env.DISCORD_BOT_TOKEN,
   );
   const path = resolve(env.SHADOW_ACCOUNT_DB || "data/accounts/shadow.sqlite");
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -82,6 +88,7 @@ export function accounts(env = process.env, discordFetch = fetch) {
     CREATE INDEX IF NOT EXISTS tickets_expiry ON tickets(expires);
     CREATE TABLE IF NOT EXISTS throttle(key TEXT PRIMARY KEY, hits INTEGER NOT NULL, until INTEGER NOT NULL);`);
   const sql = (s) => db.prepare(s);
+  const rules = permissionStore(db, roles);
   const now = Date.now;
   function issue(kind, uid, site, binding, ttl, parent = null) {
     const raw = token();
@@ -123,17 +130,18 @@ export function accounts(env = process.env, discordFetch = fetch) {
   }, 600_000).unref();
   async function member(uid) {
     let user = sql(
-      "SELECT discord,premium,boost,checked FROM users WHERE id=?",
+      "SELECT discord,premium,boost,checked,roles FROM users WHERE id=?",
     ).get(uid);
     if (discord && user.discord && now() - user.checked >= 300_000) {
       // Reserve this refresh across workers. Expired privileges are denied while checking.
+      const lease = now() - 270_000;
       const claimed = sql(
-        "UPDATE users SET checked=?,premium=0,boost=0 WHERE id=? AND discord=? AND checked=?",
-      ).run(now() - 270_000, uid, user.discord, user.checked);
+        "UPDATE users SET checked=?,roles='[]',premium=0,boost=0 WHERE id=? AND discord=? AND checked=?",
+      ).run(lease, uid, user.discord, user.checked);
       if (claimed.changes) {
         const r = await discordFetch(
           "https://discord.com/api/v10/guilds/" +
-            env.DISCORD_GUILD_ID +
+            guild +
             "/members/" +
             user.discord,
           {
@@ -143,22 +151,32 @@ export function accounts(env = process.env, discordFetch = fetch) {
         ).catch(() => null);
         if (r?.ok || r?.status === 404) {
           const m = r.ok ? await r.json() : {};
+          const roleIds = m.roles || [];
           sql(
-            "UPDATE users SET premium=?,boost=?,checked=? WHERE id=? AND discord=?",
+            "UPDATE users SET premium=?,boost=?,roles=?,checked=? WHERE id=? AND discord=? AND checked=?",
           ).run(
-            Number((m.roles || []).some((id) => roles.has(id))),
+            Number(roleIds.some((id) => roles.has(id))),
             Number(Boolean(m.premium_since)),
+            JSON.stringify(roleIds),
             now(),
             uid,
             user.discord,
+            lease,
           );
         }
       }
       user = sql(
-        "SELECT discord,premium,boost,checked FROM users WHERE id=?",
+        "SELECT discord,premium,boost,checked,roles FROM users WHERE id=?",
       ).get(uid);
     }
+    const groups = new Set([
+      "public",
+      ...(discord && user.discord ? JSON.parse(user.roles) : []),
+    ]);
+    if (discord && user.boost) groups.add("boost");
     return {
+      permissions: rules.evaluate(groups),
+      admin: discord && admins.has(user.discord),
       linked: !!user.discord,
       premium: discord && !!user.premium,
       booster: discord && !!user.boost,
@@ -249,6 +267,69 @@ export function accounts(env = process.env, discordFetch = fetch) {
   auth.post("/status", async (req, res) =>
     res.json(await member(req.login.uid)),
   );
+  const isAdmin = (req) =>
+    discord &&
+    admins.has(
+      sql("SELECT discord FROM users WHERE id=?").get(req.login.uid)?.discord,
+    );
+  auth.use("/admin", (req, _res, next) => {
+    if (!isAdmin(req)) fail(403, "Administrator access required.");
+    next();
+  });
+  async function guildRoles() {
+    const r = await discordFetch(
+      "https://discord.com/api/v10/guilds/" + guild + "/roles",
+      {
+        headers: { Authorization: "Bot " + env.DISCORD_BOT_TOKEN },
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+    if (!r.ok)
+      fail(
+        502,
+        "Unable to load Shadow server roles. Check the bot installation and try again.",
+      );
+    return (await r.json())
+      .filter((role) => role.id !== guild)
+      .sort((a, b) => b.position - a.position)
+      .map(({ id, name }) => ({ id, name }));
+  }
+  auth.post("/admin/roles", async (_req, res) =>
+    res.json({
+      guild,
+      roles: await guildRoles(),
+      features,
+      rules: rules.current(),
+    }),
+  );
+  auth.post("/admin/save", async (req, res) => {
+    const { feature, groups, revision } = req.body;
+    if (
+      !Object.hasOwn(features, feature) ||
+      !Array.isArray(groups) ||
+      groups.length > 260 ||
+      !Number.isSafeInteger(revision)
+    )
+      fail(400, "Invalid permission rule.");
+    const valid = new Set([
+      "public",
+      "boost",
+      ...(await guildRoles()).map((r) => r.id),
+    ]);
+    if (!groups.every((g) => valid.has(g)))
+      fail(400, "A selected role no longer exists. Reload the roles.");
+    if (
+      !isAdmin(req) ||
+      !read(req.headers.authorization.slice(7), "account", req.accountOrigin)
+    )
+      fail(403, "Sign in as an administrator again.");
+    if (!rules.update(feature, [...new Set(groups)], revision))
+      fail(
+        409,
+        "Another administrator changed this permission. Reload roles and try again.",
+      );
+    res.json(rules.current());
+  });
   auth.post("/logout", (req, res) => {
     sql("DELETE FROM tickets WHERE uid=?").run(req.login.uid);
     res.json({});
@@ -330,14 +411,14 @@ export function accounts(env = process.env, discordFetch = fetch) {
     if (!read(req.headers.authorization.slice(7), "account", req.accountOrigin))
       fail(401, "Please sign in again.");
     const result = sql(
-      "UPDATE OR IGNORE users SET discord=?,premium=0,boost=0,checked=0 WHERE id=?",
+      "UPDATE OR IGNORE users SET discord=?,roles='[]',premium=0,boost=0,checked=0 WHERE id=?",
     ).run(id, req.login.uid);
     if (!result.changes) fail(409, "That Discord account is already linked.");
     res.json(await member(req.login.uid));
   });
   auth.post("/discord/unlink", (req, res) => {
     sql(
-      "UPDATE users SET discord=NULL,premium=0,boost=0,checked=0 WHERE id=?",
+      "UPDATE users SET discord=NULL,roles='[]',premium=0,boost=0,checked=0 WHERE id=?",
     ).run(req.login.uid);
     res.json({});
   });
@@ -401,10 +482,27 @@ export function accounts(env = process.env, discordFetch = fetch) {
     res.cookie(shellCookie, session, { ...cookie, maxAge: 30 * day });
     res.redirect(303, "/");
   });
+  const guest = () => rules.evaluate(new Set(["public"]));
+  async function allowed(req, feature) {
+    if (guest()[feature]) return true;
+    if (!req) return false;
+    const site = "https://" + req.headers.host;
+    if (!mirrors.has(site)) return false;
+    const raw = (req.headers.cookie || "")
+      .split(";")
+      .map((c) => c.trim())
+      .find((c) => c.startsWith(shellCookie + "="))
+      ?.slice(shellCookie.length + 1);
+    const session = read(raw, "mirror", site);
+    return !!session && (await member(session.uid)).permissions[feature];
+  }
+  shell.get("/access/roblox", async (req, res) =>
+    res.sendStatus((await allowed(req, "roblox")) ? 204 : 403),
+  );
   shell.get("/ads", async (req, res) => {
     const login = read(req.cookies[shellCookie], "mirror", req.accountOrigin);
     const status = login && (await member(login.uid));
-    res.json({ showAds: !(status?.premium || status?.booster) });
+    res.json({ showAds: !(status?.permissions || guest()).noAds });
   });
   shell.use((_req, res) => res.sendStatus(404));
   function errors(err, _req, res, _next) {
@@ -417,16 +515,69 @@ export function accounts(env = process.env, discordFetch = fetch) {
   const isLoginHost = (host) => loginOrigins.has("https://" + host);
   return {
     isLoginHost,
+    allowed,
+    publicRoblox: () => guest().roblox,
     close() {
       clearInterval(timer);
       db.close();
     },
-    middleware(req, res, next) {
+    async middleware(req, res, next) {
       req.accountOrigin = "https://" + req.headers.host;
       if (isLoginHost(req.headers.host)) return auth(req, res, next);
       if (mirrors.has(req.accountOrigin) && req.path.startsWith(api + "/")) {
         req.url = req.url.slice(api.length);
         return shell(req, res, next);
+      }
+      let path;
+      try {
+        path = posix
+          .normalize(decodeURIComponent(req.path))
+          .toLowerCase()
+          .replace(/\/+$/, "");
+      } catch {
+        return res.sendStatus(400);
+      }
+      let feature;
+      if (["/ai.html", "/pages/ai.html", "/ask", "/csrf-token"].includes(path))
+        feature = "ai";
+      if (
+        ["/roblox.html", "/pages/roblox.html", "/v1/api/native-join"].includes(
+          path,
+        ) ||
+        path === "/webclient" ||
+        path.startsWith("/webclient/") ||
+        (!path &&
+          (req.query.player === "roblox" ||
+            req.query.url === "shadow://roblox"))
+      )
+        feature = "roblox";
+      if (path === "/in" || path.startsWith("/in/")) feature = "video";
+      if (feature) {
+        res.vary("Cookie");
+        // Both static handlers normally set public caching. Access can change between requests.
+        const original = res.setHeader.bind(res);
+        res.setHeader = (k, v) =>
+          original(
+            k,
+            String(k).toLowerCase() === "cache-control"
+              ? "private, no-store"
+              : v,
+          );
+        res.set("Cache-Control", "private, no-store");
+        if (!(await allowed(req, feature))) {
+          const message =
+            features[feature] + " requires a Shadow role with access.";
+          if (req.accepts(["json", "html"]) === "html")
+            return res
+              .status(403)
+              .type("html")
+              .send(
+                "<p>" +
+                  message +
+                  '</p><a href="/v1/api/account/start" target="_top">Sign in or link Discord</a>',
+              );
+          return res.status(403).json({ error: message });
+        }
       }
       next();
     },
