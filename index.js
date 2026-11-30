@@ -234,6 +234,13 @@ app.use("/books/files/", (req, res) => {
   res.on("close", () => upstream.destroy());
 });
 
+// Tells the page whether this browser honours Document-Isolation-Policy (roblox.js, play()).
+app.get("/v1/api/isolation-probe", (req, res) => {
+  res.set("Document-Isolation-Policy", "isolate-and-credentialless");
+  res.set("Cache-Control", "no-store");
+  res.type("html").send("<!doctype html><script>parent.postMessage({ isolationProbe: true, isolated: self.crossOriginIsolated }, location.origin)</script>");
+});
+
 app.get("/v1/api/version", (req, res) => {
   if (req.query.v && req.query.v != version) {
     res.status(400).send(version);

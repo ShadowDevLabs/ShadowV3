@@ -59,6 +59,8 @@ const randomClass = () => String.fromCharCode(97 + Math.floor(Math.random() * 26
 /** Masks a proxied document's text now and as it changes. `win` is the proxied window. */
 export function maskDocument(win) {
   const doc = win.document;
+  const NODE_APPEND = Node.prototype.appendChild; // this window's own; see maskText
+  const NODE_INSERT = Node.prototype.insertBefore;
   if (!win.CSSStyleSheet?.prototype.replaceSync || !("adoptedStyleSheets" in doc)) return;
   const sheet = new win.CSSStyleSheet();
   sheet.replaceSync(`
@@ -134,9 +136,13 @@ export function maskDocument(win) {
     sources.set(node, render);
     // shortcut: sites that require the original Text to stay a direct child can use masking off.
     const next = node.nextSibling;
-    source.append(node);
+    // appendChild, not append: append also takes strings, and a Text this window's code got from the
+    // page (a MutationObserver record) can be a wrapper from this realm, which append doesn't take
+    // for a Node: it inserted "[object Text]" and left the real text, masked, on the page (React
+    // updates on Roblox). This window's own methods, so a page's wrapped DOM methods never see us.
+    NODE_APPEND.call(source, node);
     showText(node, render, value, masked);
-    parent.insertBefore(display, next);
+    NODE_INSERT.call(parent, display, next);
   };
   const shadows = new WeakSet();
   const maskElement = (el) => {

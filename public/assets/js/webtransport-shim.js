@@ -51,7 +51,7 @@ const toBase64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes.buf
 /**
  * One relayed session: the same surface as a native WebTransport, built from the page's classes.
  */
-function relaySession(win, relayUrl, url, options, onStatus) {
+function relaySession(win, relayUrl, url, options, onStatus, native = null) {
   const P = win.Promise;
   const error = (message, init = {}) => {
     try {
@@ -145,7 +145,7 @@ function relaySession(win, relayUrl, url, options, onStatus) {
 
   ws.onopen = () => {
     const hashes = (options?.serverCertificateHashes ?? []).map((h) => toBase64(h.value));
-    ws.send(JSON.stringify({ url, hashes }));
+    ws.send(JSON.stringify(native ? { url, hashes, native: { joinScript: native } } : { url, hashes }));
   };
   ws.onmessage = ({ data }) => {
     if (typeof data === "string") return;
@@ -241,11 +241,13 @@ function relaySession(win, relayUrl, url, options, onStatus) {
 }
 
 /**
- * Replaces win.WebTransport. `options`: { mode: "auto" | "direct" | "relay", relayUrl, onStatus(kind, url) }.
+ * Replaces win.WebTransport. `options`: { mode: "auto" | "direct" | "relay", relayUrl, onStatus(kind, url),
+ * nativeJoinFor(url) }. nativeJoinFor returns the join script for a desktop-joined Roblox server
+ * (roblox-join.js): those sessions always go to the relay, whatever the mode, since only it can reach them.
  */
-export function installWebTransport(win, { mode = "auto", relayUrl, onStatus } = {}) {
+export function installWebTransport(win, { mode = "auto", relayUrl, onStatus, nativeJoinFor } = {}) {
   const Native = win.WebTransport;
-  if (mode === "direct" || installed.has(win)) return;
+  if ((mode === "direct" && !nativeJoinFor) || installed.has(win)) return;
   installed.add(win);
   if (!Native && mode === "auto") mode = "relay";
 
@@ -253,6 +255,9 @@ export function installWebTransport(win, { mode = "auto", relayUrl, onStatus } =
     if (!new.target) throw new win.TypeError("Failed to construct 'WebTransport': Please use the 'new' operator");
     const target = new URL(url, win.location.href).href; // page URLs are already real ones here
     const host = new URL(target).host;
+    const native = nativeJoinFor?.(target);
+    if (native) return relaySession(win, relayUrl, target, options, onStatus, native);
+    if (mode === "direct") return new Native(url, options);
     if (mode === "relay" || blockedHosts.has(host)) return relaySession(win, relayUrl, target, options, onStatus);
 
     // auto: the browser's own first. Fall back if it doesn't connect in time.

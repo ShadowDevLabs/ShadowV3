@@ -11,10 +11,12 @@
 // between this server and that host). It never sees the page's cookies; those stay in the browser.
 //
 // Wire format, one binary WebSocket message per frame: [type u8][stream id u32 BE][payload].
-// The first client message is text JSON: {url, hashes?: [base64 sha-256]}.
+// The first client message is text JSON: {url, hashes?: [base64 sha-256], native?: {joinScript}}.
+// `native` (desktop join to a *.qdmux.roblox.com server) goes to native-bridge.mjs instead.
 import { WebSocketServer } from "ws";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { nativeBridgeAvailable, nativeSessions, startNativeBridge } from "./native-bridge.mjs";
 
 /** Frame types. Client→server below 0x10, server→client from 0x10. */
 export const T = {
@@ -91,7 +93,7 @@ export function privateAddress(ip) {
  * Options: allowPrivate (tests, local dev), perIp (concurrent sessions per client IP), perMinute
  * (new sessions per IP per minute), max (sessions in total), ipOf(req).
  */
-export function createWebTransportRelay({ allowPrivate = false, perIp = 4, perMinute = 20, max = 2000, ipOf = (req) => req.socket.remoteAddress } = {}) {
+export function createWebTransportRelay({ allowPrivate = false, perIp = 4, perMinute = 20, max = 2000, nativeMax = Number(process.env.SHADOW_NATIVE_MAX) || 40, ipOf = (req) => req.socket.remoteAddress } = {}) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME + 5, perMessageDeflate: false });
   const open = new Map(); // ip -> count
   const recent = new Map(); // ip -> [timestamps]
@@ -171,6 +173,7 @@ export function createWebTransportRelay({ allowPrivate = false, perIp = 4, perMi
     } catch {
       return fail("WebTransport URLs must be https:");
     }
+    if (request.native) return nativeSession(ws, url, request.native, send, fail);
     const hashes = Array.isArray(request.hashes) ? request.hashes.slice(0, 4).map((h) => Buffer.from(String(h), "base64")).filter((h) => h.length === 32) : [];
 
     if (!allowPrivate) {
@@ -332,6 +335,103 @@ export function createWebTransportRelay({ allowPrivate = false, perIp = 4, perMi
           wt.close();
         } catch {}
       }
+    });
+  }
+
+  /**
+   * A desktop-join session: the page's WebTransport frames, translated for quic_bridge.py.
+   * Page stream ids are even (client) and odd (server); the bridge's are the page's own id for
+   * streams the page opened (bit 31 set when unidirectional) and 0x40000000+ for its own.
+   */
+  function nativeSession(ws, url, native, send, fail) {
+    const js = native?.joinScript;
+    const endpoint = js?.UdmuxEndpoints?.[0]?.Address;
+    if (!/\.qdmux\.roblox\.com$/i.test(url.hostname) || !js || typeof js !== "object") return fail("Bad desktop join");
+    if (JSON.stringify(js).length > 64 * 1024) return fail("Bad desktop join");
+    // The bridge dials the join script's address: only a public IP, or a crafted script reaches the LAN.
+    if (!isIP(String(endpoint)) || (!allowPrivate && privateAddress(String(endpoint)))) return fail("That address isn't allowed");
+    if (process.env.SHADOW_NATIVE_JOIN === "off" || !nativeBridgeAvailable()) return fail("Desktop join isn't available on this server");
+    if (nativeSessions() >= nativeMax) return fail("Too many desktop sessions on this server; try again soon");
+
+    const uni = new Set(); // page-opened unidirectional stream ids
+    const fromBridge = new Map(); // bridge's own sid -> page id (odd)
+    let nextServerId = 1;
+    let ready = false;
+    let closed = false;
+    const pageId = (sid) => (sid >= 0x40000000 ? fromBridge.get(sid) : sid);
+    const frame = (type, sid, data) => {
+      const head = Buffer.allocUnsafe(5);
+      head[0] = type;
+      head.writeUInt32LE(sid >>> 0, 1);
+      return data?.length ? Buffer.concat([head, data]) : head;
+    };
+
+    // quic_bridge.py keeps retrying an unreachable server without saying so: give up after 20 s.
+    const connectTimer = setTimeout(() => {
+      if (!ready) bridge.close();
+    }, 20_000);
+    const bridge = startNativeBridge({
+      joinScript: js,
+      path: url.pathname + url.search,
+      onExit: () => {
+        clearTimeout(connectTimer);
+        if (closed) return;
+        closed = true;
+        if (ready) send(T.CLOSED, 0, codeAndReason(0, "Game session ended"));
+        else send(T.FAILED, 0, Buffer.from("Couldn't reach the game server"));
+        setTimeout(() => ws.close(1000), 50);
+      },
+      onFrame: (f) => {
+        const t = f[0];
+        if (t === 4) {
+          ready = true;
+          clearTimeout(connectTimer);
+          const size = Buffer.allocUnsafe(4);
+          size.writeUInt32BE(1200, 0);
+          return send(T.READY, 0, size);
+        }
+        if (t === 5) return bridge.close();
+        if (t === 0) {
+          if (ws.bufferedAmount < 1 << 20) send(T.S_DATAGRAM, 0, f.subarray(1)); // unreliable: drop, don't queue
+          return;
+        }
+        if (f.length < 5) return;
+        const sid = f.readUInt32LE(1);
+        if (t === 2) {
+          const id = nextServerId;
+          nextServerId += 2;
+          fromBridge.set(sid, id);
+          return send(f[5] ? T.S_UNI_OPEN : T.S_BIDI_OPEN, id);
+        }
+        const id = pageId(sid & 0x7fffffff);
+        if (id === undefined) return;
+        if (t === 1) send(T.S_STREAM_DATA, id, f.subarray(5));
+        else if (t === 3) send(T.S_STREAM_FIN, id);
+      },
+    });
+
+    // The bridge's sid for a page stream id: the page's own streams by id, the bridge's by lookup.
+    const toBridge = (id) => {
+      if (id % 2 === 0) return (id & 0x3fffffff) | (uni.has(id) ? 0x80000000 : 0);
+      for (const [sid, pid] of fromBridge) if (pid === id) return sid;
+      return undefined;
+    };
+    ws.on("message", (data, binary) => {
+      if (!binary || data.length < 5) return;
+      const type = data[0];
+      const id = data.readUInt32BE(1);
+      if (type === T.DATAGRAM) return bridge.send(Buffer.concat([Buffer.from([0]), data.subarray(5)]));
+      if (type === T.UNI_OPEN) return void uni.add(id);
+      if (type === T.BIDI_OPEN) return void uni.delete(id);
+      if (type === T.CLOSE) return bridge.close();
+      const sid = toBridge(id);
+      if (sid === undefined) return;
+      if (type === T.STREAM_DATA) bridge.send(frame(1, sid, data.subarray(5)));
+      else if (type === T.STREAM_FIN || type === T.STREAM_RESET) bridge.send(frame(3, sid));
+    });
+    ws.on("close", () => {
+      closed = true;
+      bridge.close();
     });
   }
 

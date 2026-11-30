@@ -1,0 +1,25 @@
+// The notice before desktop join (assets/js/roblox-join.js) turns on. Shared by the Roblox page and
+// Settings so both say the same thing. `ui`: the shell's shadowUI, when reachable.
+export const DESKTOP_JOIN_KEY = "roblox-desktop-join";
+
+const TITLE = "Play games that aren't made for web?";
+const MESSAGE =
+  "At your own risk. Shadow joins these games the way Roblox's desktop app does. Roblox hasn't tested them in a browser, so some will crash or not load. Roblox's terms don't allow playing through unofficial clients, so Roblox could take action on your account. These games' traffic also runs through Shadow's server instead of straight from your browser.";
+
+/** Resolves true if the user accepts. */
+export async function confirmDesktopJoin(ui) {
+  if (ui?.dialog) return (await ui.dialog({ title: TITLE, message: MESSAGE, confirm: "Turn on", danger: true })) !== null;
+  return confirm(`${TITLE}\n\n${MESSAGE}`);
+}
+
+/** Binds a checkbox to the setting, asking first whenever it's turned on. */
+export async function bindDesktopJoin(input, settings, ui) {
+  input.checked = (await settings.get(DESKTOP_JOIN_KEY)) === true;
+  input.addEventListener("change", async () => {
+    if (input.checked && !(await confirmDesktopJoin(ui))) {
+      input.checked = false;
+      return;
+    }
+    await settings.set(DESKTOP_JOIN_KEY, input.checked);
+  });
+}

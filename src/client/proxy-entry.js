@@ -10,6 +10,7 @@ import { Sapphire } from "@x8r/sapphire";
  *   - getUserAgent(): user-agent override
  *   - onNavigationResponse(...): raw navigation response before rewriting. Return true if a download took it (frame gets a 204)
  *   - onResponse(...): every response after rewriting; `headers` is live
+ *   - answerRequest(client, url, init): a Response to answer a request with, or null to send it as usual
  */
 export class ShadowPlugin extends ManagedPlugin {
   constructor(handlers = {}) {
@@ -63,6 +64,19 @@ export class ShadowPlugin extends ManagedPlugin {
       const existing = headers.find(([name]) => name.toLowerCase() === "user-agent");
       if (existing) existing[1] = ua;
       else headers.push(["user-agent", ua]);
+    });
+
+    // Requests a handler answers itself (desktop join for Roblox: public/assets/js/roblox-join.js).
+    // After the user-agent tap, so a handler's own headers win. ctx.client sends with the page's cookies.
+    this.tap(frame.hooks.fetch.request, async (ctx, props) => {
+      const handler = this.handlers.answerRequest;
+      if (!handler || props.earlyResponse || !ctx?.client) return;
+      try {
+        const response = await handler(ctx.client, props.url, props.init);
+        if (response) props.earlyResponse = response;
+      } catch (e) {
+        console.warn("[shadow] request hook failed", e);
+      }
     });
 
     this.tap(frame.hooks.fetch.preresponse, (ctx, props) => {
