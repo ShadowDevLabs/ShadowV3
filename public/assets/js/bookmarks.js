@@ -27,8 +27,13 @@ class BookmarksManager {
   }
 
   async load() {
-    const [stored, visible] = await Promise.all([this.settings.get("bookmarks"), this.settings.get("bookmarks-bar")]);
+    const [stored, visible, hintDismissed] = await Promise.all([
+      this.settings.get("bookmarks"),
+      this.settings.get("bookmarks-bar"),
+      this.settings.get("bookmarks-hint-dismissed"),
+    ]);
     this.visible = visible !== false;
+    this.hintDismissed = hintDismissed === true;
     let list = stored;
     // Stored as an array; very old versions stored a JSON string.
     if (typeof list === "string") {
@@ -139,19 +144,24 @@ class BookmarksManager {
 
   // ---------------------------------------------------------------- bar
 
+  dismissHint() {
+    this.hintDismissed = true;
+    this.settings.set("bookmarks-hint-dismissed", true);
+    this.render();
+  }
+
   render() {
     const bar = this.container;
     bar.textContent = "";
-    // Shown whenever it's switched on, empty or not, as in Chrome: it used to vanish with no
-    // bookmarks, so turning it on in settings looked like it did nothing.
-    bar.classList.toggle("hidden", !this.visible);
+    // Once dismissed, the empty hint stays gone; saved bookmarks still show normally.
+    bar.classList.toggle("hidden", !this.visible || (this.list.length === 0 && this.hintDismissed));
     if (this.list.length === 0) {
-      bar.append(
+      if (!this.hintDismissed) bar.append(
         h(
           "button",
-          { type: "button", class: "bookmarks-empty", title: "Bookmark this page", onclick: () => this.toggleCurrent(true) },
+          { type: "button", class: "bookmarks-empty", title: "Click to dismiss", onclick: () => this.dismissHint() },
           svgIcon("m354-287 126-76 126 77-33-144 111-96-146-13-58-136-58 135-146 13 111 97-33 143ZM233-120l65-281L80-590l288-25 112-265 112 265 288 25-218 189 65 281-247-149-247 149Z", 16),
-          h("span", {}, "For quick access, bookmark pages with the star in the address bar"),
+          h("span", {}, "For quick access, bookmark pages with the star in the address bar. Click to dismiss."),
         ),
       );
       this.overflow = null;
