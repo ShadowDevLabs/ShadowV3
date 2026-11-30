@@ -68,6 +68,14 @@
         <div id="grid" class="grid"></div>
         <p id="empty" class="empty muted" hidden>No extensions match your search.</p>
       </main>
+
+      <!-- Live results from the Chrome Web Store for the search or category; more load on scroll -->
+      <section id="live-section" class="section" hidden>
+        <h2 class="section-head"><span>From the Chrome Web Store</span><span id="live-count" class="count"></span></h2>
+        <div id="live-grid" class="grid"></div>
+        <p id="live-status" class="empty muted" role="status"></p>
+        <div id="live-more" aria-hidden="true"></div>
+      </section>
   </div>
 
   <!-- Detail modal -->

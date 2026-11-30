@@ -7,6 +7,30 @@ let catalog = [];
 let activeCategory = "All";
 let query = "";
 
+// Where each category's live listing comes from: a Web Store category, or a search where the store
+// has none that fits. Categories only the store has follow the curated ones.
+const LIVE = {
+  "Ad Blockers": { q: "ad blocker" },
+  Appearance: { q: "dark theme" },
+  Developer: { cat: "productivity/developer" },
+  Media: { q: "video" },
+  Passwords: { q: "password manager" },
+  Privacy: { cat: "make_chrome_yours/privacy" },
+  Userscripts: { q: "userscript manager" },
+  Writing: { q: "writing assistant" },
+  YouTube: { q: "youtube" },
+  Productivity: { cat: "productivity/tools" },
+  Workflow: { cat: "productivity/workflow" },
+  Communication: { cat: "productivity/communication" },
+  Education: { cat: "productivity/education" },
+  Accessibility: { cat: "make_chrome_yours/accessibility" },
+  Functionality: { cat: "make_chrome_yours/functionality" },
+  Entertainment: { cat: "lifestyle/entertainment" },
+  Games: { cat: "lifestyle/games" },
+  Shopping: { cat: "lifestyle/shopping" },
+  Social: { cat: "lifestyle/social" },
+};
+
 function api() {
   try {
     if (parent !== window && parent.tabs?.extensions?.available) return parent.tabs.extensions;
@@ -25,6 +49,13 @@ function isInstalled(entry, idx) {
   return idx.has(entry.id) || idx.has(entry.name.toLowerCase());
 }
 
+/** A Web Store icon as its original PNG: the store's own URLs ask for a JPEG on white (a white square
+ *  inside the rounded tile). Same as src/server/webstore.mjs storeIcon(). */
+function storeIcon(url) {
+  if (typeof url !== "string" || !/^https:\/\/lh\d\.googleusercontent\.com\//.test(url)) return url;
+  return url.replace(/=[^/=]*$/, "") + "=s128";
+}
+
 /** The extension's logo, or its initial on an accent tile (like the page's own "S"). */
 function setIcon(box, entry) {
   const letter = () => {
@@ -40,7 +71,7 @@ function setIcon(box, entry) {
   img.loading = "lazy";
   img.decoding = "async";
   img.onerror = () => img.replaceWith(letter());
-  img.src = entry.icon;
+  img.src = storeIcon(entry.icon);
   box.replaceChildren(img);
 }
 
@@ -114,7 +145,8 @@ async function load() {
 }
 
 function renderCategories() {
-  const cats = ["All", ...new Set(catalog.map((e) => e.category || "Other"))];
+  const curated = [...new Set(catalog.map((e) => e.category || "Other"))];
+  const cats = ["All", ...curated, ...Object.keys(LIVE).filter((c) => !curated.includes(c))];
   const nav = $("categories");
   nav.innerHTML = "";
   for (const c of cats) {
@@ -152,8 +184,88 @@ function render() {
   const grid = $("grid");
   grid.innerHTML = "";
   list.forEach((e) => grid.appendChild(card(e, idx)));
-  $("empty").hidden = list.length > 0;
+  const liveSource = liveSourceNow();
+  // A store-only category has no curated picks: just the live listing below.
+  $("grid").closest("main").hidden = !list.length && !!liveSource;
+  $("empty").hidden = list.length > 0 || !!liveSource;
+  renderLive(idx, liveSource);
 }
+
+// --- live listings from the Chrome Web Store ---------------------------------
+// The search, or the category's source, a page at a time from /v1/api/ext-search; the next page
+// loads when the end of the list scrolls into view.
+const live = { key: "", items: [], next: null, loading: false, done: false, error: "" };
+
+/** "2M users · 4.3★" for a live result (the store's listings carry no developer name). */
+function statsLine(item) {
+  const users = item.users ? `${new Intl.NumberFormat("en", { notation: "compact" }).format(item.users)}${item.users >= 1000 ? "+" : ""} users` : "";
+  const rating = item.ratings ? `${item.rating}★` : "";
+  return [users, rating].filter(Boolean).join(" · ");
+}
+
+function liveSourceNow() {
+  if (query) return { q: query };
+  return activeCategory === "All" ? null : LIVE[activeCategory] ?? null;
+}
+
+function renderLive(idx, source) {
+  const key = source ? JSON.stringify(source) : "";
+  if (key !== live.key) {
+    Object.assign(live, { key, items: [], next: null, loading: false, done: false, error: "" });
+    if (source) loadLive();
+  }
+  $("live-section").hidden = !source;
+  if (!source) return;
+  // Curated picks already show above: not twice.
+  const shown = new Set(catalog.filter(matches).map((e) => e.id));
+  const items = live.items.filter((e) => !shown.has(e.id));
+  const grid = $("live-grid");
+  grid.replaceChildren(...items.map((e) => card(e, idx)));
+  $("live-count").textContent = items.length ? `${items.length}${live.done ? "" : "+"}` : "";
+  $("live-status").textContent = live.error || (live.loading ? "Loading…" : live.done && !items.length ? "Nothing found in the Web Store." : "");
+}
+
+async function loadLive() {
+  if (live.loading || live.done || !live.key) return;
+  const key = live.key;
+  const source = JSON.parse(key);
+  live.loading = true;
+  live.error = "";
+  renderLive(installedIndex(), source);
+  try {
+    const params = new URLSearchParams(source);
+    if (live.next) params.set("token", live.next);
+    const res = await fetch(`/v1/api/ext-search?${params}`);
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Couldn't load the Web Store");
+    const page = await res.json();
+    if (key !== live.key) return; // the search changed meanwhile
+    const have = new Set(live.items.map((e) => e.id));
+    const label = query ? "Web Store" : activeCategory;
+    for (const item of page.items ?? []) {
+      if (have.has(item.id)) continue; // pages can repeat an item
+      have.add(item.id);
+      live.items.push({ ...item, author: statsLine(item), category: label, _enriched: true });
+    }
+    live.next = page.next ?? null;
+    live.done = !live.next || !(page.items ?? []).length;
+  } catch (e) {
+    if (key === live.key) live.error = e?.message || "Couldn't load the Web Store";
+  } finally {
+    if (key === live.key) {
+      live.loading = false;
+      renderLive(installedIndex(), source);
+      // Still on screen after this page (a tall window): the next one too.
+      requestAnimationFrame(() => {
+        const r = $("live-more").getBoundingClientRect();
+        if (!live.error && r.top < innerHeight + 400) loadLive();
+      });
+    }
+  }
+}
+
+new IntersectionObserver((entries) => {
+  if (entries.some((e) => e.isIntersecting)) loadLive();
+}, { rootMargin: "400px" }).observe($("live-more"));
 
 function card(entry, idx) {
   const node = $("card-tpl").content.firstElementChild.cloneNode(true);
