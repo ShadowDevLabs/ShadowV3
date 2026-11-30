@@ -139,12 +139,13 @@ async function joinRequest(client, url, init) {
   if (!(Date.now() - (desktopPlaces.get(place) ?? 0) < KEEP)) {
     const res = await send(init.headers, sent);
     const text = await res.text();
-    let status;
+    let status, message;
     try {
-      status = JSON.parse(text).status;
+      ({ status, message } = JSON.parse(text));
     } catch {}
     // 0: queued (the engine asks again), 2: admitted. Errors (CSRF, sign-in) are the engine's to handle.
     if (res.status !== 200 || status === 0 || status === 2 || status === undefined) return answer(res, text);
+    console.info(`[desktop join] place ${place}: web join refused (status ${status}${message ? `, "${message}"` : ""}); trying the desktop launcher's request`);
     desktopPlaces.set(place, Date.now());
   }
 
@@ -175,6 +176,12 @@ async function joinRequest(client, url, init) {
     res = await send(headers, JSON.stringify(launcher));
   }
   const text = await res.text();
+  let result = `HTTP ${res.status}`;
+  try {
+    const j = JSON.parse(text);
+    result += `, status ${j.status}${j.message ? `, "${j.message}"` : ""}${j.joinScript ? ", got a server" : ""}`;
+  } catch {}
+  console.info(`[desktop join] place ${place}: desktop launcher's request -> ${result}`);
   return answer(res, res.status === 200 ? prepareJoin(text) : text);
 }
 
