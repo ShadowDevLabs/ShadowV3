@@ -28,6 +28,13 @@ export const PATCHES = {
     ["setWasm(Uint8Array.from(atob(self.WASM), (c) => c.charCodeAt(0)));", `setWasm(${fastBase64("self.WASM")});`],
   ],
   "/scramjet/scramjet.js": [
+    // srcdoc keeps its container's base URL. An about:srcdoc parent has the
+    // serialized origin "null", which cannot be passed to new URL(). Keeping
+    // the URL objects' hrefs also preserves paths used by relative resources.
+    [
+      "origin:new a.xP(r.origin.origin),base:new a.xP(r.origin.origin)",
+      "origin:new a.xP(r.origin.href),base:new a.xP(r.base.href)",
+    ],
     // getRewriter() still compiles the 600 KB rewriter wasm on every call, on the page's thread:
     // `new WebAssembly.Module()` runs before initSync() returns early. Compile once and keep it on
     // `u`, the rewriter pool array.

@@ -8,6 +8,40 @@ import { patchRuntime } from "../src/server/runtime-patches.mjs";
 const require = createRequire(import.meta.url);
 const scramjet = join(require("@mercuryworkshop/scramjet/path").scramjetPath, "scramjet.js");
 
+function srcdocMetadata(meta) {
+  const text = patchRuntime("/scramjet/scramjet.js", readFileSync(scramjet, "utf8"));
+  const start = text.indexOf("fn:(e,t,r)=>(0,i.Qs)(e,t,{origin:");
+  const end = text.indexOf(',srcdoc:["iframe"]', start);
+  assert.ok(start > 0 && end > start, "srcdoc rewrite rule not found in scramjet.js");
+  const rewrite = new Function("i", "a", `return (${text.slice(start + 3, end)});`)(
+    { Qs: (_html, _context, metadata) => metadata },
+    { xP: URL },
+  );
+  return rewrite("<p>child</p>", {}, meta);
+}
+
+test("srcdoc preserves its container's full base URL for relative resources", () => {
+  const meta = {
+    origin: new URL("https://example.com/account/login"),
+    base: new URL("https://example.com/assets/"),
+    initiatorOrigin: "https://example.com",
+  };
+  const result = srcdocMetadata(meta);
+  assert.equal(result.origin.href, meta.origin.href);
+  assert.equal(result.base.href, meta.base.href);
+  assert.equal(new URL("child.js", result.base).href, "https://example.com/assets/child.js");
+  assert.equal(result.initiatorOrigin, meta.initiatorOrigin);
+});
+
+test("nested srcdoc accepts an about:srcdoc parent with an inherited base URL", () => {
+  const result = srcdocMetadata({
+    origin: new URL("about:srcdoc"),
+    base: new URL("https://example.com/widgets/"),
+  });
+  assert.equal(result.origin.href, "about:srcdoc");
+  assert.equal(result.base.href, "https://example.com/widgets/");
+});
+
 // Scramjet's Storage proxy handler, cut out of the patched bundle and run against a fake Storage.
 // In 3.x it sits between "let w=new i.YG;" (the Storage.prototype name snapshot) and ",x=new i.qm".
 function storageProxy(origin) {
