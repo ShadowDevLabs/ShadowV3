@@ -23,6 +23,8 @@ import { createWebTransportRelay } from "./src/server/webtransport-relay.mjs";
 import { registerNativeJoin } from "./src/server/native-joins.mjs";
 import { startH3Relay } from "./src/server/h3-relay.mjs";
 import { storeListing, storeIcon } from "./src/server/webstore.mjs";
+import { invidiousProxy, startInvidious } from "./src/server/invidious.mjs";
+import cluster from "node:cluster";
 import { subresourceFallback } from "./src/server/subresource-fallback.mjs";
 import { Readable } from "node:stream";
 
@@ -95,6 +97,14 @@ if (process.env.SHADOW_DOMAINS) {
 }
 if (Object.keys(users).length > 0)
   app.use(basicAuth({ users, challenge: true }));
+// Invidious at /in/ on every domain (src/server/invidious.mjs). Started with Shadow; in cluster mode
+// the first worker runs Docker and the rest use it.
+const invidious = startInvidious({
+  dataDir: join(dirname(fileURLToPath(import.meta.url)), "data"),
+  manage: !cluster.isWorker || cluster.worker.id === 1,
+});
+if (invidious.enabled) app.use("/in", invidiousProxy(invidious));
+
 app.use((req, res, next) => {
   if (req.method === 'POST') {
     const len = parseInt(req.headers['content-length'], 10);

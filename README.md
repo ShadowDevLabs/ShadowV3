@@ -64,6 +64,14 @@ Settings → Sync creates a sync code on one device; entering it on another link
 
 `npm start` gives every id and class it can safely rename a random name, serves every CSS/JS file minified from a random path, disguises the shell's title, meta tags and favicon as another site (`SHADOW_CLOAK`), and gives each deploy its own proxy URL prefix and codec. `SHADOW_UI_SEED` keeps all of that the same across restarts (mirrors behind one load balancer must share it). `SHADOW_OBFUSCATE=off` turns it all off for debugging. [Configuration and verification](OBFUSCATION.md)
 
+## Invidious at /in/
+
+Starting Shadow starts [Invidious](https://invidious.io) (with invidious-companion and Postgres) through Docker Compose, bound to localhost, and serves it at `/in/` on every domain Shadow answers for, so Caddy's on-demand TLS covers it too. Invidious can't run under a path itself, so Shadow rewrites its URLs on the way through. The Compose project and its generated secrets live in `data/invidious/`. Needs Docker with the compose plugin; `SHADOW_INVIDIOUS_URL` uses an Invidious that's already running instead, and `SHADOW_INVIDIOUS=off` turns it off. Details in `src/server/invidious.mjs`.
+
+## UDP for games
+
+The WebTransport relay (games, desktop-joined Roblox) also listens for HTTP/3 on UDP, on the same port number as the site, so game packets aren't held up behind TCP. Open that UDP port in the firewall; pages fall back to the WebSocket when it's blocked. Settings in `src/server/h3-relay.mjs`.
+
 ## Building
 `npm install` builds `public/dist/` automatically (and `npm start` rebuilds it if it's missing). To rebuild by hand: `npm run build`.
 
