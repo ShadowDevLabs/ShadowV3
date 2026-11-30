@@ -1,5 +1,11 @@
 /* shadow://roblox (roblox.html, assets/js/roblox-page.js) */
 
+/* The page's own colour behind the scrollbar too: Chrome fills that strip with the root's background
+   colour, and the themes' --background is a gradient image (it showed white). */
+html:has(> .rb-page) {
+  background: var(--primary) var(--background);
+}
+
 .rb-page {
   margin: 0;
   min-height: 100vh;
@@ -329,7 +335,6 @@
   overflow-x: auto;
   padding: 2px 2px 12px;
   scroll-snap-type: x proximity;
-  scrollbar-width: thin;
 }
 
 .rb-strip > * {
@@ -525,4 +530,24 @@
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* Scrollbars: the slim inset thumb the rest of Shadow uses (shell.css, #cmd-list); accent while
+   hovered or dragged. No scrollbar-width here: Chrome ignores these rules where it's set. */
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border: 4px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+  min-height: 32px;
+  min-width: 32px;
+}
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active { background-color: color-mix(in srgb, var(--accent) 70%, transparent); }
+.rb-strip::-webkit-scrollbar-track { margin: 0 8px; }
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 }
