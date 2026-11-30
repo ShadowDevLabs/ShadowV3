@@ -4,6 +4,7 @@ import { installWebTransport } from "/assets/js/webtransport-shim.js";
 import { HistoryHelper } from "/assets/js/history_helper.js";
 import { SettingsManager } from "/assets/js/settings_manager.js";
 import { ExtensionUI } from "/assets/js/extension_ui.js";
+import { byId, headOf, qs, titleOf } from "/assets/js/native-dom.js";
 import { showMenu, hideMenu, menuOpenFor, hidePopover, toast, svgIcon, faviconFor } from "/assets/js/ui.js";
 import { TabGroups } from "/assets/js/tabgroups.js";
 import { watchAudio, setTabMuted, forgetAudio, sameOriginFrames, ICON_SOUND, ICON_MUTED } from "/assets/js/tabaudio.js";
@@ -1198,7 +1199,10 @@ class Tab {
       true,
     );
     // Inject forced dark mode early so the page doesn't flash white. Re-checked after styles load.
-    const dark = () => setDarkMode(win, isTopLevel, this.darkModeFor(tab) && (isTopLevel || !!tab.iframe.contentDocument?.getElementById("__shadow-dark")));
+    const dark = () => {
+      const topDoc = tab.iframe.contentDocument;
+      setDarkMode(win, isTopLevel, this.darkModeFor(tab) && (isTopLevel || (!!topDoc && !!byId(topDoc, "__shadow-dark"))));
+    };
     try {
       dark();
       win.addEventListener("DOMContentLoaded", dark);
@@ -1253,10 +1257,11 @@ class Tab {
     }
     // Title / favicon changes after load (SPAs, unread counters, …)
     win.addEventListener("DOMContentLoaded", () => {
-      const head = win.document.head;
+      const head = headOf(win.document);
       if (!head) return;
       let queued = false;
-      new win.MutationObserver(() => {
+      // This window's MutationObserver, not the page's (which it can wrap).
+      new MutationObserver(() => {
         if (queued) return;
         queued = true;
         setTimeout(() => {
@@ -1568,7 +1573,8 @@ class Tab {
     let title = "";
     if (!tab.pendingUrl) {
       try {
-        title = tab.iframe.contentDocument?.title ?? "";
+        const doc = tab.iframe.contentDocument;
+        title = doc ? titleOf(doc) : "";
       } catch {}
     }
     if (title) return title;
@@ -1587,7 +1593,7 @@ class Tab {
     if (!tab.pendingUrl && this.isProxied(tab)) {
       try {
         const doc = tab.iframe.contentDocument;
-        const link = doc?.querySelector('link[rel~="icon" i], link[rel="shortcut icon" i], link[rel="apple-touch-icon" i]');
+        const link = doc && qs(doc, 'link[rel~="icon" i], link[rel="shortcut icon" i], link[rel="apple-touch-icon" i]');
         if (link) {
           // Scramjet already rewrote this; use this window's getAttribute, since the frame's returns the original.
           const raw = Element.prototype.getAttribute.call(link, "href");

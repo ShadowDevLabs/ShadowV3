@@ -2,6 +2,7 @@
 // tabs.js wires up the shortcuts. Proxied pages are same-origin, so we can reach their documents.
 import { showMenu, toast, h } from "/assets/js/ui.js";
 import { filenameFor } from "/assets/js/downloads.js";
+import { append, byId, create, headOf, remove, rootOf } from "/assets/js/native-dom.js";
 
 const activeTab = (tabs) => tabs.tabsArr[tabs.activeTabIndex];
 
@@ -510,17 +511,19 @@ export function setDarkMode(win, isTop, enabled) {
   } catch {
     return;
   }
-  if (!doc?.documentElement) return;
-  const existing = doc.getElementById(DARK_ID);
+  // The shell's own DOM methods: pages can wrap theirs and watch who calls them (see native-dom.js).
+  const root = doc && rootOf(doc);
+  if (!root) return;
+  const existing = byId(doc, DARK_ID);
   if (!enabled || (isTop && alreadyDark(win))) {
-    existing?.remove();
+    if (existing) remove(existing);
     return;
   }
   if (existing) return;
-  const style = doc.createElement("style");
+  const style = create(doc, "style");
   style.id = DARK_ID;
   style.textContent = isTop ? DARK_TOP : DARK_MEDIA;
-  (doc.head ?? doc.documentElement).append(style);
+  append(headOf(doc) ?? root, style);
 }
 
 /** Re-evaluates every document of a tab (used when the toggle or site rule changes). */
@@ -535,7 +538,7 @@ export function refreshTabDarkMode(tabs, tab) {
   for (const { win: frame, depth } of documentsIn(win)) {
     if (depth === 0) {
       setDarkMode(frame, true, enabled);
-      topDark = !!frame.document.getElementById(DARK_ID);
+      topDark = !!byId(frame.document, DARK_ID);
     } else {
       // The top document's filter already inverts subframes. They only need their media flipped back.
       setDarkMode(frame, false, topDark);

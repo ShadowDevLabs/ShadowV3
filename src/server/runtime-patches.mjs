@@ -15,6 +15,14 @@ const fastBase64 = (b64) =>
 export const PATCHES = {
   "/controller/controller.inject.js": [
     ["let t=Uint8Array.from(atob(self.WASM),e=>e.charCodeAt(0));", `let t=${fastBase64("self.WASM")};`],
+    // Looking for the controller frame, the inject script walks up through parent windows and reads
+    // each one's client. A cross-origin ancestor (Shadow framed or cloaked by another site) threw a
+    // SecurityError there, so the frame got no client at all and its rewritten scripts failed with
+    // "<name> is not defined" (HUMAN's captcha frame on Roblox's login). Stop at that ancestor instead.
+    [
+      "for(;e.parent!==e;){let r=e[i.pX];if(!r){e=e.parent.window;continue}",
+      "for(;e.parent!==e;){let r;try{r=e[i.pX]}catch{break}if(!r){e=e.parent.window;continue}",
+    ],
   ],
   "/controller/controller.api.js": [
     ["setWasm(Uint8Array.from(atob(self.WASM), (c) => c.charCodeAt(0)));", `setWasm(${fastBase64("self.WASM")});`],

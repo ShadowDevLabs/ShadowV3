@@ -74,7 +74,7 @@ const codeAndReason = (code, reason = "") => {
 };
 
 // Same rule as Wisp's: no private, loopback, link-local or reserved targets.
-function privateAddress(ip) {
+export function privateAddress(ip) {
   if (isIP(ip) === 4) {
     const [a, b] = ip.split(".").map(Number);
     return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224;
