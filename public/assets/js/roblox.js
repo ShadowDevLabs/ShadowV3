@@ -152,14 +152,20 @@ export class RobloxBridge {
   }
 
   /**
-   * Plays a place in Roblox's web player. The engine needs SharedArrayBuffer, which needs a
-   * cross-origin-isolated window: if this one isn't, the player gets a window of its own.
+   * Plays a place in Roblox's web player, in a Shadow tab. The engine needs SharedArrayBuffer, so
+   * the player page gets Document-Isolation-Policy (tabs.js, onProxyResponse), which isolates that
+   * one document. Browsers without it get a cross-origin-isolated window of their own instead.
    */
-  play(placeId) {
+  async play(placeId) {
     const id = String(placeId).replace(/\D/g, "");
     if (!id) return;
-    const url = `https://play.roblox.com/games/start?placeId=${id}`;
-    if (window.crossOriginIsolated) return this.tabs.createTab(url);
+    const params = new URLSearchParams({ placeId: id });
+    // play.roblox.com only starts the engine for a launch from roblox.com, which carries this id;
+    // without it the page sends you back to the game's page, whose Play button wants the desktop app.
+    const me = await this.account().catch(() => null);
+    if (me?.id) params.set("wasmJoinId", await wasmJoinId(me.id));
+    const url = `https://play.roblox.com/games/start?${params}`;
+    if (window.crossOriginIsolated || (await documentIsolation())) return this.tabs.createTab(url);
     const player = window.open(`/?player=roblox&url=${encodeURIComponent(url)}`, "_blank");
     if (!player) return this.tabs.createTab(url); // pop-up blocked: Roblox's page explains what it needs
   }
@@ -168,6 +174,33 @@ export class RobloxBridge {
   forget() {
     this.cache.clear();
   }
+}
+
+/** What roblox.com puts on a web-play launch: "3f" + the first 16 hex of sha256("wasm-hash-v1:<user id>"). */
+export async function wasmJoinId(userId) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`wasm-hash-v1:${userId}`));
+  return "3f" + [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 16);
+}
+
+/** Whether this browser honours Document-Isolation-Policy: asks a probe page once. */
+let isolation;
+function documentIsolation() {
+  return (isolation ??= new Promise((resolve) => {
+    const frame = document.createElement("iframe");
+    frame.hidden = true;
+    const done = (ok) => {
+      removeEventListener("message", onMessage);
+      frame.remove();
+      resolve(ok);
+    };
+    const onMessage = (e) => {
+      if (e.source === frame.contentWindow && e.data?.isolationProbe) done(e.data.isolated === true);
+    };
+    addEventListener("message", onMessage);
+    setTimeout(() => done(false), 3000);
+    frame.src = "/v1/api/isolation-probe";
+    document.body.append(frame);
+  }));
 }
 
 function game(g) {

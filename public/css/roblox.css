@@ -487,6 +487,23 @@
   color: var(--accent-light, var(--accent));
 }
 
+.rb-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  cursor: pointer;
+  color: var(--muted, var(--faint));
+}
+
+.rb-toggle input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 @media (max-width: 720px) {
   .rb {
     padding: 26px 16px 60px;

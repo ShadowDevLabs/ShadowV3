@@ -1,6 +1,7 @@
 import { RobloxBridge } from "/assets/js/roblox.js";
 import { directFetch } from "/assets/js/direct-cdn.js";
 import { installWebTransport } from "/assets/js/webtransport-shim.js";
+import { nativeJoinFor, robloxRequest } from "/assets/js/roblox-join.js";
 import { HistoryHelper } from "/assets/js/history_helper.js";
 import { SettingsManager } from "/assets/js/settings_manager.js";
 import { ExtensionUI } from "/assets/js/extension_ui.js";
@@ -317,6 +318,7 @@ class Tab {
       this.settings.get("webtransport-mode"),
       this.siteSettings.ready,
     ]);
+    this.robloxDesktopJoin = (await this.settings.get("roblox-desktop-join")) === true;
     this.userAgent = userAgent || null;
     this.panicKey = panicKey || null;
     this.panicUrl = (await this.settings.get("panic-url")) || "https://www.google.com";
@@ -486,6 +488,8 @@ class Tab {
         directFetch, // big public CDN files straight from the browser when it can reach them (direct-cdn.js)
         onNavigationResponse: (info) => this.onNavigationResponse(tab, info),
         onResponse: (info) => this.onProxyResponse(tab, info),
+        // Desktop join (opt-in): Roblox games not enabled for web. Off, every request goes as usual.
+        answerRequest: (client, url, init) => (this.robloxDesktopJoin ? robloxRequest(client, url, init) : null),
       }),
     ];
     if (this.sapphire) plugins.unshift(this.sapphire.createPlugin(tab.id));
@@ -1160,6 +1164,8 @@ class Tab {
         mode: this.webTransportMode,
         relayUrl: defaultWisp + "wt",
         onStatus: (via) => (tab.transportVia = via),
+        // Desktop-joined Roblox servers: always through the relay, with the join script the bridge needs.
+        nativeJoinFor: (url) => (this.robloxDesktopJoin ? nativeJoinFor(url) : null),
       });
     } catch (e) {
       console.warn("[shadow] WebTransport setup failed", e);
@@ -1366,6 +1372,8 @@ class Tab {
         host = new URL(url).hostname;
       } catch {}
     }
+    // Roblox's web player needs SharedArrayBuffer: isolate that one document (roblox.js, play()).
+    if (destination === "document" && host === "play.roblox.com") headers.set("document-isolation-policy", "isolate-and-credentialless");
     if (this.siteSettings.get(host).js === false) {
       // Scramjet strips the site's own CSP; this one switches scripts off entirely.
       headers.set("content-security-policy", "script-src 'none'");
@@ -1943,6 +1951,9 @@ class Tab {
       }
       case "mask-text": // pages loaded from now on
         this.maskText = (await this.settings.get(key)) !== false;
+        break;
+      case "roblox-desktop-join":
+        this.robloxDesktopJoin = (await this.settings.get(key)) === true;
         break;
       case "webtransport-mode": { // pages loaded from now on
         const mode = await this.settings.get(key);

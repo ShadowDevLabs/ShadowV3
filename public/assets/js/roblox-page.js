@@ -1,6 +1,7 @@
 // shadow://roblox. The work happens in the shell (assets/js/roblox.js), as the signed-in user;
 // this page only draws it. Class names via className/classList and ids via getElementById, so
 // the UI obfuscation renames them.
+import { bindDesktopJoin } from "/assets/js/roblox-risk.js";
 
 const roblox = (() => {
   try {
@@ -256,6 +257,14 @@ document.getElementById("connectionSettings").addEventListener("click", (e) => {
     parent.tabs.createTab("shadow://settings#advanced");
   } catch {}
 });
+
+// Desktop join (assets/js/roblox-join.js): off until the user accepts the risk notice.
+try {
+  if (parent.tabs?.settings) bindDesktopJoin(document.getElementById("desktopJoin"), parent.tabs.settings, parent.shadowUI);
+  else document.getElementById("desktopJoin").closest("label").hidden = true;
+} catch {
+  document.getElementById("desktopJoin").closest("label").hidden = true;
+}
 
 // ---------------------------------------------------------------- start
 
