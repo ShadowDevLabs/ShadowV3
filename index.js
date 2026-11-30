@@ -43,7 +43,7 @@ const libcurlPath = dirname(
 const erudaPath = dirname(require.resolve("eruda"));
 
 if (!isBuilt()) {
-  console.log("[build] public/dist is missing, building it now...");
+  console.log("[build] public/dist is missing or out of date, building it now...");
   await build({ quiet: true });
 }
 const app = express();
