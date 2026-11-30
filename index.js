@@ -58,6 +58,13 @@ app.disable("x-powered-by");
 app.set("trust proxy", "loopback");
 // gzip/brotli for text responses.
 app.use(compression());
+const accountService = process.env.SHADOW_ACCOUNT_ORIGIN
+  ? (await import("./src/server/accounts/index.mjs")).accounts()
+  : null;
+if (accountService) app.use(accountService.middleware);
+app.get("/v1/api/account/ads", (_req,res) => res.set("Cache-Control","no-store").json({ showAds:true }));
+app.get("/v1/api/account/start", (_req,res) => res.status(503).type("text").send("Accounts are not configured on this mirror."));
+
 // npm run dev (dev.js): no caching. Before every route, so its handlers win.
 if (process.env.SHADOW_DEV === "1") installDev(app, publicPath);
 
@@ -612,6 +619,7 @@ server.once("listening", () => {
 });
 
 server.on("upgrade", (req, socket, head) => {
+  if (accountService?.isLoginHost(req.headers.host)) return socket.end();
   // The Host header without its port (also for [ipv6]:port).
   const wispPath = obfuscation?.wispPath(req.headers.host?.replace(/:\d+$/, "")) ?? "/wisp/";
   const path = req.url.split("?")[0];

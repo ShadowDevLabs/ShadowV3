@@ -68,6 +68,41 @@ Settings → Sync creates a sync code on one device; entering it on another link
 
 Starting Shadow starts [Invidious](https://invidious.io) (with invidious-companion and Postgres) through Docker Compose, bound to localhost, and serves it at `/in/` on every domain Shadow answers for, so Caddy's on-demand TLS covers it too. Invidious can't run under a path itself, so Shadow rewrites its URLs on the way through. The Compose project and its generated secrets live in `data/invidious/`. Needs Docker with the compose plugin; `SHADOW_INVIDIOUS_URL` uses an Invidious that's already running instead, and `SHADOW_INVIDIOUS=off` turns it off. Details in `src/server/invidious.mjs`.
 
+## Accounts and Discord ad removal
+
+Accounts use a shared SQLite database on the Shadow host. Use Node 24.7+ for this feature. All mirror hostnames and login endpoints must route to the same deployment and persistent local volume. Each mirror gets its own 30-day, host-only HTTPS session. The account page can revoke sessions on every mirror. Guests and regular accounts load the partner script. A linked account skips it when Discord confirms an active server boost or one of the configured premium roles. The server rechecks membership on use after five minutes. Discord outages deny expired benefits and retry on use after 30 seconds.
+
+Example server environment (replace the example hostnames and IDs):
+
+```dotenv
+SHADOW_ACCOUNT_ORIGIN=https://accounts.example.org
+SHADOW_ACCOUNT_MIRRORS=https://mirror-one.example.org,https://mirror-two.example.net
+SHADOW_ACCOUNT_PORT=8443
+SHADOW_ACCOUNT_DB=/var/lib/shadow/accounts/shadow.sqlite
+DISCORD_CLIENT_ID=
+DISCORD_CLIENT_SECRET=
+DISCORD_BOT_TOKEN=
+DISCORD_GUILD_ID=
+DISCORD_PREMIUM_ROLE_IDS=111111111111111111,222222222222222222
+```
+
+1. Give the Shadow service user a private, writable database directory. Keep it on persistent storage. Use SQLite's online backup API or stop all workers before copying the database and its WAL files.
+2. Add the login hostname and each mirror's fallback HTTPS port to Caddy. Preserve the incoming Host header including the port. For example, with Shadow on port 8080:
+
+   ```caddyfile
+   accounts.example.org, mirror-one.example.org:8443, mirror-two.example.net:8443 {
+       reverse_proxy 127.0.0.1:8080
+   }
+   ```
+
+   Keep the existing mirror sites on 443. Open TCP 8443 (or your configured port) through the firewall and any CDN. Use a fresh dedicated login origin and fallback origins that have never served the proxy service worker. Keep HTTPS end to end up to your trusted reverse proxy.
+3. Install the application’s bot in the configured Discord server. It needs access to look up guild members. Set the app ID, client secret, bot token, guild ID, and any premium role IDs in the server environment. Boost status comes from the guild member’s boost timestamp. Only the identify scope is requested from users.
+4. Register the exact OAuth redirect for the primary origin and each fallback origin in the Discord Developer Portal, for example `https://accounts.example.org/discord/callback` and `https://mirror-one.example.org:8443/discord/callback`. Restart Shadow after changing configuration. Existing links keep working across all mirrors even when OAuth was completed on another mirror.
+5. Open **Settings → Manage Shadow account**. The browser checks the dedicated login domain and automatically selects the current mirror's login port if the check fails. **Use mirror login** opens it directly. Enter credentials or create an account, link Discord, then choose **Continue** to sign in to the original mirror.
+
+Passwords use Argon2id with a random 128-bit salt per account, 64 MiB of memory and three passes. Account management uses a separate browser origin. The proxy mirror receives only an ad-entitlement session through a short-lived, single-use exchange. Discord user access and refresh tokens are never persisted.
+
+
 ## UDP for games
 
 The WebTransport relay (games, desktop-joined Roblox) also listens for HTTP/3 on UDP, on the same port number as the site, so game packets aren't held up behind TCP. Open that UDP port in the firewall; pages fall back to the WebSocket when it's blocked. Settings in `src/server/h3-relay.mjs`.

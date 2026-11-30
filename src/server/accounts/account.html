@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Shadow accounts</title>
+    <link rel="stylesheet" href="/account.css" />
+    <script type="module" src="/account.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Shadow account</h1>
+      <p role="status" id="message" aria-live="polite"></p>
+      <form id="credentials" hidden>
+        <label
+          >Username<input
+            id="name"
+            autocomplete="username"
+            required
+            pattern="[A-Za-z0-9_]{3,32}"
+            maxlength="32"
+        /></label>
+        <label
+          >Password<input
+            type="password"
+            id="password"
+            autocomplete="current-password"
+            required
+        /></label>
+        <button id="submit">Sign in</button
+        ><button type="button" id="mode">Create an account</button>
+      </form>
+      <section id="member" hidden>
+        <p id="benefit"></p>
+        <button id="link">Link Discord</button
+        ><button id="unlink" hidden>Unlink Discord</button>
+        <button id="continue" hidden>Continue to Shadow</button>
+        <button id="logout">Sign out on all mirrors</button>
+      </section>
+    </main>
+  </body>
+</html>
