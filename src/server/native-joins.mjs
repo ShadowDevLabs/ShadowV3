@@ -4,11 +4,16 @@
 // join script. So the page registers each desktop join here (POST from roblox-join.js) and the
 // worker's WebTransport asks the relay for "the join for this host". The host carries the session
 // token, so it isn't guessable; entries expire after ten minutes.
+//
+// Names are {token}-{rcc ip}-{rcc port}.{udmux ip}.qdmux.roblox.com. Joins are kept by the first label
+// (token, server, port): the engine may build the name itself with the udmux address of an earlier
+// join (the VIP flag roblox-join.js sets), and that label is what identifies the session anyway.
 import { qdmuxName } from "../../public/assets/js/roblox-join.js";
 
 const KEEP = 10 * 60_000;
 const MAX = 2000;
-const joins = new Map(); // lowercase qdmux host -> { joinScript, at }
+const joins = new Map(); // first label of the qdmux host -> { joinScript, at }
+const sessionOf = (host) => String(host).toLowerCase().split(".")[0];
 
 /** Stores a join script under the name its server is dialed by. Returns the host, or null. */
 export function registerNativeJoin(joinScript) {
@@ -24,12 +29,13 @@ export function registerNativeJoin(joinScript) {
   const now = Date.now();
   for (const [key, entry] of joins) if (now - entry.at > KEEP) joins.delete(key);
   if (joins.size >= MAX) joins.delete(joins.keys().next().value);
-  joins.set(host, { joinScript, at: now });
+  joins.set(sessionOf(host), { joinScript, at: now });
   return host;
 }
 
 /** The join script registered for a host, or null. */
 export function nativeJoinForHost(host) {
-  const entry = joins.get(String(host).toLowerCase());
+  if (!String(host).toLowerCase().endsWith(".qdmux.roblox.com")) return null;
+  const entry = joins.get(sessionOf(host));
   return entry && Date.now() - entry.at < KEEP ? entry.joinScript : null;
 }

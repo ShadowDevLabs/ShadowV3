@@ -168,6 +168,9 @@ test("desktop joins registered with the server are found by server name", async 
   assert.equal(host, "00112233445566778899aabbccddeeff-0a7f1908-de9a.80743021.qdmux.roblox.com");
   assert.equal(nativeJoinForHost(host.toUpperCase()), joinScript);
   assert.equal(nativeJoinForHost("other.qdmux.roblox.com"), null);
+  // Same session, the udmux address of an earlier join: still found.
+  assert.equal(nativeJoinForHost(host.replace(".80743021.", ".80742a07.")), joinScript);
+  assert.equal(nativeJoinForHost(host.split(".")[0] + ".example.com"), null);
   assert.equal(registerNativeJoin({ UdmuxEndpoints: [] }), null);
   // The worker preamble: qdmux hosts go to the relay with native: true, others to the worker's own.
   const sent = [];
