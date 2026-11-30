@@ -159,6 +159,8 @@ export class RobloxBridge {
   async play(placeId) {
     const id = String(placeId).replace(/\D/g, "");
     if (!id) return;
+    // Shows in the console which way the join will go (games not made for web need it on).
+    console.info(`[desktop join] ${this.tabs?.robloxDesktopJoin ? "on" : "off"} for place ${id}`);
     const params = new URLSearchParams({ placeId: id });
     // play.roblox.com only starts the engine for a launch from roblox.com, which carries this id;
     // without it the page sends you back to the game's page, whose Play button wants the desktop app.
