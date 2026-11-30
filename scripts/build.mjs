@@ -6,11 +6,13 @@
 //   markdown.js              marked + DOMPurify, for the AI page: replies become sanitized HTML.
 //
 // Scramjet itself is prebuilt and served from node_modules by index.js.
-// Runs on postinstall, `npm run build`, and on start if the output is missing.
+// Runs on postinstall, `npm run build`, and on start if the output is missing or out of date
+// (its sources changed since the last build, e.g. after a git pull).
 import { build as esbuild } from "esbuild";
 import { createRequire } from "node:module";
-import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -141,10 +143,40 @@ export async function build({ quiet = false } = {}) {
   ]);
   const missing = Object.keys(SAPPHIRE_PATCHES).filter((file) => !applied.has(file));
   if (missing.length) throw new Error(`Sapphire patches never applied (not bundled?): ${missing.join(", ")}`);
+  await writeFile(STAMP, fingerprint());
   if (!quiet) console.log("[build] wrote public/dist/");
 }
 
-export const isBuilt = () => outputs.every((f) => existsSync(f));
+// What the bundles are built from: Shadow's client sources, this script, and the bundled packages'
+// versions. A change to any of them (a git pull, npm install) means rebuilding.
+const STAMP = join(outDir, ".build-stamp");
+function filesUnder(dir) {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? filesUnder(join(dir, e.name)) : [join(dir, e.name)]));
+}
+function fingerprint() {
+  const hash = createHash("sha256");
+  const files = [...filesUnder(join(root, "src", "client")), fileURLToPath(import.meta.url)].sort();
+  for (const pkg of ["@x8r/sapphire", "marked", "dompurify"]) {
+    try {
+      files.push(require.resolve(`${pkg}/package.json`));
+    } catch {}
+  }
+  for (const file of files) {
+    if (!statSync(file).isFile()) continue;
+    hash.update(file.slice(root.length)).update("\0").update(readFileSync(file)).update("\0");
+  }
+  return hash.digest("hex");
+}
+
+export const isBuilt = () => {
+  if (!outputs.every((f) => existsSync(f))) return false;
+  try {
+    return readFileSync(STAMP, "utf8") === fingerprint();
+  } catch {
+    return false;
+  }
+};
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
