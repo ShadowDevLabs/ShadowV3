@@ -9,8 +9,46 @@ if (!callback) {
     );
   else sessionStorage.removeItem("return");
 }
-history.replaceState(null, "", "/");
+if (callback || params.get("tab") !== "1") history.replaceState(null, "", "/");
 const target = JSON.parse(sessionStorage.getItem("return") || "null");
+const embedded = target?.tab === "1" && window.parent !== window;
+const send = (type, extra = {}) =>
+  window.parent.postMessage({ type, ...extra }, target.mirror);
+let connecting = false;
+async function connectMirror() {
+  if (!embedded || connecting) return;
+  connecting = true;
+  try {
+    send("mirror-challenge");
+  } catch (err) {
+    connecting = false;
+    el("message").textContent = err.message;
+  }
+}
+if (embedded) {
+  send("account-ready");
+  window.addEventListener("message", (e) => {
+    if (e.source !== parent || e.origin !== target.mirror) return;
+    if (e.data?.type === "challenge-ready")
+      run(async () => {
+        const { url } = await post("/grant", {
+          mirror: target.mirror,
+          challenge: e.data.challenge,
+        });
+        send("mirror-grant", { url });
+      });
+    if (e.data?.type === "mirror-connected")
+      el("mirror").textContent =
+        "Signed in on " + new URL(target.mirror).hostname;
+    if (e.data?.type === "account-error")
+      el("message").textContent = e.data.message;
+    if (e.data?.type === "discord-result")
+      run(async () => {
+        if (e.data.result.error) throw Error("Discord linking was canceled.");
+        display(await post("/discord/finish", e.data.result));
+      });
+  });
+}
 let register = false;
 async function post(path, data = {}) {
   const response = await fetch(path, {
@@ -33,6 +71,7 @@ async function post(path, data = {}) {
   return result;
 }
 function display(status) {
+  el("title").textContent = "Your account";
   el("credentials").hidden = true;
   el("member").hidden = false;
   const perks = Object.entries({
@@ -43,17 +82,24 @@ function display(status) {
   })
     .filter(([key]) => status.permissions[key])
     .map(([, label]) => label);
-  el("benefit").textContent =
-    (status.linked
-      ? "Discord linked. "
-      : "Link Discord to check your roles. ") +
-    "Access: " +
-    (perks.join(", ") || "standard account");
+  el("benefit").replaceChildren(
+    ...(perks.length ? perks : ["Standard access"]).map((name) => {
+      const tag = document.createElement("span");
+      tag.textContent = name;
+      return tag;
+    }),
+  );
+  el("discord-status").textContent = status.linked
+    ? "Connected"
+    : status.discordEnabled
+      ? "Connect to sync your server roles."
+      : "Discord linking is unavailable.";
+  if (embedded) connectMirror();
   el("admin").hidden = !status.admin;
   if (!status.admin) resetAdmin();
   el("link").hidden = status.linked || !status.discordEnabled;
   el("unlink").hidden = !status.linked;
-  el("continue").hidden = !target;
+  el("continue").hidden = embedded || !target;
   if (target)
     el("continue").textContent = "Continue to " + new URL(target.mirror).host;
 }
@@ -121,6 +167,7 @@ el("saveRule").onclick = () =>
   });
 el("mode").onclick = () => {
   register = !register;
+  el("title").textContent = register ? "Create an account" : "Welcome back";
   el("submit").textContent = register ? "Create account" : "Sign in";
   el("mode").textContent = register
     ? "Use an existing account"
@@ -150,7 +197,11 @@ el("credentials").onsubmit = (event) => {
 el("continue").onclick = () =>
   run(async () => location.replace((await post("/grant", target)).url));
 el("link").onclick = () =>
-  run(async () => location.assign((await post("/discord/start")).url));
+  run(async () => {
+    const { url } = await post("/discord/start", { tab: embedded });
+    if (embedded) send("discord-open", { url });
+    else location.assign(url);
+  });
 el("unlink").onclick = () =>
   run(async () => {
     await post("/discord/unlink");
@@ -160,6 +211,13 @@ el("logout").onclick = () =>
   run(async () => {
     await post("/logout");
     resetAdmin();
+    connecting = false;
+    el("mirror").textContent = "";
+    el("title").textContent = "Welcome back";
+    register = false;
+    el("submit").textContent = "Sign in";
+    el("mode").textContent = "Create an account";
+    el("password").autocomplete = "current-password";
     sessionStorage.removeItem("session");
     el("member").hidden = true;
     el("credentials").hidden = false;

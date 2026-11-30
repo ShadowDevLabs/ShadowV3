@@ -1,4 +1,5 @@
 import express from "express";
+import { accountDomains } from "./domains.mjs";
 import { posix } from "node:path";
 import { features, permissionStore } from "./permissions.mjs";
 import cookieParser from "cookie-parser";
@@ -41,25 +42,24 @@ function passwordHash(password, nonce) {
   });
 }
 
-export function accounts(env = process.env, discordFetch = fetch) {
+export function accounts(
+  env = process.env,
+  discordFetch = fetch,
+  lookupDomain = fetch,
+) {
   const primary = origin(env.SHADOW_ACCOUNT_ORIGIN);
-  const mirrors = new Set(
-    (env.SHADOW_ACCOUNT_MIRRORS || "")
-      .split(",")
-      .filter(Boolean)
-      .map((s) => origin(s.trim())),
+  const { approved, fallback, mirrorForLogin } = accountDomains(
+    env,
+    primary,
+    lookupDomain,
   );
-  if (!mirrors.size)
-    throw Error("SHADOW_ACCOUNT_MIRRORS needs at least one mirror");
-  const loginOrigins = new Set([primary]);
-  const fallback = (mirror) => {
-    const url = new URL(mirror);
-    url.port = env.SHADOW_ACCOUNT_PORT || "8443";
-    return url.origin;
-  };
-  for (const mirror of mirrors) loginOrigins.add(fallback(mirror));
-  if ([...mirrors].some((m) => loginOrigins.has(m)))
-    throw Error("Account and proxy origins must be separate");
+  const framed = (res, site) =>
+    res.set(
+      "Content-Security-Policy",
+      res
+        .get("Content-Security-Policy")
+        .replace("frame-ancestors 'none'", "frame-ancestors " + site),
+    );
   const roles = new Set(
     (env.DISCORD_PREMIUM_ROLE_IDS || "")
       .split(",")
@@ -190,16 +190,45 @@ export function accounts(env = process.env, discordFetch = fetch) {
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy":
-        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+        "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
       "Cross-Origin-Opener-Policy": "same-origin",
     });
     next();
   });
-  auth.get("/available", (_req, res) =>
-    res.set("Access-Control-Allow-Origin", "*").send("shadow-accounts"),
+  auth.get("/available", async (req, res) => {
+    const caller = req.headers.origin;
+    res.vary("Origin");
+    res.vary("Referer");
+    if (caller && caller !== req.accountOrigin) {
+      let ref;
+      try {
+        if (req.headers.referer) ref = new URL(req.headers.referer).origin;
+      } catch {
+        return res.sendStatus(403);
+      }
+      if ((ref && ref !== caller) || !(await approved(caller)))
+        return res.sendStatus(403);
+      res.set("Access-Control-Allow-Origin", caller);
+    }
+    res.send("shadow-accounts");
+  });
+  auth.get(["/", "/discord/callback"], async (req, res) => {
+    const site = req.query.mirror;
+    if (site !== undefined) {
+      if (
+        !(await approved(site)) ||
+        (req.accountOrigin !== primary && req.accountOrigin !== fallback(site))
+      )
+        return res.sendStatus(403);
+      framed(res, site);
+    }
+    res.sendFile(asset("account.html"));
+  });
+  auth.get("/brand.png", (_req, res) =>
+    res.sendFile(asset("../../../public/assets/imgs/icons/logo.png")),
   );
-  auth.get(["/", "/discord/callback"], (_req, res) =>
-    res.sendFile(asset("account.html")),
+  auth.get("/font.ttf", (_req, res) =>
+    res.sendFile(asset("../fonts/DMSans-500.ttf")),
   );
   for (const file of ["account.js", "account.css"])
     auth.get("/" + file, (_req, res) => res.sendFile(asset(file)));
@@ -334,10 +363,10 @@ export function accounts(env = process.env, discordFetch = fetch) {
     sql("DELETE FROM tickets WHERE uid=?").run(req.login.uid);
     res.json({});
   });
-  auth.post("/grant", (req, res) => {
+  auth.post("/grant", async (req, res) => {
     const { mirror, challenge } = req.body;
     if (
-      !mirrors.has(mirror) ||
+      !(await approved(mirror)) ||
       !validToken(challenge) ||
       (req.accountOrigin !== primary && req.accountOrigin !== fallback(mirror))
     )
@@ -358,13 +387,14 @@ export function accounts(env = process.env, discordFetch = fetch) {
       "oauth",
       req.login.uid,
       req.accountOrigin,
-      req.login.key,
+      req.body.tab ? req.login.key + ":tab" : req.login.key,
       600_000,
       req.login.key,
     );
     const params = new URLSearchParams({
       client_id: env.DISCORD_CLIENT_ID,
-      redirect_uri: req.accountOrigin + "/discord/callback",
+      redirect_uri:
+        (req.body.tab ? primary : req.accountOrigin) + "/discord/callback",
       response_type: "code",
       scope: "identify",
       state,
@@ -374,15 +404,20 @@ export function accounts(env = process.env, discordFetch = fetch) {
   });
   auth.post("/discord/finish", async (req, res) => {
     const { state, code } = req.body;
-    if (
-      !discord ||
-      !validToken(state) ||
-      typeof code !== "string" ||
-      !sql(
-        "DELETE FROM tickets WHERE key=? AND kind='oauth' AND site=? AND binding=? AND expires>?",
-      ).run(digest(state), req.accountOrigin, req.login.key, now()).changes
-    )
-      fail(400, "Discord link expired. Start again.");
+    const ticket =
+      discord &&
+      validToken(state) &&
+      typeof code === "string" &&
+      sql(
+        "DELETE FROM tickets WHERE key=? AND kind='oauth' AND site=? AND binding IN (?,?) AND expires>? RETURNING binding",
+      ).get(
+        digest(state),
+        req.accountOrigin,
+        req.login.key,
+        req.login.key + ":tab",
+        now(),
+      );
+    if (!ticket) fail(400, "Discord link expired. Start again.");
     const opts = { signal: AbortSignal.timeout(7000) };
     const exchange = await discordFetch(
       "https://discord.com/api/v10/oauth2/token",
@@ -393,7 +428,9 @@ export function accounts(env = process.env, discordFetch = fetch) {
           client_id: env.DISCORD_CLIENT_ID,
           client_secret: env.DISCORD_CLIENT_SECRET,
           grant_type: "authorization_code",
-          redirect_uri: req.accountOrigin + "/discord/callback",
+          redirect_uri:
+            (ticket.binding.endsWith(":tab") ? primary : req.accountOrigin) +
+            "/discord/callback",
           code,
         }),
       },
@@ -431,34 +468,45 @@ export function accounts(env = process.env, discordFetch = fetch) {
     });
     next();
   });
-  shell.get("/start", (req, res) => {
+  shell.get("/enabled", (req, res) =>
+    res.json({ enabled: true, primary, fallback: fallback(req.accountOrigin) }),
+  );
+  shell.get("/entry.js", (_req, res) =>
+    res.sendFile(asset("../../../public/assets/js/account-entry.js")),
+  );
+  shell.get("/probe.js", (_req, res) => res.sendFile(asset("probe.js")));
+  shell.post("/challenge", (req, res) => {
+    if (req.headers.origin !== req.accountOrigin) return res.sendStatus(403);
     const nonce = token();
-    res.cookie(challengeCookie, nonce, { ...cookie, maxAge: 600_000 });
-    const qs = new URLSearchParams({
-      mirror: req.accountOrigin,
-      challenge: digest(nonce),
-    });
-    if (req.query.local === "1")
-      return res.redirect(303, fallback(req.accountOrigin) + "/?" + qs);
-    const href = (site) => site + "/?" + qs.toString().replaceAll("&", "&amp;");
+    res.cookie(challengeCookie, nonce, { ...cookie, maxAge: 600000 });
+    res.json({ challenge: digest(nonce) });
+  });
+  shell.get("/start", (req, res) => {
     res
       .set(
         "Content-Security-Policy",
-        "default-src 'none'; script-src 'self'; connect-src " +
+        "default-src 'none'; script-src 'self'; style-src 'self'; frame-src " +
           primary +
-          "; frame-ancestors 'none'; base-uri 'none'",
+          " " +
+          fallback(req.accountOrigin) +
+          "; connect-src 'self' " +
+          primary +
+          " " +
+          fallback(req.accountOrigin) +
+          "; frame-ancestors 'self'; base-uri 'none'",
       )
       .type("html")
       .send(
-        '<meta name="viewport" content="width=device-width"><title>Shadow sign-in</title><p>Opening Shadow accounts…</p><p><a id="primary" href="' +
-          href(primary) +
-          '">Open account domain</a></p><p><a id="mirror" href="' +
-          href(fallback(req.accountOrigin)) +
-          '">Sign in on this mirror</a></p><script src="' +
-          api +
-          '/choose.js"></script>',
+        `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shadow account</title><link rel="stylesheet" href="${api}/wrap.css"></head><body data-primary="${primary}" data-fallback="${fallback(req.accountOrigin)}"><p role="status">Connecting to Shadow accounts…</p><script type="module" src="${api}/choose.js"></script></body></html>`,
       );
   });
+  shell.get("/wrap.css", (_req, res) =>
+    res
+      .type("css")
+      .send(
+        "html,body,iframe{width:100%;height:100%;margin:0;border:0}body{background:#10101b;color:#dbd8ec;font:16px system-ui}p{position:absolute;inset:40% 1rem auto;text-align:center}iframe{position:absolute;inset:0;background:#10101b}",
+      ),
+  );
   shell.get("/choose.js", (_req, res) => res.sendFile(asset("choose.js")));
   shell.get("/finish", (req, res) => {
     const nonce = req.cookies[challengeCookie];
@@ -480,6 +528,7 @@ export function accounts(env = process.env, discordFetch = fetch) {
       fail(400, "Sign-in expired. Open Accounts on this mirror again.");
     res.clearCookie(challengeCookie, cookie);
     res.cookie(shellCookie, session, { ...cookie, maxAge: 30 * day });
+    if (req.query.tab === "1") return res.sendStatus(204);
     res.redirect(303, "/");
   });
   const guest = () => rules.evaluate(new Set(["public"]));
@@ -487,7 +536,7 @@ export function accounts(env = process.env, discordFetch = fetch) {
     if (guest()[feature]) return true;
     if (!req) return false;
     const site = "https://" + req.headers.host;
-    if (!mirrors.has(site)) return false;
+    if (!(await approved(site))) return false;
     const raw = (req.headers.cookie || "")
       .split(";")
       .map((c) => c.trim())
@@ -512,7 +561,8 @@ export function accounts(env = process.env, discordFetch = fetch) {
   }
   auth.use(errors);
   shell.use(errors);
-  const isLoginHost = (host) => loginOrigins.has("https://" + host);
+  const isLoginHost = (host) =>
+    "https://" + host === primary || !!mirrorForLogin("https://" + host);
   return {
     isLoginHost,
     allowed,
@@ -523,8 +573,24 @@ export function accounts(env = process.env, discordFetch = fetch) {
     },
     async middleware(req, res, next) {
       req.accountOrigin = "https://" + req.headers.host;
-      if (isLoginHost(req.headers.host)) return auth(req, res, next);
-      if (mirrors.has(req.accountOrigin) && req.path.startsWith(api + "/")) {
+      if (isLoginHost(req.headers.host)) {
+        if (
+          req.accountOrigin !== primary &&
+          !(await approved(mirrorForLogin(req.accountOrigin)))
+        )
+          return res.sendStatus(403);
+        return auth(req, res, next);
+      }
+      if (req.path.startsWith(api + "/")) {
+        if (!(await approved(req.accountOrigin))) {
+          res.set("Cache-Control", "no-store");
+          if (req.path === api + "/enabled")
+            return res.json({ enabled: false });
+          if (req.path === api + "/ads") return res.json({ showAds: true });
+          if (req.path === api + "/access/roblox")
+            return res.sendStatus(guest().roblox ? 204 : 403);
+          return res.sendStatus(403);
+        }
         req.url = req.url.slice(api.length);
         return shell(req, res, next);
       }
@@ -574,7 +640,7 @@ export function accounts(env = process.env, discordFetch = fetch) {
               .send(
                 "<p>" +
                   message +
-                  '</p><a href="/v1/api/account/start" target="_top">Sign in or link Discord</a>',
+                  '</p><a class="shadow-account-entry" href="/v1/api/account/start" hidden>Sign in or link Discord</a><script type="module" src="/v1/api/account/entry.js"></script>',
               );
           return res.status(403).json({ error: message });
         }

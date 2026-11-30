@@ -9,47 +9,61 @@
   </head>
   <body>
     <main>
-      <h1>Shadow account</h1>
-      <p role="status" id="message" aria-live="polite"></p>
-      <form id="credentials" hidden>
-        <label
-          >Username<input
-            id="name"
-            autocomplete="username"
-            required
-            pattern="[A-Za-z0-9_]{3,32}"
-            maxlength="32"
-        /></label>
-        <label
-          >Password<input
-            type="password"
-            id="password"
-            autocomplete="current-password"
-            required
-        /></label>
-        <button id="submit">Sign in</button
-        ><button type="button" id="mode">Create an account</button>
-      </form>
-      <section id="member" hidden>
-        <p id="benefit"></p>
-        <button id="link">Link Discord</button
-        ><button id="unlink" hidden>Unlink Discord</button>
-        <button id="continue" hidden>Continue to Shadow</button>
-        <details id="admin" hidden>
-          <summary>Admin · Role permissions</summary>
-          <p id="guild"></p>
-          <button id="loadRules">Load server roles</button>
-          <div id="editor" hidden>
-            <label>Permission<select id="feature"></select></label>
-            <fieldset>
-              <legend>Grant access to any selected group</legend>
-              <div id="groups"></div>
-            </fieldset>
-            <button id="saveRule">Save permission</button>
-          </div>
-        </details>
-        <button id="logout">Sign out on all mirrors</button>
-      </section>
+      <header class="brand">
+        <img src="/brand.png" alt="" /><span>Shadow</span
+        ><span class="brand-section">Accounts</span>
+      </header>
+      <div class="panel">
+        <h1 id="title">Welcome back</h1>
+        <p role="status" id="message" aria-live="polite"></p>
+        <form id="credentials" hidden>
+          <label
+            >Username<input
+              id="name"
+              autocomplete="username"
+              required
+              pattern="[A-Za-z0-9_]{3,32}"
+              maxlength="32"
+          /></label>
+          <label
+            >Password<input
+              type="password"
+              id="password"
+              autocomplete="current-password"
+              required
+          /></label>
+          <button id="submit">Sign in</button
+          ><button type="button" id="mode">Create an account</button>
+        </form>
+        <section id="member" hidden>
+          <p id="mirror"></p>
+          <section class="group">
+            <h2>Your access</h2>
+            <div id="benefit"></div>
+          </section>
+          <section class="group">
+            <h2>Discord</h2>
+            <p id="discord-status"></p>
+            <button id="link">Link Discord</button
+            ><button id="unlink" hidden>Unlink Discord</button>
+          </section>
+          <button id="continue" hidden>Continue to Shadow</button>
+          <details id="admin" hidden>
+            <summary>Admin · Role permissions</summary>
+            <p id="guild"></p>
+            <button id="loadRules">Load server roles</button>
+            <div id="editor" hidden>
+              <label>Permission<select id="feature"></select></label>
+              <fieldset>
+                <legend>Grant access to any selected group</legend>
+                <div id="groups"></div>
+              </fieldset>
+              <button id="saveRule">Save permission</button>
+            </div>
+          </details>
+          <button id="logout">Sign out on all mirrors</button>
+        </section>
+      </div>
     </main>
   </body>
 </html>

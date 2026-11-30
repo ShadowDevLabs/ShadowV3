@@ -1,16 +1,130 @@
+import { probe } from "./probe.js";
+// This document stays in the Shadow tab. Only the isolated child frame sees account credentials.
 (async () => {
-  const main = new URL(document.querySelector("#primary").href);
-  let target = document.querySelector("#mirror").href;
-  try {
-    const response = await fetch(main.origin + "/available", {
-      credentials: "omit",
-      cache: "no-store",
-      signal: AbortSignal.timeout(2500),
-    });
-    if (response.ok && (await response.text()) === "shadow-accounts")
-      target = main.href;
-  } catch {
-    /* The mirror login remains available when the account domain is blocked. */
+  if (window === window.top) {
+    location.replace("/?url=shadow://login");
+    return;
   }
-  location.replace(target);
+  const { primary, fallback } = document.body.dataset;
+  const status = document.querySelector("p");
+  let frame, activeOrigin, timer, consent;
+  const tabs = window.parent.tabs;
+  const owner = tabs?.tabsArr.find(
+    (tab) => tab.iframe.contentWindow === window,
+  );
+  function unavailable() {
+    clearTimeout(timer);
+    frame?.remove();
+    status.textContent = "Shadow accounts are unavailable on this mirror.";
+  }
+  async function mount(site) {
+    frame?.remove();
+    if (!site || !(await probe(site)))
+      return site === primary ? mount(fallback) : unavailable();
+    activeOrigin = site;
+    frame = document.createElement("iframe");
+    frame.title = "Shadow account";
+    frame.referrerPolicy = "origin";
+    frame.src =
+      site + "/?" + new URLSearchParams({ mirror: location.origin, tab: "1" });
+    document.body.append(frame);
+    timer = setTimeout(
+      () => (site === primary ? mount(fallback) : unavailable()),
+      7000,
+    );
+  }
+  function notify(type, extra = {}) {
+    frame.contentWindow.postMessage({ type, ...extra }, activeOrigin);
+  }
+  async function authorize(address) {
+    const url = new URL(address);
+    const callback = new URL(url.searchParams.get("redirect_uri"));
+    if (
+      !owner ||
+      consent ||
+      url.origin !== "https://discord.com" ||
+      url.pathname !== "/oauth2/authorize" ||
+      callback.href !== primary + "/discord/callback"
+    )
+      throw Error("Open Accounts inside a Shadow tab to link Discord.");
+    const state = url.searchParams.get("state");
+    // createTab inserts its tab synchronously before awaiting navigation.
+    const old = new Set(tabs.tabsArr);
+    const opening = tabs.createTab(url.href, "Link Discord", { private: true });
+    const tab = tabs.tabsArr.find((t) => !old.has(t));
+    if (!tab) throw Error("Could not open Discord.");
+    consent = tab;
+    let returned;
+    tab.accountCallback = (address) => {
+      const u = new URL(address);
+      if (
+        u.origin !== callback.origin ||
+        u.pathname !== callback.pathname ||
+        u.searchParams.get("state") !== state
+      )
+        return false;
+      returned = u;
+      return true;
+    };
+    try {
+      await opening;
+      const end = Date.now() + 600000;
+      while (tabs.tabsArr.includes(tab) && Date.now() < end) {
+        const current =
+          returned || new URL(tabs.currentUrl(tab), location.href);
+        if (
+          current.origin === callback.origin &&
+          current.pathname === callback.pathname &&
+          current.searchParams.get("state") === state
+        ) {
+          tabs.closeTab(tabs.tabsArr.indexOf(tab), false, { remember: false });
+          if (tabs.tabsArr.includes(owner))
+            tabs.switchTab(tabs.tabsArr.indexOf(owner));
+          notify("discord-result", {
+            result: Object.fromEntries(current.searchParams),
+          });
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      throw Error("Discord linking was canceled or expired.");
+    } finally {
+      delete tab.accountCallback;
+      consent = null;
+    }
+  }
+  window.addEventListener("message", async (e) => {
+    if (e.source !== frame?.contentWindow || e.origin !== activeOrigin) return;
+    try {
+      if (e.data?.type === "account-ready") {
+        clearTimeout(timer);
+        status.hidden = true;
+      }
+      if (e.data?.type === "discord-open") await authorize(e.data.url);
+      if (e.data?.type === "mirror-challenge") {
+        const r = await fetch("/v1/api/account/challenge", {
+          method: "POST",
+          cache: "no-store",
+        });
+        if (!r.ok) throw Error("Mirror sign-in unavailable.");
+        notify("challenge-ready", await r.json());
+      }
+      if (e.data?.type === "mirror-grant") {
+        const url = new URL(e.data.url);
+        if (
+          url.origin !== location.origin ||
+          url.pathname !== "/v1/api/account/finish"
+        )
+          return;
+        url.searchParams.set("tab", "1");
+        const r = await fetch(url, { redirect: "error", cache: "no-store" });
+        if (r.status !== 204)
+          throw Error("Mirror sign-in expired. Reopen Accounts to reconnect.");
+        notify("mirror-connected");
+      }
+    } catch (err) {
+      notify("account-error", { message: err.message });
+    }
+  });
+  await mount(primary);
 })();

@@ -57,19 +57,7 @@
   <!-- Google tag (gtag.js) -->
   <script src="/ana.js" async></script>
   <script>window.dataLayer = window.dataLayer || []; function gtag() { dataLayer.push(arguments); } gtag('js', new Date()); gtag('config', 'G-NCTSG4T1B6');</script>
-  <script type="text/javascript" src="libs/main.js"></script>
-  <script type="text/javascript">
-    aclib.runInterstitial({
-      zoneId: '10294290',
-    });
-    aclib.runInPagePush({
-      zoneId: '10294294',
-      maxAds: 2,
-    });
-    aclib.runVideoSlider({
-      zoneId: '10315494',
-    });
-  </script>
+
 </head>
 
 <body>
@@ -216,9 +204,7 @@
 
 
 
-  <script>
-    aclib.runPop({ zoneId: '10286554' });
-  </script>
+
 
   <!-- Scramjet, its controller and /dist/shadow-proxy.js are loaded by tabs.js the first
        time a proxied page is opened (Tab.bootProxy), not up front. -->
@@ -409,6 +395,16 @@ is “mapped the trail before lunch.”</pre>
   <script>
     fetch("/v1/api/account/ads", { cache: "no-store" }).then(r => r.json()).then(({showAds}) => {
       if (!showAds) return;
+      const network = document.createElement("script");
+      network.src = "/libs/main.js";
+      network.onload = () => {
+        if (!window.aclib) return;
+        window.aclib.runInterstitial({ zoneId: "10294290" });
+        window.aclib.runInPagePush({ zoneId: "10294294", maxAds: 2 });
+        window.aclib.runVideoSlider({ zoneId: "10315494" });
+        window.aclib.runPop({ zoneId: "10286554" });
+      };
+      document.body.appendChild(network);
       const script = document.createElement("script");
       script.src = "https://partner.senty.com.au/partner.js";
       document.body.appendChild(script);

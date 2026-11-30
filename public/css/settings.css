@@ -790,3 +790,11 @@ input[type="color"]::-moz-color-swatch {
     grid-template-columns: 1fr;
   }
 }
+
+.shadow-account-entry:not([hidden]) {
+  display:flex; align-items:center; justify-content:space-between; gap:1rem;
+  padding:1rem 1.25rem; margin:1rem 0; color:var(--text); text-decoration:none;
+  font-weight:600; border:1px solid var(--line); border-radius:var(--r-lg);
+  background:linear-gradient(110deg,color-mix(in srgb,var(--primary) 80%,#8472cb),var(--primary));
+}
+.shadow-account-entry:hover { border-color:currentColor; }

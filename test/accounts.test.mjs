@@ -19,6 +19,12 @@ test(
     const local = mirror + ":8443";
     const roles = ["123"];
     let boosted = false;
+    const approvedHosts = new Set([
+      new URL(mirror).hostname,
+      new URL(other).hostname,
+      "byod.example.com",
+    ]);
+    let registryUp = true;
     const service = accounts(
       {
         SHADOW_ACCOUNT_ORIGIN: main,
@@ -42,6 +48,17 @@ test(
         return Response.json({
           roles,
           premium_since: boosted ? "2026-01-01" : null,
+        });
+      },
+      async (url, options) => {
+        assert.equal(url.origin + url.pathname, "http://localhost:5555/check");
+        assert.equal(options.redirect, "error");
+        return new Response("", {
+          status: registryUp
+            ? approvedHosts.has(url.searchParams.get("domain"))
+              ? 200
+              : 403
+            : 503,
         });
       },
     );
@@ -112,10 +129,68 @@ test(
     const signed = await hit(local, "/login", user);
     const auth = { authorization: "Bearer " + signed.body.session };
     assert.equal((await hit(main, "/status", {}, auth)).status, 401);
-    const start = await hit(mirror, api + "/start?local=1");
-    const dest = new URL(start.headers.location);
-    assert.equal(dest.origin, local);
-    const proof = start.headers["set-cookie"][0].split(";")[0];
+    const start = await hit(mirror, api + "/start");
+    const dest = new URL(local);
+    dest.searchParams.set("mirror", mirror);
+    const proofResponse = await hit(mirror, api + "/challenge", {});
+    assert.equal(
+      (await hit(mirror, api + "/challenge", {}, { origin: other })).status,
+      403,
+    );
+    dest.searchParams.set("challenge", proofResponse.body.challenge);
+    assert.ok(!start.body.includes("<a "));
+    const byod = "https://byod.example.com";
+    assert.equal((await hit(byod, api + "/enabled")).body.enabled, true);
+    assert.equal((await hit(byod + ":8443", "/")).status, 200);
+    assert.equal((await hit("https://unknown.example:8443", "/")).status, 403);
+    assert.equal(
+      (
+        await hit(main, "/available", undefined, {
+          origin: byod,
+          referer: byod + "/settings/",
+        })
+      ).headers["access-control-allow-origin"],
+      byod,
+    );
+    assert.equal(
+      (
+        await hit(main, "/available", undefined, {
+          origin: byod,
+          referer: "https://wrong.example/",
+        })
+      ).status,
+      403,
+    );
+    for (const bad of [
+      "https://unknown.example",
+      "null",
+      "http://byod.example.com",
+      "https://byod.example.com:1234",
+      "https://byod.example.com.evil.test",
+    ]) {
+      const res = await hit(main, "/available", undefined, { origin: bad });
+      assert.equal(res.status, 403);
+      assert.equal(res.headers["access-control-allow-origin"], undefined);
+    }
+    assert.equal(
+      (await hit(main, "/?mirror=" + encodeURIComponent(byod))).headers[
+        "content-security-policy"
+      ].includes("frame-ancestors " + byod),
+      true,
+    );
+    assert.equal(
+      (await hit(main, "/?mirror=https://unknown.example")).status,
+      403,
+    );
+    assert.equal(
+      (await hit(main, "/login", user, { origin: byod })).status,
+      403,
+    );
+    registryUp = false;
+    assert.equal((await hit(mirror, api + "/enabled")).body.enabled, false);
+    assert.equal((await hit(mirror, api + "/start")).status, 403);
+    registryUp = true;
+    const proof = proofResponse.headers["set-cookie"][0].split(";")[0];
     const grant = await hit(
       local,
       "/grant",
