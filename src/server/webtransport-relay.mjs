@@ -95,7 +95,7 @@ export function privateAddress(ip) {
  * Options: allowPrivate (tests, local dev), perIp (concurrent sessions per client IP), perMinute
  * (new sessions per IP per minute), max (sessions in total), ipOf(req).
  */
-export function createWebTransportRelay({ allowPrivate = false, perIp = 4, perMinute = 20, max = 2000, nativeMax = Number(process.env.SHADOW_NATIVE_MAX) || 40, ipOf = (req) => req.socket.remoteAddress } = {}) {
+export function createWebTransportRelay({ allowPrivate = false, perIp = 4, perMinute = 20, max = 2000, allowRoblox = () => true, nativeMax = Number(process.env.SHADOW_NATIVE_MAX) || 40, ipOf = (req) => req.socket.remoteAddress } = {}) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME + 5, perMessageDeflate: false });
   const open = new Map(); // ip -> count
   const recent = new Map(); // ip -> [timestamps]
@@ -155,7 +155,7 @@ export function createWebTransportRelay({ allowPrivate = false, perIp = 4, perMi
         released = true;
       };
       ws.on("close", done);
-      session(ws).catch((e) => {
+      session(ws, req).catch((e) => {
         console.error("[wt-relay]", e.message);
         try {
           ws.close(1011);
@@ -164,7 +164,7 @@ export function createWebTransportRelay({ allowPrivate = false, perIp = 4, perMi
     });
   }
 
-  async function session(ws) {
+  async function session(ws, req) {
     const send = (type, id, payload) => {
       if (ws.readyState === ws.OPEN) ws.send(frame(type, id, payload));
     };
@@ -195,6 +195,8 @@ export function createWebTransportRelay({ allowPrivate = false, perIp = 4, perMi
     } catch {
       return fail("WebTransport URLs must be https:");
     }
+    if ((request.native || /(^|\.)roblox\.com\.?$/i.test(url.hostname)) && !await allowRoblox(req))
+      return fail("Your Shadow role needs Roblox access");
     if (request.native === true) {
       const joinScript = nativeJoinForHost(url.hostname);
       if (!joinScript) {

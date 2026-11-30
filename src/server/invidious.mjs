@@ -130,6 +130,10 @@ export function invidiousProxy({ upstream, companion }) {
     const target = path.startsWith("/companion/") && companion() ? companion() + path : base + path;
     const headers = {};
     for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k.toLowerCase()) && v !== undefined) headers[k] = v;
+    if (headers.cookie) {
+      headers.cookie = headers.cookie.split(";").filter(part => !/^__Host-shadow-(member|challenge)=/.test(part.trim())).join(";").trim();
+      if (!headers.cookie) delete headers.cookie;
+    }
     headers["x-forwarded-host"] = req.headers.host ?? "";
     headers["x-forwarded-proto"] = req.protocol;
     headers["x-forwarded-prefix"] = PREFIX;

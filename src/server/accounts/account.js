@@ -35,13 +35,22 @@ async function post(path, data = {}) {
 function display(status) {
   el("credentials").hidden = true;
   el("member").hidden = false;
-  el("benefit").textContent = status.booster
-    ? "Server booster · Ad-free"
-    : status.premium
-      ? "Premium member · Ad-free"
-      : status.linked
-        ? "Discord linked. No active premium role or server boost verified."
-        : "Link Discord to check your premium or booster perks.";
+  const perks = Object.entries({
+    noAds: "Ad-free",
+    roblox: "Roblox",
+    ai: "Shadow AI",
+    video: "Invidious",
+  })
+    .filter(([key]) => status.permissions[key])
+    .map(([, label]) => label);
+  el("benefit").textContent =
+    (status.linked
+      ? "Discord linked. "
+      : "Link Discord to check your roles. ") +
+    "Access: " +
+    (perks.join(", ") || "standard account");
+  el("admin").hidden = !status.admin;
+  if (!status.admin) resetAdmin();
   el("link").hidden = status.linked || !status.discordEnabled;
   el("unlink").hidden = !status.linked;
   el("continue").hidden = !target;
@@ -56,6 +65,60 @@ async function run(action) {
     el("message").textContent = err.message;
   }
 }
+let model;
+function resetAdmin() {
+  model = null;
+  el("admin").open = false;
+  el("editor").hidden = true;
+  el("groups").replaceChildren();
+}
+function showGroups() {
+  const rule = model.rules[el("feature").value];
+  const options = [
+    { id: "public", name: "Everyone (including guests)" },
+    { id: "boost", name: "Active server boosters" },
+    ...model.roles,
+  ];
+  const labels = options.map(({ id, name }) => {
+    const label = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.value = id;
+    box.checked = rule.groups.includes(id);
+    label.append(box, document.createTextNode(name));
+    if (id !== "public" && id !== "boost") label.title = id;
+    return label;
+  });
+  el("groups").replaceChildren(...labels);
+}
+el("loadRules").onclick = () =>
+  run(async () => {
+    model = await post("/admin/roles");
+    el("guild").textContent = "Shadow server · " + model.guild;
+    el("feature").replaceChildren(
+      ...Object.entries(model.features).map(
+        ([id, name]) => new Option(name, id),
+      ),
+    );
+    showGroups();
+    el("editor").hidden = false;
+  });
+el("feature").onchange = showGroups;
+el("saveRule").onclick = () =>
+  run(async () => {
+    const feature = el("feature").value;
+    const groups = [...el("groups").querySelectorAll("input:checked")].map(
+      (box) => box.value,
+    );
+    model.rules = await post("/admin/save", {
+      feature,
+      groups,
+      revision: model.rules[feature].revision,
+    });
+    display(await post("/status"));
+    el("message").textContent =
+      "Saved " + model.features[feature] + " permissions.";
+  });
 el("mode").onclick = () => {
   register = !register;
   el("submit").textContent = register ? "Create account" : "Sign in";
@@ -96,6 +159,7 @@ el("unlink").onclick = () =>
 el("logout").onclick = () =>
   run(async () => {
     await post("/logout");
+    resetAdmin();
     sessionStorage.removeItem("session");
     el("member").hidden = true;
     el("credentials").hidden = false;

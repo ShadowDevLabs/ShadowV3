@@ -1986,7 +1986,7 @@ class Tab {
     try {
       const info = await (await fetch("/v1/api/relay-h3", { cache: "no-store" })).json();
       if (!info?.port) return;
-      const relay = { url: `https://${location.hostname}:${info.port}${info.path || "/relay"}`, hashes: info.hashes ?? [] };
+      const relay = { restrictRoblox: info.restrictRoblox, url: `https://${location.hostname}:${info.port}${info.path || "/relay"}`, hashes: info.hashes ?? [] };
       const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
       const wt = new WebTransport(relay.url, relay.hashes.length ? { serverCertificateHashes: relay.hashes.map((h) => ({ algorithm: "sha-256", value: bytes(h) })) } : {});
       wt.closed.catch(() => {});
