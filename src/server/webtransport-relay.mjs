@@ -122,6 +122,26 @@ export function createWebTransportRelay({ allowPrivate = false, perIp = 4, perMi
     for (const [ip, times] of recent) if (times.every((t) => now - t >= 60_000)) recent.delete(ip);
   }, 60_000).unref();
 
+  /**
+   * The same relay over any WebSocket-shaped channel (h3-relay.mjs: an HTTP/3 session from the
+   * browser). Returns false when the IP is over its limits.
+   */
+  function acceptChannel(ws, ip) {
+    if (!admit(ip)) return false;
+    let released = false;
+    ws.on("close", () => {
+      if (!released) release(ip);
+      released = true;
+    });
+    session(ws).catch((e) => {
+      console.error("[wt-relay]", e.message);
+      try {
+        ws.close(1011);
+      } catch {}
+    });
+    return true;
+  }
+
   function handle(req, socket, head) {
     const ip = ipOf(req);
     if (!admit(ip)) {
@@ -446,5 +466,6 @@ export function createWebTransportRelay({ allowPrivate = false, perIp = 4, perMi
     });
   }
 
+  handle.acceptChannel = acceptChannel;
   return handle;
 }

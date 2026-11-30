@@ -319,6 +319,7 @@ class Tab {
       this.siteSettings.ready,
     ]);
     this.robloxDesktopJoin = (await this.settings.get("roblox-desktop-join")) === true;
+    this.probeH3Relay();
     this.userAgent = userAgent || null;
     this.panicKey = panicKey || null;
     this.panicUrl = (await this.settings.get("panic-url")) || "https://www.google.com";
@@ -499,7 +500,11 @@ class Tab {
             host = new URL(url).hostname;
           } catch {}
           if (host !== "play.roblox.com" && !host.endsWith(".rbxcdn.com")) return null;
-          return (this.wtPreamble ??= wtWorkerPreamble(defaultWisp + "wt"));
+          if (this.wtPreambleFor !== this.h3Relay) {
+            this.wtPreambleFor = this.h3Relay;
+            this.wtPreamble = wtWorkerPreamble(defaultWisp + "wt", this.h3Relay);
+          }
+          return this.wtPreamble;
         },
       }),
     ];
@@ -1177,6 +1182,7 @@ class Tab {
         onStatus: (via) => (tab.transportVia = via),
         // Desktop-joined Roblox servers: always through the relay, with the join script the bridge needs.
         nativeJoinFor: (url) => (this.robloxDesktopJoin ? nativeJoinFor(url) : null),
+        h3: () => this.h3Relay,
       });
     } catch (e) {
       console.warn("[shadow] WebTransport setup failed", e);
@@ -1948,6 +1954,29 @@ class Tab {
 
   showSitePanel() {
     showSitePanel(this, document.getElementById("site-button"));
+  }
+
+  /**
+   * Whether Shadow's relay is reachable over HTTP/3 (UDP) from here: then relayed WebTransport keeps
+   * its datagrams unreliable end to end instead of riding the WebSocket (src/server/h3-relay.mjs).
+   * Checked once; a network that blocks UDP just keeps the WebSocket, without a wait per session.
+   */
+  async probeH3Relay() {
+    this.h3Relay = null;
+    if (typeof WebTransport !== "function") return;
+    try {
+      const info = await (await fetch("/v1/api/relay-h3", { cache: "no-store" })).json();
+      if (!info?.port) return;
+      const relay = { url: `https://${location.hostname}:${info.port}${info.path || "/relay"}`, hashes: info.hashes ?? [] };
+      const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      const wt = new WebTransport(relay.url, relay.hashes.length ? { serverCertificateHashes: relay.hashes.map((h) => ({ algorithm: "sha-256", value: bytes(h) })) } : {});
+      wt.closed.catch(() => {});
+      const ok = await Promise.race([wt.ready.then(() => true, () => false), new Promise((r) => setTimeout(() => r(false), 3000))]);
+      try {
+        wt.close();
+      } catch {}
+      if (ok) this.h3Relay = relay;
+    } catch {}
   }
 
   openFind() {

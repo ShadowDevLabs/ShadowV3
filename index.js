@@ -21,6 +21,7 @@ import { readFileSync } from "node:fs";
 import { installDev } from "./src/server/dev.mjs";
 import { createWebTransportRelay } from "./src/server/webtransport-relay.mjs";
 import { registerNativeJoin } from "./src/server/native-joins.mjs";
+import { startH3Relay } from "./src/server/h3-relay.mjs";
 import { subresourceFallback } from "./src/server/subresource-fallback.mjs";
 import { Readable } from "node:stream";
 
@@ -240,6 +241,14 @@ app.get("/v1/api/isolation-probe", (req, res) => {
   res.set("Document-Isolation-Policy", "isolate-and-credentialless");
   res.set("Cache-Control", "no-store");
   res.type("html").send("<!doctype html><script>parent.postMessage({ isolationProbe: true, isolated: self.crossOriginIsolated }, location.origin)</script>");
+});
+
+// Where the HTTP/3 (UDP) relay listens, for webtransport-shim.js; 404 when it isn't running.
+let h3Relay = null;
+app.get("/v1/api/relay-h3", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!h3Relay) return res.status(404).json({});
+  res.json(h3Relay.info());
 });
 
 // A desktop join for the relay to find by server name (roblox-join.js; native-joins.mjs).
@@ -556,6 +565,14 @@ const relayWebTransport = createWebTransportRelay({
     const loopback = peer === "::1" || peer.startsWith("127.") || peer === "::ffff:127.0.0.1";
     return (loopback && req.headers["x-forwarded-for"]?.split(",").pop().trim()) || peer;
   },
+});
+
+// The same relay over HTTP/3 (UDP), so game datagrams aren't held up behind TCP (src/server/h3-relay.mjs).
+// Pages ask /v1/api/relay-h3 where it is and fall back to the WebSocket above when UDP doesn't get through.
+server.once("listening", () => {
+  startH3Relay({ relay: relayWebTransport, port: server.address().port })
+    .then((r) => (h3Relay = r))
+    .catch((e) => console.warn("[h3-relay] off:", e.message));
 });
 
 server.on("upgrade", (req, socket, head) => {
