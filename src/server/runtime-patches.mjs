@@ -23,11 +23,29 @@ export const PATCHES = {
       "for(;e.parent!==e;){let r=e[i.pX];if(!r){e=e.parent.window;continue}",
       "for(;e.parent!==e;){let r;try{r=e[i.pX]}catch{break}if(!r){e=e.parent.window;continue}",
     ],
+    // All documents attached to this controller use its live jar. Independent
+    // snapshots leave a parent reading stale cookies when a child synchronously
+    // calls it or posts a completion message after setting document.cookie.
+    [
+      "let s={config:this.init.sjconfig,prefix:this.init.prefix,cookieJar:this.cookieJar",
+      "o&&(this.cookieJar=o.controller.cookieJar);let s={config:this.init.sjconfig,prefix:this.init.prefix,cookieJar:this.cookieJar",
+    ],
   ],
   "/controller/controller.api.js": [
     ["setWasm(Uint8Array.from(atob(self.WASM), (c) => c.charCodeAt(0)));", `setWasm(${fastBase64("self.WASM")});`],
   ],
   "/scramjet/scramjet.js": [
+    // A document's cookie URL is fixed when it is created. about:blank and
+    // srcdoc inherit their creator's cookie URL, including its original path;
+    // neither <base> nor a later history.replaceState changes that URL.
+    [
+      "this.creator=r,this.sandboxedOrigin=this.captureSandboxedOrigin()",
+      "this.creator=r,this.cookieUrl=C(this.url)&&r?r.cookieUrl:this.url,this.sandboxedOrigin=this.captureSandboxedOrigin()",
+    ],
+    [
+      "get cookie(){return super.cookie,e.context.cookieJar.getCookies(e.url,!0)}set cookie(t){super.cookie,e.context.cookieJar.setCookies(t,e.url),e.init.sendSetCookie([{url:e.url,cookie:t}])}",
+      'get cookie(){super.cookie;if(e.originKey!==e.cookieUrl.origin)throw e.errors.domException("SecurityError",{read:"cookie",on:"Document",detail:"The document has an opaque origin."});return e.context.cookieJar.getCookies(e.cookieUrl,!0)}set cookie(t){super.cookie;if(e.originKey!==e.cookieUrl.origin)throw e.errors.domException("SecurityError",{set:"cookie",on:"Document",detail:"The document has an opaque origin."});e.context.cookieJar.setCookies(t,e.cookieUrl),e.init.sendSetCookie([{url:e.cookieUrl,cookie:t}])}',
+    ],
     // srcdoc keeps its container's base URL. An about:srcdoc parent has the
     // serialized origin "null", which cannot be passed to new URL(). Keeping
     // the URL objects' hrefs also preserves paths used by relative resources.
