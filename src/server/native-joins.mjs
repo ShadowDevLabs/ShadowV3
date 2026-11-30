@@ -9,6 +9,7 @@
 // (token, server, port): the engine may build the name itself with the udmux address of an earlier
 // join (the VIP flag roblox-join.js sets), and that label is what identifies the session anyway.
 import { qdmuxName } from "../../public/assets/js/roblox-join.js";
+import { prewarm } from "./native-bridge.mjs";
 
 const KEEP = 10 * 60_000;
 const MAX = 2000;
@@ -30,6 +31,7 @@ export function registerNativeJoin(joinScript) {
   for (const [key, entry] of joins) if (now - entry.at > KEEP) joins.delete(key);
   if (joins.size >= MAX) joins.delete(joins.keys().next().value);
   joins.set(sessionOf(host), { joinScript, at: now });
+  prewarm(); // the engine connects a moment after the join: have Python ready
   return host;
 }
 

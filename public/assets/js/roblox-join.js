@@ -21,7 +21,26 @@ const QDMUX = "qdmux.roblox.com";
 const KEEP = 10 * 60_000;
 
 const joins = new Map(); // qdmux host -> { joinScript, at }: the unmodified scripts the bridge needs
-const desktopPlaces = new Map(); // placeId -> time Roblox last refused it for web
+// placeId -> time Roblox last refused it for web. Kept for a week in this browser, so the next launch
+// goes straight to the desktop request instead of waiting for the same refusal first.
+const PLACES_KEY = "shadow-desktop-places";
+const PLACES_KEEP = 7 * 24 * 60 * 60_000;
+const desktopPlaces = new Map(
+  (() => {
+    try {
+      return Object.entries(JSON.parse(globalThis.localStorage?.getItem(PLACES_KEY) || "{}")).filter(([, at]) => Date.now() - at < PLACES_KEEP);
+    } catch {
+      return [];
+    }
+  })(),
+);
+function rememberDesktopPlace(place) {
+  desktopPlaces.set(place, Date.now());
+  try {
+    const recent = [...desktopPlaces].filter(([, at]) => Date.now() - at < PLACES_KEEP).slice(-500);
+    globalThis.localStorage?.setItem(PLACES_KEY, JSON.stringify(Object.fromEntries(recent)));
+  } catch {}
+}
 let lastVip = "";
 
 const hex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -155,7 +174,7 @@ async function joinRequest(client, url, init) {
   const send = (headers, payload) => client.fetch(url, { ...init, headers, body: payload });
 
   // 1. As the engine sent it, unless Roblox refused this place for web a moment ago.
-  if (!(Date.now() - (desktopPlaces.get(place) ?? 0) < KEEP)) {
+  if (!(Date.now() - (desktopPlaces.get(place) ?? 0) < PLACES_KEEP)) {
     const res = await send(init.headers, sent);
     const text = await res.text();
     let status, message;
@@ -165,7 +184,9 @@ async function joinRequest(client, url, init) {
     // 0: queued (the engine asks again), 2: admitted. Errors (CSRF, sign-in) are the engine's to handle.
     if (res.status !== 200 || status === 0 || status === 2 || status === undefined) return answer(res, text);
     console.info(`[desktop join] place ${place}: web join refused (status ${status}${message ? `, "${message}"` : ""}); trying the desktop launcher's request`);
-    desktopPlaces.set(place, Date.now());
+    rememberDesktopPlace(place);
+  } else {
+    console.info(`[desktop join] place ${place}: not made for web (seen before); going straight to the desktop request`);
   }
 
   // 2. The desktop launcher's shape.

@@ -84,18 +84,21 @@ function fakeBridge() {
     file,
     `#!/usr/bin/env node
 if (process.argv.includes("-c")) process.exit(0);
-const js = JSON.parse(process.env.JOIN_SCRIPT);
+// native_bridge_boot.py's handshake: one length-prefixed JSON frame of settings, then bridge frames.
 const out = (b) => { const h = Buffer.alloc(4); h.writeUInt32LE(b.length); process.stdout.write(Buffer.concat([h, b])); };
-out(Buffer.from([4]));
-const sid = Buffer.alloc(4); sid.writeUInt32LE(0x40000000);
-out(Buffer.concat([Buffer.from([2]), sid, Buffer.from([1])]));
-out(Buffer.concat([Buffer.from([1]), sid, Buffer.from(process.env.WT_PATH + "|" + js.UdmuxEndpoints[0].Address)]));
+let settings = null;
 let buf = Buffer.alloc(0);
 process.stdin.on("data", (c) => {
   buf = Buffer.concat([buf, c]);
   while (buf.length >= 4 && buf.length >= 4 + buf.readUInt32LE(0)) {
     const f = buf.subarray(4, 4 + buf.readUInt32LE(0)); buf = buf.subarray(4 + f.length);
-    out(f);
+    if (settings) { out(f); continue; }
+    settings = JSON.parse(f);
+    const js = JSON.parse(settings.JOIN_SCRIPT);
+    out(Buffer.from([4]));
+    const sid = Buffer.alloc(4); sid.writeUInt32LE(0x40000000);
+    out(Buffer.concat([Buffer.from([2]), sid, Buffer.from([1])]));
+    out(Buffer.concat([Buffer.from([1]), sid, Buffer.from(settings.WT_PATH + "|" + js.UdmuxEndpoints[0].Address)]));
   }
 });
 `,
@@ -164,7 +167,9 @@ test("desktop joins registered with the server are found by server name", async 
   const { registerNativeJoin, nativeJoinForHost } = await import("../src/server/native-joins.mjs");
   const { wtWorkerPreamble } = await import("../public/assets/js/webtransport-shim.js");
   const joinScript = { UdmuxEndpoints: [{ Address: "128.116.48.33", Port: 56986 }], MachineAddress: "10.127.25.8", TokenValue: Buffer.from("00112233445566778899aabbccddeeff", "hex").toString("base64") };
+  process.env.SHADOW_NATIVE_JOIN = "off"; // no warm bridge process in this test
   const host = registerNativeJoin(joinScript);
+  delete process.env.SHADOW_NATIVE_JOIN;
   assert.equal(host, "00112233445566778899aabbccddeeff-0a7f1908-de9a.80743021.qdmux.roblox.com");
   assert.equal(nativeJoinForHost(host.toUpperCase()), joinScript);
   assert.equal(nativeJoinForHost("other.qdmux.roblox.com"), null);

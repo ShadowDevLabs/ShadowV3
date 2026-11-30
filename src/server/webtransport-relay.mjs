@@ -365,6 +365,7 @@ export function createWebTransportRelay({ allowPrivate = false, perIp = 4, perMi
 
     const uni = new Set(); // page-opened unidirectional stream ids
     const fromBridge = new Map(); // bridge's own sid -> page id (odd)
+    const toBridgeSid = new Map(); // and back
     let nextServerId = 1;
     let ready = false;
     let closed = false;
@@ -411,6 +412,7 @@ export function createWebTransportRelay({ allowPrivate = false, perIp = 4, perMi
           const id = nextServerId;
           nextServerId += 2;
           fromBridge.set(sid, id);
+          toBridgeSid.set(id, sid);
           return send(f[5] ? T.S_UNI_OPEN : T.S_BIDI_OPEN, id);
         }
         const id = pageId(sid & 0x7fffffff);
@@ -423,8 +425,7 @@ export function createWebTransportRelay({ allowPrivate = false, perIp = 4, perMi
     // The bridge's sid for a page stream id: the page's own streams by id, the bridge's by lookup.
     const toBridge = (id) => {
       if (id % 2 === 0) return (id & 0x3fffffff) | (uni.has(id) ? 0x80000000 : 0);
-      for (const [sid, pid] of fromBridge) if (pid === id) return sid;
-      return undefined;
+      return toBridgeSid.get(id);
     };
     ws.on("message", (data, binary) => {
       if (!binary || data.length < 5) return;
