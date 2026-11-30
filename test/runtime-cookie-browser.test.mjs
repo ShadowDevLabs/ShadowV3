@@ -22,41 +22,74 @@ function documents(origin, otherOrigin) {
     parent.reportChild(result);
     parent.postMessage({cookieTest:'child'}, '*');
   </script>`;
-  const other = `<script>parent.postMessage({cookieTest:'other', isolated:!document.cookie.includes('parentMarker=one')}, '*');</script>`;
-  const opaque = `<script>
+  const other = `<script>parent.postMessage({cookieTest:'other', isolated:!document.cookie.includes('parentMarker=one'), ancestors:JSON.stringify(Array.from(location.ancestorOrigins))===JSON.stringify([${scriptJSON(origin)}])}, '*');</script>`;
+  const opaqueNested = `<script>parent.postMessage({opaqueNestedOrigins:Array.from(location.ancestorOrigins)},'*');</script>`;
+  const opaque = `<!doctype html><body><script>
     const result={cookieTest:'opaque'};
     try { void document.cookie; result.read='allowed'; } catch(e) { result.read=e.name; }
     try { document.cookie='opaqueMarker=bad; Path=/'; result.write='allowed'; } catch(e) { result.write=e.name; }
-    parent.postMessage(result,'*');
+    window.addEventListener('message',event=>{
+      if(!event.data?.opaqueNestedOrigins)return;
+      result.ancestors=JSON.stringify(event.data.opaqueNestedOrigins)===JSON.stringify(['null',${scriptJSON(origin)}]);
+      parent.postMessage(result,'*');
+    });
+    const child=document.createElement('iframe');child.sandbox='allow-scripts';child.srcdoc=${scriptJSON(opaqueNested)};document.body.appendChild(child);
   </script>`;
   const parent = `<!doctype html><body><script>
     (async () => {
       const result = {};
+      const origin=location.origin;
+      const checkAncestors=(realm,expected)=>{
+        const list=realm.location.ancestorOrigins,proto=realm.DOMStringList.prototype;
+        return list===realm.location.ancestorOrigins && list instanceof realm.DOMStringList &&
+          Object.prototype.toString.call(list)==='[object DOMStringList]' &&
+          JSON.stringify(Array.from(list))===JSON.stringify(expected) &&
+          JSON.stringify(Object.keys(list))===JSON.stringify(expected.map((_,i)=>String(i))) &&
+          Object.getOwnPropertyDescriptor(proto,'length').get.call(list)===expected.length &&
+          proto.item.call(list,0)===(expected[0]??null) && proto.contains.call(list,origin)===expected.includes(origin) &&
+          list.item(-1)===null && list.item(4294967296)===(expected[0]??null);
+      };
+      result.topAncestors=checkAncestors(window,[]);
       document.cookie='parentMarker=one; Path=/';
       document.cookie='originalPath=one';
       history.replaceState(null,'','/different/page');
       const base=document.createElement('base');base.href=${scriptJSON(origin + "/assets/")};document.head.appendChild(base);
       const blank=document.createElement('iframe');document.body.appendChild(blank);
+      result.blankAncestors=checkAncestors(blank.contentWindow,[origin]);
+      let coercions=0;
+      blank.contentWindow.location.ancestorOrigins.item({valueOf(){coercions++;return 0}});
+      blank.contentWindow.location.ancestorOrigins.contains({toString(){coercions++;return origin}});
+      result.ancestorArgumentCoercion=coercions===2;
+      const childList=blank.contentWindow.location.ancestorOrigins;
+      const throwsTypeError=fn=>{try{fn();return false}catch(error){return error.name==='TypeError'}};
+      result.ancestorValidation=throwsTypeError(()=>childList.item()) &&
+        throwsTypeError(()=>childList.item(Symbol())) && throwsTypeError(()=>childList.item(1n)) &&
+        throwsTypeError(()=>childList.contains()) && throwsTypeError(()=>childList.contains(Symbol())) &&
+        throwsTypeError(()=>DOMStringList.prototype.item.call({},0));
+      result.ancestorReadonly=Reflect.set(childList,'0','changed') &&
+        Reflect.defineProperty(childList,'0',{value:'changed'}) && !Reflect.deleteProperty(childList,'0') &&
+        childList[0]===origin && Object.getOwnPropertyDescriptor(childList,'0').writable===false;
+      result.borrowedAncestorMethods=DOMStringList.prototype.item.call(childList,0)===origin &&
+        blank.contentWindow.DOMStringList.prototype.item.call(location.ancestorOrigins,0)===null;
       result.blankSeesParent=blank.contentDocument.cookie.includes('parentMarker=one');
       result.blankKeepsPath=blank.contentDocument.cookie.includes('originalPath=one');
       blank.contentDocument.cookie='blankPath=two';
-      result.parentSeesBlank=document.cookie.includes('blankPath=two');
       const nested=blank.contentDocument.createElement('iframe');blank.contentDocument.body.appendChild(nested);
+      result.nestedAncestors=checkAncestors(nested.contentWindow,[origin,origin]);
       result.nestedSeesParent=nested.contentDocument.cookie.includes('parentMarker=one');
       const srcdoc=document.createElement('iframe');srcdoc.srcdoc='<p>child</p>';
       const srcdocLoaded=new Promise(resolve=>srcdoc.onload=resolve);document.body.appendChild(srcdoc);await srcdocLoaded;
+      result.srcdocAncestors=checkAncestors(srcdoc.contentWindow,[origin]);
       result.srcdocKeepsPath=srcdoc.contentDocument.cookie.includes('originalPath=one');
       srcdoc.contentDocument.cookie='srcdocPath=three';
-      await new Promise(resolve=>setTimeout(resolve,0));
-      result.parentSeesSrcdoc=document.cookie.includes('srcdocPath=three');
       window.reportChild=child=>{Object.assign(result,child);result.syncParentSeesChild=document.cookie.includes('childMarker=two');};
       let count=0;
       const messages=new Promise(resolve=>window.addEventListener('message',event=>{
         const data=event.data;
         if(data?.cookieTest==='child')result.messageParentSeesChild=document.cookie.includes('childMarker=two');
-        else if(data?.cookieTest==='other')result.otherOriginIsolated=data.isolated;
+        else if(data?.cookieTest==='other'){result.otherOriginIsolated=data.isolated;result.crossOriginAncestors=data.ancestors;}
         else if(data?.cookieTest==='outside')result.pathIsolated=data.isolated;
-        else if(data?.cookieTest==='opaque'){result.opaqueRead=data.read;result.opaqueWrite=data.write;}
+        else if(data?.cookieTest==='opaque'){result.opaqueRead=data.read;result.opaqueWrite=data.write;result.opaqueNestedAncestors=data.ancestors;}
         else return;
         if(++count===4)resolve();
       }));
@@ -65,9 +98,21 @@ function documents(origin, otherOrigin) {
       }
       const sandbox=document.createElement('iframe');sandbox.sandbox='allow-scripts';sandbox.srcdoc=${scriptJSON(opaque)};document.body.appendChild(sandbox);
       await messages;
+      const database=await new Promise((resolve,reject)=>{
+        const request=indexedDB.open('domstringlist-test',1);
+        request.onupgradeneeded=()=>request.result.createObjectStore('one');
+        request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+      });
+      result.otherStringListWorks=database.objectStoreNames.length===1 &&
+        DOMStringList.prototype.item.call(database.objectStoreNames,0)==='one' && database.objectStoreNames.contains('one');
+      database.close();
       for(let i=0;i<50;i++)blank.contentDocument.cookie='burst='+i+'; Path=/';
-      result.syncBurst=document.cookie.includes('burst=49');
+      // Chromium may retain another document's cached cookie value for this
+      // task. Check the writer immediately, then the parent after sync settles.
+      result.syncBurst=blank.contentDocument.cookie.includes('burst=49');
       await new Promise(resolve=>setTimeout(resolve,700));
+      result.parentSeesBlank=document.cookie.includes('blankPath=two');
+      result.parentSeesSrcdoc=document.cookie.includes('srcdocPath=three');
       result.settledBurst=document.cookie.includes('burst=49');
       result.opaqueWriteBlocked=!document.cookie.includes('opaqueMarker=');
       console.log('COOKIE_RESULT '+JSON.stringify(result));
@@ -113,7 +158,7 @@ function connectChrome(executablePath, profile) {
   };
 }
 
-test("cookies match Chromium across frame handoffs, inherited documents and sandboxes", { skip: !process.env.SHADOW_TEST_CHROMIUM, timeout: 30000 }, async t => {
+test("cookies and ancestor origins match Chromium across frames and sandboxes", { skip: !process.env.SHADOW_TEST_CHROMIUM, timeout: 30000 }, async t => {
   const profile = mkdtempSync(join(tmpdir(), "shadow-cookie-test-"));
   const chrome = connectChrome(process.env.SHADOW_TEST_CHROMIUM, profile);
   t.after(async () => {
@@ -184,6 +229,7 @@ test("cookies match Chromium across frame handoffs, inherited documents and sand
     }
   }
   const expected = Object.fromEntries(["blankSeesParent", "blankKeepsPath", "parentSeesBlank", "nestedSeesParent", "srcdocKeepsPath", "parentSeesSrcdoc", "childSeesParent", "httpOnlyHidden", "syncParentSeesChild", "messageParentSeesChild", "otherOriginIsolated", "pathIsolated", "syncBurst", "settledBurst", "opaqueWriteBlocked"].map(key => [key, true]));
+  for (const key of ["topAncestors", "blankAncestors", "nestedAncestors", "srcdocAncestors", "crossOriginAncestors", "opaqueNestedAncestors", "borrowedAncestorMethods", "ancestorArgumentCoercion", "ancestorValidation", "ancestorReadonly", "otherStringListWorks"]) expected[key]=true;
   Object.assign(expected, { opaqueRead: "SecurityError", opaqueWrite: "SecurityError" });
   assert.deepEqual(await run("/account/page"), expected, "native Chromium baseline");
   assert.deepEqual(await run("/proxy"), expected, "patched Scramjet runtime");

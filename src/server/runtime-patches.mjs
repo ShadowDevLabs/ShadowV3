@@ -1,3 +1,5 @@
+import { installAncestorOrigins } from "./runtime-ancestor-origins.mjs";
+
 // Speed and fidelity fixes to the proxy runtime, applied as its files are served (obfuscation.mjs, or
 // index.js with obfuscation off). Each target must match exactly once, so if a package update changes
 // it, startup fails here instead of shipping an unpatched runtime. Re-check or drop the patch then.
@@ -35,6 +37,12 @@ export const PATCHES = {
     ["setWasm(Uint8Array.from(atob(self.WASM), (c) => c.charCodeAt(0)));", `setWasm(${fastBase64("self.WASM")});`],
   ],
   "/scramjet/scramjet.js": [
+    // Location's URL fields are emulated upstream, but ancestorOrigins is still
+    // a TODO. Expose the virtual frame ancestry without the embedder's origin.
+    [
+      "return o.toString=new Proxy(t.location.toString,",
+      `return (${installAncestorOrigins})(e,t,o),o.toString=new Proxy(t.location.toString,`,
+    ],
     // A document's cookie URL is fixed when it is created. about:blank and
     // srcdoc inherit their creator's cookie URL, including its original path;
     // neither <base> nor a later history.replaceState changes that URL.
