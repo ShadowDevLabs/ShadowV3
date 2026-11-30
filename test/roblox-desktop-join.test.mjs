@@ -159,3 +159,23 @@ test("the relay hands desktop-joined sessions to the bridge and translates its f
     server.close();
   }
 });
+
+test("desktop joins registered with the server are found by server name", async () => {
+  const { registerNativeJoin, nativeJoinForHost } = await import("../src/server/native-joins.mjs");
+  const { wtWorkerPreamble } = await import("../public/assets/js/webtransport-shim.js");
+  const joinScript = { UdmuxEndpoints: [{ Address: "128.116.48.33", Port: 56986 }], MachineAddress: "10.127.25.8", TokenValue: Buffer.from("00112233445566778899aabbccddeeff", "hex").toString("base64") };
+  const host = registerNativeJoin(joinScript);
+  assert.equal(host, "00112233445566778899aabbccddeeff-0a7f1908-de9a.80743021.qdmux.roblox.com");
+  assert.equal(nativeJoinForHost(host.toUpperCase()), joinScript);
+  assert.equal(nativeJoinForHost("other.qdmux.roblox.com"), null);
+  assert.equal(registerNativeJoin({ UdmuxEndpoints: [] }), null);
+  // The worker preamble: qdmux hosts go to the relay with native: true, others to the worker's own.
+  const sent = [];
+  const self = { WebSocket: class { constructor(u) { this.u = u; setTimeout(() => this.onopen?.()); } send(m) { sent.push(m); } close() {} }, WebTransport: class { constructor(u) { this.native = u; } }, location: { href: "https://play.roblox.com/" } };
+  for (const k of ["Promise", "ReadableStream", "WritableStream", "TypeError", "Error", "Uint8Array"]) self[k] = globalThis[k];
+  new Function("self", wtWorkerPreamble("wss://shadow.example/wisp/wt"))(self);
+  assert.equal(new self.WebTransport("https://example.com/").native, "https://example.com/");
+  new self.WebTransport(`https://${host}:56986/wt`);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(JSON.parse(sent[0]), { url: `https://${host}:56986/wt`, hashes: [], native: true });
+});

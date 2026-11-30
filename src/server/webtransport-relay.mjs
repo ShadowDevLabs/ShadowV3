@@ -12,11 +12,13 @@
 //
 // Wire format, one binary WebSocket message per frame: [type u8][stream id u32 BE][payload].
 // The first client message is text JSON: {url, hashes?: [base64 sha-256], native?: {joinScript}}.
-// `native` (desktop join to a *.qdmux.roblox.com server) goes to native-bridge.mjs instead.
+// `native` (desktop join to a *.qdmux.roblox.com server) goes to native-bridge.mjs instead. It is
+// either {joinScript} or true: then the join registered for the URL's host (native-joins.mjs).
 import { WebSocketServer } from "ws";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { nativeBridgeAvailable, nativeSessions, startNativeBridge } from "./native-bridge.mjs";
+import { nativeJoinForHost } from "./native-joins.mjs";
 
 /** Frame types. Client→server below 0x10, server→client from 0x10. */
 export const T = {
@@ -172,6 +174,11 @@ export function createWebTransportRelay({ allowPrivate = false, perIp = 4, perMi
       if (url.protocol !== "https:") throw 0;
     } catch {
       return fail("WebTransport URLs must be https:");
+    }
+    if (request.native === true) {
+      const joinScript = nativeJoinForHost(url.hostname);
+      if (!joinScript) return fail("No desktop join for that server; start the game again");
+      return nativeSession(ws, url, { joinScript }, send, fail);
     }
     if (request.native) return nativeSession(ws, url, request.native, send, fail);
     const hashes = Array.isArray(request.hashes) ? request.hashes.slice(0, 4).map((h) => Buffer.from(String(h), "base64")).filter((h) => h.length === 32) : [];

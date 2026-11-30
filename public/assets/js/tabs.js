@@ -1,6 +1,6 @@
 import { RobloxBridge } from "/assets/js/roblox.js";
 import { directFetch } from "/assets/js/direct-cdn.js";
-import { installWebTransport } from "/assets/js/webtransport-shim.js";
+import { installWebTransport, wtWorkerPreamble } from "/assets/js/webtransport-shim.js";
 import { nativeJoinFor, robloxRequest } from "/assets/js/roblox-join.js";
 import { HistoryHelper } from "/assets/js/history_helper.js";
 import { SettingsManager } from "/assets/js/settings_manager.js";
@@ -490,6 +490,17 @@ class Tab {
         onResponse: (info) => this.onProxyResponse(tab, info),
         // Desktop join (opt-in): Roblox games not enabled for web. Off, every request goes as usual.
         answerRequest: (client, url, init) => (this.robloxDesktopJoin ? robloxRequest(client, url, init) : null),
+        // Roblox's engine connects to desktop-joined servers from its worker threads, out of the
+        // shell's reach (and the tab is isolated): give those workers the relay shim themselves.
+        bodyPrefix: ({ url, destination }) => {
+          if (!this.robloxDesktopJoin || (destination !== "worker" && destination !== "sharedworker")) return null;
+          let host = "";
+          try {
+            host = new URL(url).hostname;
+          } catch {}
+          if (host !== "play.roblox.com" && !host.endsWith(".rbxcdn.com")) return null;
+          return (this.wtPreamble ??= wtWorkerPreamble(defaultWisp + "wt"));
+        },
       }),
     ];
     if (this.sapphire) plugins.unshift(this.sapphire.createPlugin(tab.id));
