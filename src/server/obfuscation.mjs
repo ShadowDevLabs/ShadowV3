@@ -794,5 +794,6 @@ export function installObfuscation(app, { publicPath, runtime = new Map() }) {
       return path.endsWith(".wasm") ? Buffer.from(bytes) : bytes.toString();
     },
     wispPath: (host) => site(host).wispPath,
+    proxyConfig: (host) => site(host).config,
   };
 }

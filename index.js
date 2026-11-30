@@ -20,6 +20,7 @@ import { patchRuntime, PATCHES as RUNTIME_PATCHES } from "./src/server/runtime-p
 import { readFileSync } from "node:fs";
 import { installDev } from "./src/server/dev.mjs";
 import { createWebTransportRelay } from "./src/server/webtransport-relay.mjs";
+import { subresourceFallback } from "./src/server/subresource-fallback.mjs";
 import { Readable } from "node:stream";
 
 import dotenv from "dotenv";
@@ -503,6 +504,15 @@ app.get("/v1/api/user-agents", async (req, res) => {
   res.set("Cache-Control", "public, max-age=3600");
   res.send(userAgentsCache.value);
 });
+
+// Proxied script/style/image loads from iframes the service worker doesn't control (see the module).
+app.use(
+  subresourceFallback({
+    configFor: (host) => obfuscation?.proxyConfig(host) ?? { prefix: "/~/s/", codecKey: "" },
+    allowPrivate: process.env.WISP_ALLOW_PRIVATE === "1",
+    limit: rateLimit(600),
+  }),
+);
 
 app.use((req, res) => {
   const page = obfuscation?.page("/404.html", req.hostname);

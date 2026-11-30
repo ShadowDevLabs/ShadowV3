@@ -73,6 +73,12 @@ const SAPPHIRE_FRAMES = [
       " setTimeout(() => { target.dispatchEvent(reply); const h = container.onmessage; if (typeof h === \"function\") (h as (e: Event) => void).call(container, reply); }, 0); } } });",
   ],
 ];
+// The tab favicon lookup used the page's querySelector, which a page can wrap and watch (Roblox's
+// login does, as bot detection). Use this window's own; see public/assets/js/native-dom.js.
+SAPPHIRE_FRAMES.push([
+  `const icon = doc.querySelector<HTMLLinkElement>('link[rel~="icon"]')?.href;`,
+  `const icon = (Document.prototype.querySelector.call(doc, 'link[rel~="icon"]') as HTMLLinkElement | null)?.href;`,
+]);
 const SAPPHIRE_PATCHES = { ...SAPPHIRE_FILE_STORE, "frames.ts": SAPPHIRE_FRAMES };
 
 /** Patches Sapphire's sources as esbuild loads them; records each file it patched in `applied`. */
