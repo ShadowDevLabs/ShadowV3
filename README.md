@@ -88,14 +88,7 @@ All hostnames must reach the same Shadow deployment. The default database is `da
 
 1. Open [Discord Developer Portal → Applications](https://discord.com/developers/applications), create or select an application, and copy its **Application ID**. Under **OAuth2**, copy its **Client Secret**. Under **Bot**, generate or retrieve the **bot token**.
 2. In **Installation**, enable **Guild Install**, add the **bot** scope, then open the install link and choose the Shadow server (`1187434330033758329`). Shadow reads role names and checks individual members. It does not need permission to assign roles. Discord role assignments stay in Discord.
-3. Under **OAuth2 → Redirects**, add one exact HTTPS callback per login origin. For the example configuration below, add all three:
-
-   ```text
-   https://accounts.example.org/discord/callback
-   https://mirror-one.example.org:8443/discord/callback
-   https://mirror-two.example.net:8443/discord/callback
-   ```
-
+3. Under **OAuth2 → Redirects** add the central callback, e.g. `https://accounts.example.org/discord/callback`. In-tab Discord linking uses this one callback for all verified mirrors, including fallback login. If you also use standalone login on a fallback origin, register its exact `https://mirror.example.org:8443/discord/callback` too.
 4. In Discord **User Settings → Advanced**, enable **Developer Mode**. Right-click each person who should manage Shadow feature permissions and choose **Copy User ID**. These user IDs go into the server-side admin allowlist. Access to the admin panel requires a Shadow account linked to one of those Discord identities.
 
 ### 3. Configure Shadow
@@ -104,7 +97,8 @@ Add these values to the repo's existing `.env` (or your process manager's enviro
 
 ```dotenv
 SHADOW_ACCOUNT_ORIGIN=https://accounts.example.org
-SHADOW_ACCOUNT_MIRRORS=https://mirror-one.example.org,https://mirror-two.example.net
+# Optional, only for mirrors with a nonstandard primary HTTPS port
+# SHADOW_ACCOUNT_MIRRORS=https://mirror-one.example.org:9443
 SHADOW_ACCOUNT_PORT=8443
 SHADOW_ACCOUNT_DB=./data/accounts/shadow.sqlite
 DISCORD_GUILD_ID=1187434330033758329
@@ -142,11 +136,22 @@ curl -fsS https://accounts.example.org/available
 curl -fsS https://mirror-one.example.org:8443/available
 ```
 
-Each should print `shadow-accounts`. Add every new mirror to the env list, HTTPS routing and Discord redirects.
+Each should print `shadow-accounts`. Run your existing TLS registry in the same network namespace as Shadow at `http://localhost:5555/check?domain=HOSTNAME`. The account server queries it for the exact hostname. Return 2xx with an empty body, OK, true, allowed, 1, or JSON `{"allowed":true}` for approved domains. Return 403 or 404 for others. A timeout, redirect, malformed response, or server error denies access. No wildcard parent-domain matches are used. An explicit mirror origin only configures port mapping and still requires registry approval.
+
+For rotating BYOD hostnames, point both HTTPS listeners (443 and 8443) at Shadow and use Caddy on-demand TLS with the same registry as its ask endpoint. If you already have the catch-all 443 listener and global ask configuration, add a corresponding catch-all fallback listener:
+```caddyfile
+https://:8443 {
+    tls {
+        on_demand
+    }
+    reverse_proxy 127.0.0.1:8080
+}
+```
+Use this in place of listing each fallback hostname on 8443. Keep the central login hostname on 443. Reachability probes use a credential-free CORS GET. Credential submission and account management stay within the selected account origin. Allow only mirrors whose DNS and TLS routing you trust.
 
 ### 5. Set role permissions
 
-Open **Shadow Settings → Manage Shadow account**, create or sign in to your account, and choose **Link Discord**. Authorize with the Discord identity you put in the admin allowlist. Expand **Admin · Role permissions → Load server roles**. Select a feature, check the groups that can use it, then choose **Save permission**. Hover over a role to see its ID when names repeat.
+Open **Shadow Settings → Shadow account**, create or sign in to your account, and choose **Link Discord**. Authorize with the Discord identity you put in the admin allowlist. Expand **Admin · Role permissions → Load server roles**. Select a feature, check the groups that can use it, then choose **Save permission**. Hover over a role to see its ID when names repeat.
 
 | Permission | Initial access | What it controls |
 | --- | --- | --- |
@@ -161,7 +166,7 @@ Rules apply to subsequent requests across mirrors immediately. Discord membershi
 
 ### 6. Verify the rollout
 
-Use a private window to check a guest against a restricted feature (for example `curl -i https://mirror-one.example.org/ai.html` should return 403 after restricting AI). Sign in as a member with the selected role, choose **Continue to** the mirror, then reopen the feature. Repeat on a second mirror. The account and permissions are shared, and each mirror gets its own host-only session. **Use mirror login** in Settings tests the fallback directly. A regular linked user should see their benefits and no admin controls.
+Use a private window to check a guest against a restricted feature (for example `curl -i https://mirror-one.example.org/ai.html` should return 403 after restricting AI). Sign in as a member with the selected role, wait for the account page to confirm the mirror sign-in, then reopen the feature. Repeat on a second mirror. The account and permissions are shared, and each mirror gets its own host-only session. To test fallback, block the central login origin in browser DevTools and reopen Accounts. The tab automatically tries the mirror login port. The account entry is hidden when registration in the local domain registry cannot be confirmed. A regular linked user should see their benefits and no admin controls.
 
 Passwords use Argon2id with a random 128-bit salt per account, 64 MiB of memory and three passes. Account management runs on a separate browser origin. Discord user tokens are never persisted.
 

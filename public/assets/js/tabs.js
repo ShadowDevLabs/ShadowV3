@@ -494,6 +494,8 @@ class Tab {
         answerRequest: async (client, url, init) => {
           // A play.roblox.com launch without roblox.com's launch id (roblox-site.js): add it.
           const target = String(url);
+          // Consume only the registered callback for this private consent tab.
+          if (tab.accountCallback?.(target)) return new Response(null, {status:204});
           if ((init?.method ?? "GET").toUpperCase() === "GET" && target.includes("play.roblox.com/games/start") && !target.includes("wasmJoinId=")) {
             const me = await this.roblox.account().catch(() => null);
             const fixed = await fixPlayLaunch(url, me?.id, wasmJoinId);
@@ -1604,6 +1606,7 @@ class Tab {
     if (loc.origin !== location.origin || loc.protocol === "blob:") return tab.url;
     // Local pages that aren't shadow:// pages (the arcade, embeds) keep their path.
     if (isLocalPath(tab.url ?? "") && !tab.url.startsWith("blob:") && loc.pathname.startsWith(tab.url.split(/[?#]/)[0].replace(/[^/]*$/, ""))) return tab.url;
+    if (loc.pathname === "/v1/api/account/start") return "shadow://login";
     const page = loc.pathname.replace(".html", "").replace("/pages/", "").replace(/\//g, "");
     return "shadow://" + (page || "home");
   }

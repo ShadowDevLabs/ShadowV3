@@ -64,6 +64,7 @@ const accountService = process.env.SHADOW_ACCOUNT_ORIGIN
 if (accountService) app.use(accountService.middleware);
 app.get("/v1/api/account/access/roblox", async (req,res) => res.set("Cache-Control","no-store").sendStatus(!accountService || await accountService.allowed(req,"roblox") ? 204 : 403));
 app.get("/v1/api/account/ads", (_req,res) => res.set("Cache-Control","no-store").json({ showAds:true }));
+app.get("/v1/api/account/enabled", (_req,res) => res.set("Cache-Control","no-store").json({enabled:false}));
 app.get("/v1/api/account/start", (_req,res) => res.status(503).type("text").send("Accounts are not configured on this mirror."));
 
 // npm run dev (dev.js): no caching. Before every route, so its handlers win.
