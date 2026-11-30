@@ -177,7 +177,10 @@ export function createWebTransportRelay({ allowPrivate = false, perIp = 4, perMi
     }
     if (request.native === true) {
       const joinScript = nativeJoinForHost(url.hostname);
-      if (!joinScript) return fail("No desktop join for that server; start the game again");
+      if (!joinScript) {
+        if (process.env.SHADOW_NATIVE_DEBUG === "1") console.warn(`[native] no registered join for ${url.hostname}`);
+        return fail("No desktop join for that server; start the game again");
+      }
       return nativeSession(ws, url, { joinScript }, send, fail);
     }
     if (request.native) return nativeSession(ws, url, request.native, send, fail);
