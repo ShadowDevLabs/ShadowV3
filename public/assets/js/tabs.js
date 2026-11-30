@@ -1,6 +1,7 @@
-import { RobloxBridge } from "/assets/js/roblox.js";
+import { RobloxBridge, wasmJoinId } from "/assets/js/roblox.js";
 import { directFetch } from "/assets/js/direct-cdn.js";
 import { installWebTransport, wtWorkerPreamble } from "/assets/js/webtransport-shim.js";
+import { hookRobloxSite, fixPlayLaunch } from "/assets/js/roblox-site.js";
 import { nativeJoinFor, robloxRequest } from "/assets/js/roblox-join.js";
 import { HistoryHelper } from "/assets/js/history_helper.js";
 import { SettingsManager } from "/assets/js/settings_manager.js";
@@ -490,7 +491,16 @@ class Tab {
         onNavigationResponse: (info) => this.onNavigationResponse(tab, info),
         onResponse: (info) => this.onProxyResponse(tab, info),
         // Desktop join (opt-in): Roblox games not enabled for web. Off, every request goes as usual.
-        answerRequest: (client, url, init) => (this.robloxDesktopJoin ? robloxRequest(client, url, init) : null),
+        answerRequest: async (client, url, init) => {
+          // A play.roblox.com launch without roblox.com's launch id (roblox-site.js): add it.
+          const target = String(url);
+          if ((init?.method ?? "GET").toUpperCase() === "GET" && target.includes("play.roblox.com/games/start") && !target.includes("wasmJoinId=")) {
+            const me = await this.roblox.account().catch(() => null);
+            const fixed = await fixPlayLaunch(url, me?.id, wasmJoinId);
+            if (fixed) return new Response(null, { status: 302, headers: { location: fixed } });
+          }
+          return this.robloxDesktopJoin ? robloxRequest(client, url, init) : null;
+        },
         // Roblox's engine connects to desktop-joined servers from its worker threads, out of the
         // shell's reach (and the tab is isolated): give those workers the relay shim themselves.
         bodyPrefix: ({ url, destination }) => {
@@ -1170,6 +1180,15 @@ class Tab {
         maskDocument(win);
       } catch (e) {
         console.warn("[shadow] text masking failed", e);
+      }
+    }
+
+    // roblox.com: Play starts the game in Shadow's player instead of asking for the desktop app.
+    if (isTopLevel) {
+      try {
+        hookRobloxSite(win, { pageUrl: () => this.currentUrl(tab), play: (placeId) => this.roblox.play(placeId) });
+      } catch (e) {
+        console.warn("[shadow] roblox.com hook failed", e);
       }
     }
 
