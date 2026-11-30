@@ -129,7 +129,6 @@ body:not(.vertical-tabs) .addtab-btn {
   z-index: 1;
   /* The page background, pinned to the viewport so it lines up with the strip behind it. */
   background: var(--background) fixed;
-  box-shadow: -10px 0 10px -2px var(--primary-dark);
 }
 
 body:not(.vertical-tabs) .addtab-btn:hover {
