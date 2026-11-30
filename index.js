@@ -22,6 +22,7 @@ import { installDev } from "./src/server/dev.mjs";
 import { createWebTransportRelay } from "./src/server/webtransport-relay.mjs";
 import { registerNativeJoin } from "./src/server/native-joins.mjs";
 import { startH3Relay } from "./src/server/h3-relay.mjs";
+import { storeListing, storeIcon } from "./src/server/webstore.mjs";
 import { subresourceFallback } from "./src/server/subresource-fallback.mjs";
 import { Readable } from "node:stream";
 
@@ -402,7 +403,8 @@ app.get("/v1/api/ext-meta/:id", async (req, res) => {
     const data = {
       id,
       name: metaName || null,
-      icon: pick('meta[property="og:image"]', "content") || null,
+      // The page's own icon URL asks for a JPEG on white: the original PNG instead (webstore.mjs).
+      icon: storeIcon(pick('meta[property="og:image"]', "content")) || null,
       description: pick('meta[property="og:description"]', "content") || null,
       url: pick('meta[property="og:url"]', "content") || `https://chromewebstore.google.com/detail/${id}`,
     };
@@ -417,6 +419,30 @@ app.get("/v1/api/ext-meta/:id", async (req, res) => {
     res.json(data);
   } catch (error) {
     console.error("[ext-meta]", error?.name || error);
+    res.status(502).json({ error: "Could not reach the Chrome Web Store" });
+  }
+});
+
+// Live Web Store listings for shadow://store: a search (q) or a category (cat), a page at a time
+// (token: the previous page's `next`). src/server/webstore.mjs.
+const storeListCache = ttlCache(10 * 60 * 1000, 500);
+app.get("/v1/api/ext-search", rateLimit(60), async (req, res) => {
+  const q = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 100) : "";
+  const cat = typeof req.query.cat === "string" ? req.query.cat : "";
+  const token = typeof req.query.token === "string" ? req.query.token : "";
+  if ((!q && !cat) || (cat && !/^[a-z_]{2,40}\/[a-z_]{2,40}$/.test(cat)) || (token && !/^[\w=-]{10,400}$/.test(token))) {
+    return res.status(400).json({ error: "Bad search" });
+  }
+  const key = JSON.stringify([q.toLowerCase(), cat, token]);
+  const hit = storeListCache.get(key);
+  if (hit) return res.json(hit);
+  try {
+    const page = await storeListing({ q, cat, token: token || null });
+    storeListCache.set(key, page);
+    res.set("Cache-Control", "public, max-age=600");
+    res.json(page);
+  } catch (e) {
+    console.error("[ext-search]", e?.message ?? e);
     res.status(502).json({ error: "Could not reach the Chrome Web Store" });
   }
 });
