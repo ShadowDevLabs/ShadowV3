@@ -1373,7 +1373,12 @@ class Tab {
       } catch {}
     }
     // Roblox's web player needs SharedArrayBuffer: isolate that one document (roblox.js, play()).
-    if (destination === "document" && host === "play.roblox.com") headers.set("document-isolation-policy", "isolate-and-credentialless");
+    // A tab's own page arrives here as "iframe" (tabs are frames), so go by the response's own host.
+    let ownHost = "";
+    try {
+      ownHost = new URL(url).hostname;
+    } catch {}
+    if (ownHost === "play.roblox.com") headers.set("document-isolation-policy", "isolate-and-credentialless");
     if (this.siteSettings.get(host).js === false) {
       // Scramjet strips the site's own CSP; this one switches scripts off entirely.
       headers.set("content-security-policy", "script-src 'none'");
