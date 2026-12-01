@@ -172,7 +172,7 @@ Passwords use Argon2id with a random 128-bit salt per account, 64 MiB of memory 
 
 ## Games from another box
 
-Without the games submodule, `/books/files/` is fetched from `GAMES_UPSTREAM` (default `https://phantom.lol/books/files/`). To serve the games from a box of your own by IP, run `scripts/games-host.sh` on that box as root (`bash games-host.sh`). It clones the game files, serves them on port 8090 as a public mirror, and prints the line to add to the Shadow server's environment:
+Without the games submodule, `/books/files/` is fetched from `GAMES_UPSTREAM` (default `https://phantom.lol/books/files/`). To serve the games from a box of your own by IP, put the game files on that box and run `scripts/games-host.sh` there as root (`ROOT=/path/to/games bash games-host.sh`). It serves that folder on port 8090 as a public mirror, and prints the line to add to the Shadow server's environment:
 
 ```
 GAMES_UPSTREAM=http://<games box IP>:8090/
