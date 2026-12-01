@@ -1,0 +1,26 @@
+# /etc/systemd/system/game-assets-mirror.service
+# sudo mkdir -p /var/www/game-assets && sudo chown www-data:www-data /var/www/game-assets
+# sudo systemctl daemon-reload && sudo systemctl enable --now game-assets-mirror
+[Unit]
+Description=Shadow temporary game-assets mirror (/books/files)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=www-data
+Group=www-data
+# Point this at your Shadow checkout.
+WorkingDirectory=/opt/shadow
+ExecStart=/usr/bin/node scripts/game-assets-mirror.mjs
+Environment=GAMES_UPSTREAM=https://phantom.lol/books/files/
+# The old server's address (the 104.x box). Host and TLS still say phantom.lol.
+Environment=GAMES_UPSTREAM_IP=104.0.0.0
+Environment=GAMES_DIR=/var/www/game-assets
+Environment=GAMES_CRAWL=2
+Restart=always
+RestartSec=3
+# Files must be readable by Caddy.
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target

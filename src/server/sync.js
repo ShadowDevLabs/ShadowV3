@@ -14,7 +14,7 @@
 // One JSON file per account in SYNC_DIR (default ./data/sync), shareable across servers. Environment:
 //   SYNC_DIR=/path           where records live
 //   SYNC_MAX_ACCOUNTS=20000  refuse new accounts past this many
-//   SYNC_MAX_BYTES=65536     largest accepted blob
+//   SYNC_MAX_BYTES=1048576   largest accepted blob (settings plus AI chats)
 import express from "express";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { promises as fs } from "node:fs";
@@ -27,7 +27,7 @@ const TOKEN = /^[0-9a-f]{32,128}$/;
 export function syncRouter({
   dir = process.env.SYNC_DIR || resolve("data/sync"),
   maxAccounts = Number(process.env.SYNC_MAX_ACCOUNTS) || 20000,
-  maxBytes = Number(process.env.SYNC_MAX_BYTES) || 65536,
+  maxBytes = Number(process.env.SYNC_MAX_BYTES) || 1048576,
   disabled = process.env.SYNC_DISABLED === "1",
   ratePerMinute = 40,
 } = {}) {

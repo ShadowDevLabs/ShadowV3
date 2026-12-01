@@ -242,6 +242,16 @@
         </div>
       </div>
       <div class="settings-section">
+        <h2 class="section-title">WebRTC Guard</h2>
+        <div class="section-content">
+          <p class="section-text">Stops proxied pages from learning your real network through WebRTC (calls and peer connections only use relays). Some bot checks, like the one on Roblox's sign-in, may score you worse with it on. Turn it off if a sign-in keeps asking you to prove you're human. Applies to pages you open after changing it.</p>
+          <div class="switch">
+            <input type="checkbox" class="switch" id="webRtcGuardSwitch" />
+            <label for="webRtcGuardSwitch" class="slider"></label>
+          </div>
+        </div>
+      </div>
+      <div class="settings-section">
         <h2 class="section-title">Game Connections</h2>
         <div class="section-content">
           <p class="section-text">Fast-paced games (like Roblox) use WebTransport. Automatic connects straight from your browser when your network allows, and through Shadow when it blocks the game's servers. Applies to pages you open after changing it.</p>
@@ -479,10 +489,11 @@
         <h2 class="section-title">Sync Across Devices</h2>
         <div class="section-content">
           <p class="section-text">
-            Keep your settings, bookmarks, shortcuts, workspaces and open tabs in step on every device. There's no
-            email or password: one device creates a sync code and the others enter it. Your data is encrypted with
-            that code before it leaves the browser, so the server only stores something it can't read — and anyone
-            with the code can, so keep it private.
+            Keep your settings, bookmarks, shortcuts, workspaces, AI chats and open tabs in step on every device.
+            Signed in to My Account, this happens automatically on every mirror you sign in to (open tabs aren't
+            included, and Shadow holds that account's key). Or use a sync code instead: one device creates it and the
+            others enter it. Your data is encrypted with that code before it leaves the browser, so the server only
+            stores something it can't read — and anyone with the code can, so keep it private.
           </p>
           <div id="syncOff">
             <button class="icon-button" id="syncCreate" style="display:inline-flex;">Set up sync on this device</button>

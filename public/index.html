@@ -433,7 +433,8 @@ is “mapped the trail before lunch.”</pre>
           }
         } catch {}
       }
-      window.shadowAccount = { refresh: check };
+      // Also tells sync to start or stop following the account (sign in/out, Discord link, etc).
+      window.shadowAccount = { refresh: () => (check(), window.shadowSync?.checkAccount?.().catch(() => {})) };
       check();
       setInterval(() => member && !document.hidden && check(), 60_000);
       document.addEventListener("visibilitychange", () => member && !document.hidden && check());
