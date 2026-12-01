@@ -230,6 +230,15 @@ export function accounts(
   auth.get("/font.ttf", (_req, res) =>
     res.sendFile(asset("../fonts/DMSans-500.ttf")),
   );
+  // Shadow's own design tokens and font, so this page looks like the rest of Shadow (the CSP keeps
+  // everything on this origin).
+  auth.get("/themes.css", (_req, res) =>
+    res.sendFile(asset("../../../public/css/themes.css")),
+  );
+  for (const weight of [400, 500, 600])
+    auth.get(`/poppins-${weight}.ttf`, (_req, res) =>
+      res.sendFile(asset(`../fonts/Poppins-${weight}.ttf`)),
+    );
   for (const file of ["account.js", "account.css"])
     auth.get("/" + file, (_req, res) => res.sendFile(asset(file)));
   auth.use(
@@ -256,8 +265,8 @@ export function accounts(
         "Use a 3–32 character username with letters, numbers or underscores and a password up to 1024 bytes.",
       );
     const registering = req.path === "/register";
-    if (registering && [...password].length < 15)
-      fail(400, "Use a password of at least 15 characters.");
+    if (registering && [...password].length < 8)
+      fail(400, "Use a password of at least 8 characters.");
     limit("ip:" + req.ip, 30);
     limit("name:" + name.toLowerCase(), 15);
     if (hashing >= 2) fail(429, "Sign-in is busy. Try again shortly.");
