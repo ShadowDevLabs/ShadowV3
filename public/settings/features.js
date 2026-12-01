@@ -2,7 +2,7 @@
 // (The older sections are wired by the inline script in index.html.)
 import { SettingsManager } from "/assets/js/settings_manager.js";
 import { applyCustomizations } from "/assets/js/themes.js";
-import { bindDesktopJoin } from "/assets/js/roblox-risk.js";
+// import { bindDesktopJoin } from "/assets/js/roblox-risk.js";
 
 const settings = new SettingsManager();
 const $ = (id) => document.getElementById(id);
@@ -32,6 +32,7 @@ bindSwitch($("forceDarkSwitch"), "force-dark");
 bindSwitch($("downloadsAutosaveSwitch"), "downloads-autosave", { fallback: true });
 bindSwitch($("maskTextSwitch"), "mask-text", { fallback: true });
 bindSwitch($("webRtcGuardSwitch"), "webrtc-guard", { fallback: true });
+/*
 bindDesktopJoin($("robloxDesktopJoinSwitch"), settings, (() => {
   try {
     return window.top.shadowUI;
@@ -39,6 +40,7 @@ bindDesktopJoin($("robloxDesktopJoinSwitch"), settings, (() => {
     return null;
   }
 })());
+*/
 
 // Game connections (WebTransport): auto / relay / direct. tabs.js reads it for pages opened afterwards.
 {

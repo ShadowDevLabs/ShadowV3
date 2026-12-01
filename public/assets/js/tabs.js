@@ -1,10 +1,10 @@
-import { RobloxBridge, wasmJoinId } from "/assets/js/roblox.js";
+// import { RobloxBridge, wasmJoinId } from "/assets/js/roblox.js";
 import { directFetch } from "/assets/js/direct-cdn.js";
 import { guardWebRtc, watchResources, noteLeak, leaks, watchHuman, humanLog } from "/assets/js/privacy-guard.js";
 import { installWebTransport, wtWorkerPreamble } from "/assets/js/webtransport-shim.js";
-import { hookRobloxSite, fixPlayLaunch } from "/assets/js/roblox-site.js";
-import { isJoinRequest, nativeJoinFor, robloxRequest, watchWebJoin } from "/assets/js/roblox-join.js";
-import { confirmDesktopJoin, DESKTOP_JOIN_KEY, REFUSED_TITLE } from "/assets/js/roblox-risk.js";
+// import { hookRobloxSite, fixPlayLaunch } from "/assets/js/roblox-site.js";
+// import { isJoinRequest, nativeJoinFor, robloxRequest, watchWebJoin } from "/assets/js/roblox-join.js";
+// import { confirmDesktopJoin, DESKTOP_JOIN_KEY, REFUSED_TITLE } from "/assets/js/roblox-risk.js";
 import { HistoryHelper } from "/assets/js/history_helper.js";
 import { SettingsManager } from "/assets/js/settings_manager.js";
 import { ExtensionUI } from "/assets/js/extension_ui.js";
@@ -243,7 +243,7 @@ class Tab {
     this.settings = new SettingsManager();
     this.siteSettings = new SiteSettings(this.settings);
     this.downloads = new Downloads(this);
-    this.roblox = new RobloxBridge(this); // shadow://roblox (roblox.js)
+    // this.roblox = new RobloxBridge(this); // shadow://roblox (roblox.js)
     this.workspaces = new Workspaces(this);
     /** Split view: {left, right} tab objects while two tabs share the window, else null. */
     this.split = null;
@@ -330,7 +330,7 @@ class Tab {
       this.settings.get("webtransport-mode"),
       this.siteSettings.ready,
     ]);
-    this.robloxDesktopJoin = (await this.settings.get("roblox-desktop-join")) === true;
+    // this.robloxDesktopJoin = (await this.settings.get("roblox-desktop-join")) === true;
     this.webRtcGuard = (await this.settings.get("webrtc-guard")) !== false;
     this.debugLeaks = (await this.settings.get("debug-leaks")) === true;
     this.debugHuman = (await this.settings.get("debug-human")) === true;
@@ -528,6 +528,7 @@ class Tab {
           const target = String(url);
           // Consume only the registered callback for this private consent tab.
           if (tab.accountCallback?.(target)) return new Response(null, {status:204});
+          /* Roblox launch handling, paused for this release.
           if ((init?.method ?? "GET").toUpperCase() === "GET" && target.includes("play.roblox.com/games/start") && !target.includes("wasmJoinId=")) {
             const me = await this.roblox.account().catch(() => null);
             const fixed = await fixPlayLaunch(url, me?.id, wasmJoinId);
@@ -536,10 +537,12 @@ class Tab {
           if (this.robloxDesktopJoin) return robloxRequest(client, url, init);
           // Off: the join goes out untouched, but a "not made for web" refusal offers to turn it on.
           if (isJoinRequest(url, init)) return watchWebJoin(client, url, init, (place) => this.offerDesktopJoin(place, tab));
+          */
           return null;
         },
         // Roblox's engine connects to desktop-joined servers from its worker threads, out of the
         // shell's reach (and the tab is isolated): give those workers the relay shim themselves.
+        /*
         bodyPrefix: ({ url, destination }) => {
           if (!this.robloxDesktopJoin || (destination !== "worker" && destination !== "sharedworker")) return null;
           let host = "";
@@ -553,6 +556,7 @@ class Tab {
           }
           return this.wtPreamble;
         },
+        */
       }),
     ];
     if (this.sapphire) plugins.unshift(this.sapphire.createPlugin(tab.id));
@@ -1239,6 +1243,7 @@ class Tab {
     if (this.debugHuman) watchHuman(win, client, page); // dev: what bot checks send (privacy-guard.js)
 
     // roblox.com: Play starts the game in Shadow's player instead of asking for the desktop app.
+    /*
     if (isTopLevel) {
       try {
         hookRobloxSite(win, { pageUrl: () => this.currentUrl(tab), play: (placeId) => this.roblox.play(placeId) });
@@ -1246,6 +1251,7 @@ class Tab {
         console.warn("[shadow] roblox.com hook failed", e);
       }
     }
+    */
 
     // WebTransport (games, live apps): the browser's own connection when it can reach the host,
     // Shadow's relay when the network blocks it. Before the page's own scripts run.
@@ -1255,7 +1261,7 @@ class Tab {
         relayUrl: defaultWisp + "wt",
         onStatus: (via) => (tab.transportVia = via),
         // Desktop-joined Roblox servers: always through the relay, with the join script the bridge needs.
-        nativeJoinFor: (url) => (this.robloxDesktopJoin ? nativeJoinFor(url) : null),
+        // nativeJoinFor: (url) => (this.robloxDesktopJoin ? nativeJoinFor(url) : null),
         h3: () => this.h3Relay,
       });
     } catch (e) {
@@ -1893,6 +1899,7 @@ class Tab {
    * join is retried the desktop way. Declined, it doesn't ask again for that game this session.
    * Resolves true when desktop join is on afterwards.
    */
+  /*
   async offerDesktopJoin(place, tab = null) {
     if (this.robloxDesktopJoin) return true;
     this.declinedDesktopJoin ??= new Set();
@@ -1912,6 +1919,7 @@ class Tab {
       this.offeringDesktopJoin = false;
     }
   }
+  */
 
   refresh(i = this.activeTabIndex) {
     const tab = this.tabsArr[i];
@@ -2120,9 +2128,11 @@ class Tab {
       case "debug-leaks":
         this.debugLeaks = (await this.settings.get(key)) === true;
         break;
+      /*
       case "roblox-desktop-join":
         this.robloxDesktopJoin = (await this.settings.get(key)) === true;
         break;
+      */
       case "webtransport-mode": { // pages loaded from now on
         const mode = await this.settings.get(key);
         this.webTransportMode = ["auto", "direct", "relay"].includes(mode) ? mode : "auto";
@@ -2249,7 +2259,7 @@ class Tab {
   moreMenuItems() {
     const pwa = window.shadowPwa;
     return [
-      { label: "Roblox", onclick: () => this.createTab("shadow://roblox") },
+      { label: "Roblox (coming soon)", onclick: () => this.createTab("shadow://roblox") },
       { label: "Store", onclick: () => this.createTab("shadow://store") },
       { label: "Chat", onclick: () => toast("Coming in Shadow 3.1.1", { timeout: 2500 }) },
       { label: "Discord", onclick: () => this.createTab("discord.gg/goshadow") },
