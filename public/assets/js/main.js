@@ -12,7 +12,7 @@ const $ = (id) => document.getElementById(id);
 // Shadow's own destinations, first on every new tab page.
 const builtinShortcuts = [
   { name: "Roblox", url: "shadow://roblox", icon: "https://www.google.com/s2/favicons?domain=www.roblox.com&sz=64" },
-  { name: "G@me$", url: "shadow://books", icon: "/assets/imgs/icons/shortcuts/games.svg" },
+  { name: "Games", url: "shadow://books", icon: "/assets/imgs/icons/shortcuts/games.svg" },
   { name: "AI", url: "shadow://ai", icon: "/assets/imgs/icons/shortcuts/ai.svg" },
 ];
 const defaultShortcuts = [
@@ -117,6 +117,13 @@ async function loadShortcuts() {
   const stored = await settings.get("shortcuts");
   const valid = Array.isArray(stored) ? stored.filter((s) => s && s.url) : [];
   if (valid.length && !valid.every((s) => retiredDefaults.has(s.url))) {
+    let renamed = false;
+    for (const shortcut of valid) {
+      if (shortcut.url === "shadow://books" && /^g@m[e3][$s]$/i.test(shortcut.name)) {
+        shortcut.name = "Games";
+        renamed = true;
+      }
+    }
     shortcuts = valid;
     // Once per profile: put Shadow's own shortcuts in front of an existing speed dial. Deleting one
     // afterwards sticks.
@@ -128,6 +135,8 @@ async function loadShortcuts() {
       shortcuts = [...missing.map((s) => ({ ...s })), ...shortcuts];
       await save();
       await settings.set("shortcuts-builtins-v1", true);
+    } else if (renamed) {
+      await save();
     }
   } else {
     shortcuts = defaultShortcuts.map((s) => ({ ...s }));
