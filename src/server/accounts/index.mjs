@@ -17,6 +17,8 @@ const digest = (value) =>
 const day = 86400_000;
 const api = "/v1/api/account";
 const cookie = { httpOnly: true, secure: true, sameSite: "lax", path: "/" };
+const accountCookie = "__Host-shadow-account";
+const accountCookieOptions = { ...cookie, sameSite: "none" };
 const challengeCookie = "__Host-shadow-challenge";
 const shellCookie = "__Host-shadow-member";
 const validToken = (value) =>
@@ -184,6 +186,7 @@ export function accounts(
     };
   }
   const auth = express.Router();
+  auth.use(cookieParser());
   auth.use((_req, res, next) => {
     res.set({
       "Cache-Control": "no-store",
@@ -289,16 +292,23 @@ export function accounts(
       if (!user) fail(409, "That username is unavailable.");
     } else if (!user || !timingSafeEqual(hash, user.hash))
       fail(401, "Username or password is incorrect.");
-    res.json({
-      session: issue("account", user.id, req.accountOrigin, null, day),
-    });
+    const session = issue("account", user.id, req.accountOrigin, null, day);
+    if (req.accountOrigin === primary)
+      res.cookie(accountCookie, session, { ...accountCookieOptions, maxAge: day });
+    res.json({ session });
   });
-  auth.use((req, _res, next) => {
-    req.login = read(
-      req.headers.authorization?.replace(/^Bearer /, ""),
-      "account",
-      req.accountOrigin,
-    );
+  auth.use((req, res, next) => {
+    const central = req.accountOrigin === primary;
+    const bearer = req.headers.authorization?.replace(/^Bearer /, "");
+    const saved = central && req.cookies[accountCookie];
+    req.login = read(bearer, "account", req.accountOrigin);
+    if (req.login && central && !saved && req.path === "/status")
+      res.cookie(accountCookie, bearer, {
+        ...accountCookieOptions,
+        maxAge: req.login.expires - now(),
+      });
+    if (!req.login && saved)
+      req.login = read(saved, "account", req.accountOrigin);
     if (!req.login) fail(401, "Please sign in.");
     next();
   });
@@ -387,6 +397,7 @@ export function accounts(
   });
   auth.post("/logout", (req, res) => {
     sql("DELETE FROM tickets WHERE uid=?").run(req.login.uid);
+    if (req.accountOrigin === primary) res.clearCookie(accountCookie, accountCookieOptions);
     res.json({});
   });
   auth.post("/grant", async (req, res) => {

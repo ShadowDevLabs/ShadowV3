@@ -1,16 +1,29 @@
 const el = (id) => document.getElementById(id);
+// Some browsers disable web storage inside cross-site frames.
+let tabState;
+try {
+  tabState = window.sessionStorage;
+  tabState.getItem("session");
+} catch {
+  const memory = new Map();
+  tabState = {
+    getItem: (key) => memory.get(key),
+    setItem: (key, value) => memory.set(key, value),
+    removeItem: (key) => memory.delete(key),
+  };
+}
 const params = new URLSearchParams(location.search);
 const callback = location.pathname === "/discord/callback";
 if (!callback) {
   if (params.has("mirror"))
-    sessionStorage.setItem(
+    tabState.setItem(
       "return",
       JSON.stringify(Object.fromEntries(params)),
     );
-  else sessionStorage.removeItem("return");
+  else tabState.removeItem("return");
 }
 if (callback || params.get("tab") !== "1") history.replaceState(null, "", "/");
-const target = JSON.parse(sessionStorage.getItem("return") || "null");
+const target = JSON.parse(tabState.getItem("return") || "null");
 const embedded = target?.tab === "1" && window.parent !== window;
 const send = (type, extra = {}) =>
   window.parent.postMessage({ type, ...extra }, target.mirror);
@@ -50,21 +63,22 @@ if (embedded) {
   });
 }
 let register = false;
-async function post(path, data = {}) {
+async function post(path, data = {}, allowGuest = false) {
   const response = await fetch(path, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: "Bearer " + (sessionStorage.getItem("session") || ""),
+      Authorization: "Bearer " + (tabState.getItem("session") || ""),
     },
     body: JSON.stringify(data),
   });
   const result = await response.json();
   if (!response.ok) {
     if (response.status === 401) {
-      sessionStorage.removeItem("session");
+      tabState.removeItem("session");
       el("credentials").hidden = false;
       el("member").hidden = true;
+      if (allowGuest) return null;
     }
     throw Error(result.error || "Request failed.");
   }
@@ -407,7 +421,7 @@ el("credentials").onsubmit = (event) => {
         name: el("name").value,
         password: el("password").value,
       });
-      sessionStorage.setItem("session", result.session);
+      tabState.setItem("session", result.session);
       el("password").value = "";
       display(await post("/status"));
     } finally {
@@ -439,17 +453,15 @@ el("logout").onclick = () =>
     el("submit").textContent = "Sign in";
     el("mode").textContent = "Create an account";
     el("password").autocomplete = "current-password";
-    sessionStorage.removeItem("session");
+    tabState.removeItem("session");
     el("member").hidden = true;
     el("credentials").hidden = false;
     el("message").textContent = "Signed out on all mirrors.";
   });
 run(async () => {
-  if (!sessionStorage.getItem("session")) {
-    el("credentials").hidden = false;
-    return;
-  }
-  display(await post("/status"));
+  const status = await post("/status", {}, true);
+  if (!status) return;
+  display(status);
   if (callback) {
     if (params.has("error")) throw Error("Discord linking was canceled.");
     display(await post("/discord/finish", Object.fromEntries(params)));

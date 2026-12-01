@@ -122,6 +122,13 @@ test(
     );
     const registration = await hit(main, "/register", user);
     assert.equal(registration.status, 200);
+    const centralCookie = registration.headers["set-cookie"][0];
+    assert.match(centralCookie, /HttpOnly/);
+    assert.match(centralCookie, /SameSite=None/);
+    const restored = { cookie: centralCookie.split(";")[0] };
+    assert.equal((await hit(main, "/status", {}, restored)).status, 200);
+    assert.equal((await hit(local, "/status", {}, restored)).status, 401);
+    assert.equal((await hit(main, "/status", {}, { ...restored, origin: mirror })).status, 403);
     assert.equal(
       (await hit(local, "/login", { ...user, password: "wrong" })).status,
       401,
