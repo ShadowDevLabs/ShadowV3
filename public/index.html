@@ -55,7 +55,8 @@
     window.dewasper = new Dewasper();
   </script>
   <!-- Google tag (gtag.js) -->
-  <script src="/ana.js" async></script>
+  <!-- Analytics after the page has loaded and gone idle, so it never competes with startup. -->
+  <script>addEventListener("load", function () { (window.requestIdleCallback || setTimeout)(function () { var s = document.createElement("script"); s.src = "/ana.js"; s.async = true; document.head.appendChild(s); }, { timeout: 5000 }); }, { once: true });</script>
   <script>window.dataLayer = window.dataLayer || []; function gtag() { dataLayer.push(arguments); } gtag('js', new Date()); gtag('config', 'G-NCTSG4T1B6');</script>
 
 </head>
