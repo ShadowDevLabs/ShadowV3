@@ -9,61 +9,130 @@
     <script type="module" src="/account.js"></script>
   </head>
   <body>
-    <main>
+    <main id="main">
       <header class="brand">
         <img src="/brand.png" alt="" /><span>Shadow</span
         ><span class="brand-section">Accounts</span>
       </header>
-      <div class="panel">
-        <h1 id="title">Welcome back</h1>
-        <p role="status" id="message" aria-live="polite"></p>
-        <form id="credentials" hidden>
-          <label
-            >Username<input
-              id="name"
-              autocomplete="username"
-              required
-              pattern="[A-Za-z0-9_]{3,32}"
-              maxlength="32"
-          /></label>
-          <label
-            >Password<input
-              type="password"
-              id="password"
-              autocomplete="current-password"
-              required
-          /></label>
-          <button id="submit">Sign in</button
-          ><button type="button" id="mode">Create an account</button>
-        </form>
-        <section id="member" hidden>
-          <p id="mirror"></p>
-          <section class="group">
-            <h2>Your access</h2>
-            <div id="benefit"></div>
+      <div class="stage">
+        <div class="panel">
+          <h1 id="title">Welcome back</h1>
+          <p role="status" id="message" aria-live="polite"></p>
+          <form id="credentials" hidden>
+            <label
+              >Username<input
+                id="name"
+                autocomplete="username"
+                required
+                pattern="[A-Za-z0-9_]{3,32}"
+                maxlength="32"
+            /></label>
+            <label
+              >Password<input
+                type="password"
+                id="password"
+                autocomplete="current-password"
+                required
+            /></label>
+            <button id="submit">Sign in</button
+            ><button type="button" id="mode">Create an account</button>
+          </form>
+          <section id="member" hidden>
+            <p id="mirror"></p>
+            <section class="group">
+              <h2>Your access</h2>
+              <div id="benefit"></div>
+            </section>
+            <section class="group">
+              <h2>Discord</h2>
+              <p id="discord-status"></p>
+              <button id="link">Link Discord</button
+              ><button id="unlink" hidden>Unlink Discord</button>
+            </section>
+            <button id="continue" hidden>Continue to Shadow</button>
+            <button
+              id="adminToggle"
+              class="admin-toggle"
+              aria-controls="admin"
+              aria-expanded="false"
+              hidden
+            >
+              <span>Role permissions</span>
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M6 3l5 5-5 5" />
+              </svg>
+            </button>
+            <button id="logout">Sign out on all mirrors</button>
           </section>
-          <section class="group">
-            <h2>Discord</h2>
-            <p id="discord-status"></p>
-            <button id="link">Link Discord</button
-            ><button id="unlink" hidden>Unlink Discord</button>
-          </section>
-          <button id="continue" hidden>Continue to Shadow</button>
-          <details id="admin" hidden>
-            <summary>Admin · Role permissions</summary>
-            <p id="guild"></p>
-            <button id="loadRules">Load server roles</button>
+        </div>
+        <aside id="admin" class="admin" aria-label="Role permissions" inert>
+          <div class="panel admin-inner">
+            <header class="admin-head">
+              <div>
+                <h2>Role permissions</h2>
+                <p id="guild"></p>
+              </div>
+              <button
+                type="button"
+                id="reloadRoles"
+                class="icon"
+                title="Reload roles"
+                aria-label="Reload roles"
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3" />
+                </svg></button
+              ><button
+                type="button"
+                id="closeAdmin"
+                class="icon"
+                title="Close"
+                aria-label="Close role permissions"
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M4 4l8 8M12 4l-8 8" />
+                </svg>
+              </button>
+            </header>
+            <p class="admin-status" id="adminStatus" aria-live="polite"></p>
             <div id="editor" hidden>
-              <label>Permission<select id="feature"></select></label>
-              <fieldset>
-                <legend>Grant access to any selected group</legend>
-                <div id="groups"></div>
+              <div class="picker" id="picker">
+                <span class="field-label" id="roleLabel">Role</span>
+                <button
+                  type="button"
+                  id="rolePick"
+                  class="role-pick"
+                  aria-haspopup="listbox"
+                  aria-expanded="false"
+                  aria-labelledby="roleLabel rolePick"
+                ></button>
+                <div class="role-pop" id="rolePop" hidden>
+                  <input
+                    id="roleSearch"
+                    type="search"
+                    placeholder="Search roles"
+                    autocomplete="off"
+                    aria-label="Search roles"
+                    aria-controls="roleList"
+                  />
+                  <ul
+                    id="roleList"
+                    role="listbox"
+                    aria-labelledby="roleLabel"
+                  ></ul>
+                </div>
+              </div>
+              <fieldset class="features">
+                <legend>Features this role unlocks</legend>
+                <div id="features"></div>
               </fieldset>
-              <button id="saveRule">Save permission</button>
+              <div class="admin-actions">
+                <button type="button" id="discardRule" disabled>Discard</button
+                ><button type="button" id="saveRule" disabled>Save</button>
+              </div>
             </div>
-          </details>
-          <button id="logout">Sign out on all mirrors</button>
-        </section>
+          </div>
+        </aside>
       </div>
     </main>
   </body>
