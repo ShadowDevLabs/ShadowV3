@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Started with sh (dash)? Re-run under bash.
+if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 # SERVER B (new box, runs Shadow). Starts the game-assets mirror: games already pulled are served
 # straight from public/books/files; anything missing is streamed from server A and saved, and a
 # slow background crawl pulls the rest of the library over time. Run from the Shadow folder:

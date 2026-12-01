@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Started with sh (dash)? Re-run under bash.
+if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 # SERVER A (old box, has the games). Serves the game folder over plain HTTP on port 8090 so
 # server B's mirror can pull it by IP. Finds the folder itself (the one holding k12learning/);
 # override with ROOT=/path. Run as root:  bash server-a.sh
