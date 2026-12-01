@@ -170,6 +170,16 @@ Use a private window to check a guest against a restricted feature (for example 
 
 Passwords use Argon2id with a random 128-bit salt per account, 64 MiB of memory and three passes. Account management runs on a separate browser origin. Discord user tokens are never persisted.
 
+## Games from another box
+
+Without the games submodule, `/books/files/` is fetched from `GAMES_UPSTREAM` (default `https://phantom.lol/books/files/`). To serve the games from a box of your own by IP, run `scripts/games-host.sh` on that box as root (`bash games-host.sh`). It clones the game files, serves them on port 8090 as a public mirror, and prints the line to add to the Shadow server's environment:
+
+```
+GAMES_UPSTREAM=http://<games box IP>:8090/
+```
+
+Set `TOKEN=...` when running the script (and `GAMES_TOKEN` to the same value on Shadow) to serve only Shadow.
+
 ## UDP for games
 
 The WebTransport relay (games, desktop-joined Roblox) also listens for HTTP/3 on UDP, on the same port number as the site, so game packets aren't held up behind TCP. Open that UDP port in the firewall; pages fall back to the WebSocket when it's blocked. Settings in `src/server/h3-relay.mjs`.

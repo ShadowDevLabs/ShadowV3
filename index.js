@@ -2,6 +2,7 @@ import express from "express";
 import basicAuth from "express-basic-auth";
 import { server as wisp } from "@mercuryworkshop/wisp-js/server";
 import https from "https";
+import http from "http";
 import compression from "compression";
 import cookieParser from "cookie-parser";
 import * as cheerio from "cheerio";
@@ -218,12 +219,17 @@ const shellStatic = express.static(publicPath, {
 });
 // public/dist/ is runtime too: with obfuscation on it only answers at its seeded paths.
 app.use((req, res, next) => (obfuscation && req.path.startsWith("/dist/") ? next() : shellStatic(req, res, next)));
-// Game assets for deployments without the games submodule. Fetched over https, since the
-// http address redirects and would send visitors straight to phantom.lol.
-const gamesAgent = new https.Agent({ keepAlive: true, maxSockets: 64 });
+// Game assets for deployments without the games submodule, from GAMES_UPSTREAM: by default
+// phantom.lol over https (its http address redirects visitors there), or a games box by IP,
+// e.g. GAMES_UPSTREAM=http://203.0.113.7:8090/ with GAMES_TOKEN set to that box's token
+// (scripts/games-host.sh sets one up).
+const gamesUpstream = new URL(process.env.GAMES_UPSTREAM || "https://phantom.lol/books/files/");
+if (!gamesUpstream.pathname.endsWith("/")) gamesUpstream.pathname += "/";
+const gamesClient = gamesUpstream.protocol === "http:" ? http : https;
+const gamesAgent = new gamesClient.Agent({ keepAlive: true, maxSockets: 64 });
 app.use("/books/files/", (req, res) => {
   if (req.method !== "GET" && req.method !== "HEAD") return res.status(405).end();
-  const baseUrl = new URL("https://phantom.lol/books/files/");
+  const baseUrl = new URL(gamesUpstream);
 
   const mountPath = "/books/files/";
   const originalUrl = req.originalUrl || req.url || "";
@@ -242,7 +248,7 @@ app.use("/books/files/", (req, res) => {
   baseUrl.pathname = baseUrl.pathname.replace(/\/+$/, "") + safePath;
   baseUrl.search = rawQuery ? `?${rawQuery}` : "";
   // Checked after URL parsing, which also resolves encoded dots (%2e%2e) the check above can't see.
-  if (!baseUrl.pathname.startsWith(mountPath)) return res.status(400).end("Invalid path");
+  if (!baseUrl.pathname.startsWith(gamesUpstream.pathname)) return res.status(400).end("Invalid path");
 
   const sourceUrl = baseUrl.toString();
 
@@ -251,7 +257,8 @@ app.use("/books/files/", (req, res) => {
   for (const name of ["range", "if-none-match", "if-modified-since", "accept"]) {
     if (req.headers[name]) headers[name] = req.headers[name];
   }
-  const upstream = https
+  if (process.env.GAMES_TOKEN) headers["x-games-token"] = process.env.GAMES_TOKEN;
+  const upstream = gamesClient
     .get(sourceUrl, { headers, timeout: 20000, agent: gamesAgent, method: req.method }, (sourceResponse) => {
       const outHeaders = { ...sourceResponse.headers };
       delete outHeaders["set-cookie"]; // the mirror's cookies would land on this site
