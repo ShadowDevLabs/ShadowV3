@@ -230,6 +230,15 @@ export function accounts(
   auth.get("/font.ttf", (_req, res) =>
     res.sendFile(asset("../fonts/DMSans-500.ttf")),
   );
+  // Shadow's own design tokens and font, so this page looks like the rest of Shadow (the CSP keeps
+  // everything on this origin).
+  auth.get("/themes.css", (_req, res) =>
+    res.sendFile(asset("../../../public/css/themes.css")),
+  );
+  for (const weight of [400, 500, 600])
+    auth.get(`/poppins-${weight}.ttf`, (_req, res) =>
+      res.sendFile(asset(`../fonts/Poppins-${weight}.ttf`)),
+    );
   for (const file of ["account.js", "account.css"])
     auth.get("/" + file, (_req, res) => res.sendFile(asset(file)));
   auth.use(
