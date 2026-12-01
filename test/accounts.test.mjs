@@ -260,7 +260,9 @@ test(
     assert.equal((await hit(mirror, "/ask", {})).status, 204);
     assert.equal((await link()).premium, true);
     const listing = await hit(local, "/admin/roles", {}, auth);
-    assert.deepEqual(listing.body.roles, [{ id: "123", name: "Premium" }]);
+    assert.deepEqual(listing.body.roles, [
+      { id: "123", name: "Premium", color: null },
+    ]);
     for (const [feature, path] of [
       ["ai", "/ask"],
       ["roblox", "/v1/api/native-join"],

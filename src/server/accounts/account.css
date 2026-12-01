@@ -30,15 +30,21 @@ body {
   margin: 0;
   min-height: 100svh;
   display: grid;
-  place-items: center;
-  padding: clamp(20px, 6vw, 72px);
+  justify-items: center;
+  align-items: start;
+  /* This page already sits inside Shadow's tab UI, so keep the top tight. */
+  padding: clamp(12px, 3vh, 32px) clamp(14px, 4vw, 48px) clamp(16px, 4vh, 40px);
   color: var(--text);
   font: 15px/1.6 var(--font);
   -webkit-font-smoothing: antialiased;
   background: var(--background);
 }
 main {
-  width: min(100%, 30rem);
+  --card: 30rem;
+  --side: 23rem;
+  --gap: 16px;
+  width: fit-content;
+  max-width: 100%;
 }
 
 /* ---- brand ---- */
@@ -46,7 +52,7 @@ main {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin: 0 0 18px 4px;
+  margin: 0 0 12px 4px;
   font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -69,7 +75,7 @@ main {
 .panel {
   position: relative;
   overflow: hidden;
-  padding: clamp(24px, 5vw, 36px);
+  padding: clamp(20px, 4vw, 30px);
   background: color-mix(in srgb, var(--primary) 70%, transparent);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
@@ -87,8 +93,8 @@ main {
 }
 h1 {
   position: relative;
-  margin: 0 0 30px;
-  font-size: clamp(26px, 5vw, 32px);
+  margin: 0 0 26px;
+  font-size: clamp(24px, 4.5vw, 30px);
   font-weight: 600;
   line-height: 1.15;
   letter-spacing: -0.02em;
@@ -195,7 +201,7 @@ button:active {
 }
 #submit,
 #continue,
-#saveRule {
+#saveRule:not(:disabled) {
   border-color: transparent;
   background: var(--accent);
   color: var(--on-accent);
@@ -203,7 +209,7 @@ button:active {
 }
 #submit:hover,
 #continue:hover,
-#saveRule:hover {
+#saveRule:not(:disabled):hover {
   background: color-mix(in srgb, var(--accent) 85%, var(--text));
   color: var(--on-accent);
 }
@@ -242,8 +248,7 @@ button:disabled {
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-.group,
-details {
+.group {
   margin-top: 22px;
   padding-top: 20px;
   border-top: 1px solid var(--line);
@@ -261,41 +266,6 @@ details {
   color: var(--text);
   font-size: 13px;
 }
-summary {
-  color: var(--text);
-  font-weight: 500;
-  padding: 4px 0;
-}
-fieldset {
-  margin: 16px 0 0;
-  padding: 10px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-}
-legend {
-  padding: 0 6px;
-  color: var(--muted);
-  font-size: 13px;
-}
-#groups {
-  max-height: 16rem;
-  overflow: auto;
-}
-#groups label {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0;
-  padding: 8px 4px;
-  color: var(--text);
-  font-size: 14px;
-  cursor: pointer;
-}
-#groups input {
-  width: 16px;
-  height: 16px;
-  accent-color: var(--accent);
-}
 ::-webkit-scrollbar {
   width: 12px;
   height: 12px;
@@ -309,6 +279,479 @@ legend {
   border-radius: 999px;
   background-clip: padding-box;
 }
+
+/* ---- layout: the card, plus the admin panel that slides out to its right ----
+   main is fit-content inside a centred body, so as the side column grows the card glides left
+   and the pair stays centred. The side content keeps a fixed width so nothing reflows mid-slide. */
+.stage {
+  display: flex;
+  align-items: flex-start;
+}
+.stage > .panel {
+  width: min(var(--card), calc(100vw - 28px));
+  flex: none;
+}
+.admin {
+  width: 0;
+  margin-left: 0;
+  opacity: 0;
+  transform: translateX(-24px) scale(0.98);
+  transform-origin: left center;
+  overflow: hidden;
+  /* Keep the drop shadow from being clipped once open. */
+  padding: 0 0 48px;
+  margin-bottom: -48px;
+  transition:
+    width var(--dur-slow) var(--ease-out),
+    margin-left var(--dur-slow) var(--ease-out),
+    opacity var(--dur) var(--ease),
+    transform var(--dur-slow) var(--ease-out);
+}
+main.admin-open .admin {
+  width: calc(var(--side) + 24px);
+  margin-left: var(--gap);
+  opacity: 1;
+  transform: none;
+}
+.admin-inner {
+  width: var(--side);
+  overflow: visible;
+}
+@media (max-width: 860px) {
+  /* Not enough room side by side: the admin panel drops in under the card. */
+  .stage {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .admin,
+  main.admin-open .admin {
+    width: auto;
+    margin-left: 0;
+    padding: 0;
+    margin-bottom: 0;
+  }
+  .admin {
+    max-height: 0;
+    transform: translateY(-12px);
+  }
+  main.admin-open .admin {
+    max-height: 60rem;
+    margin-top: var(--gap);
+  }
+  .admin-inner {
+    width: auto;
+  }
+  .admin-toggle svg {
+    transform: rotate(90deg);
+  }
+  main.admin-open .admin-toggle svg {
+    transform: rotate(-90deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .admin,
+  .role-pop,
+  .check-row,
+  .check-box,
+  .check-box svg path {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* ---- the toggle in the card ---- */
+.admin-toggle {
+  justify-content: space-between;
+  margin-top: 22px;
+}
+.admin-toggle svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform var(--dur) var(--ease-out);
+}
+main.admin-open .admin-toggle {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 75%, transparent);
+  color: var(--text);
+}
+main.admin-open .admin-toggle svg {
+  transform: rotate(180deg);
+}
+
+/* ---- admin panel ---- */
+.admin-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.admin-head > div {
+  flex: 1;
+  min-width: 0;
+}
+.admin-head h2 {
+  margin: 2px 0 0;
+}
+#guild {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--faint);
+  overflow-wrap: anywhere;
+}
+button.icon {
+  width: 32px;
+  min-height: 32px;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  flex: none;
+}
+button.icon:hover {
+  background: var(--surface-hover);
+  border-color: transparent;
+}
+button.icon svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+button.icon.spin svg {
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.admin-status:empty {
+  display: none;
+}
+.admin-status {
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+.admin-status.error {
+  color: #fca5a5;
+}
+.field-label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* ---- role picker: a coloured listbox (native <select> can't colour its options) ---- */
+#editor {
+  /* the selected role's colour, for the picker and the checkboxes; set from JS */
+  --role: var(--accent);
+}
+.picker {
+  position: relative;
+}
+.role-dot {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--c, var(--faint));
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--c, var(--faint)) 22%, transparent),
+    0 0 12px color-mix(in srgb, var(--c, var(--faint)) 45%, transparent);
+}
+.role-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.role-count {
+  flex: none;
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-strong);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+}
+.role-count.on {
+  background: color-mix(in srgb, var(--c) 22%, transparent);
+  color: color-mix(in srgb, var(--c) 70%, var(--text));
+}
+.role-pick {
+  justify-content: flex-start;
+  gap: 12px;
+  margin: 0;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 1px solid color-mix(in srgb, var(--role) 45%, var(--line-strong));
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--role) 16%, transparent),
+      transparent 70%
+    ),
+    color-mix(in srgb, var(--primary) 65%, transparent);
+  color: var(--text);
+}
+.role-pick:hover {
+  border-color: color-mix(in srgb, var(--role) 75%, transparent);
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--role) 24%, transparent),
+      transparent 75%
+    ),
+    color-mix(in srgb, var(--primary) 65%, transparent);
+}
+.role-pick .role-name {
+  color: color-mix(in srgb, var(--role) 55%, var(--text));
+  font-weight: 600;
+}
+.role-pick .chev {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform var(--dur) var(--ease-out);
+}
+.role-pick[aria-expanded="true"] .chev {
+  transform: rotate(180deg);
+}
+.role-pop {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: color-mix(in srgb, var(--secondary) 94%, transparent);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(18px);
+  transform-origin: top center;
+  animation: pop var(--dur) var(--ease-out);
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+}
+.role-pop input {
+  min-height: 38px;
+  margin-bottom: 6px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+#roleList {
+  max-height: min(16rem, 45vh);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+#roleList li {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  color: color-mix(in srgb, var(--c, var(--text)) 60%, var(--text));
+  font-size: 14px;
+  cursor: pointer;
+}
+#roleList li[data-sep] {
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--r-sm) var(--r-sm);
+  padding-top: 12px;
+}
+#roleList li.active {
+  background: color-mix(in srgb, var(--c, var(--accent)) 16%, transparent);
+}
+#roleList li[aria-selected="true"] {
+  font-weight: 600;
+}
+#roleList li[aria-selected="true"]::after {
+  content: "";
+  width: 6px;
+  height: 10px;
+  margin: -3px 4px 0 0;
+  border: solid var(--c, var(--accent));
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+#roleList .empty {
+  color: var(--faint);
+  cursor: default;
+  justify-content: center;
+}
+
+/* ---- features: the fancy checkboxes, tinted with the selected role's colour ---- */
+.features {
+  margin: 16px 0 0;
+  padding: 0;
+  border: 0;
+}
+.features legend {
+  padding: 0;
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+#features {
+  display: grid;
+  gap: 8px;
+}
+.check-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    transform var(--dur-fast) var(--ease);
+}
+.check-row:hover {
+  background: var(--surface-hover);
+  border-color: var(--line-strong);
+}
+.check-row:active {
+  transform: scale(0.99);
+}
+.check-row input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+.check-box {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--primary) 60%, transparent);
+  transition:
+    background-color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease),
+    transform var(--dur) var(--ease-spring);
+}
+.check-box svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.check-box svg path {
+  stroke-dasharray: 16;
+  stroke-dashoffset: 16;
+  transition: stroke-dashoffset var(--dur-slow) var(--ease-out);
+}
+.check-text {
+  flex: 1;
+  min-width: 0;
+}
+.check-text small {
+  display: block;
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.check-row:has(input:checked) {
+  border-color: color-mix(in srgb, var(--role) 55%, transparent);
+  background: color-mix(in srgb, var(--role) 11%, transparent);
+}
+.check-row input:checked + .check-box {
+  border-color: var(--role);
+  background: var(--role);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--role) 50%, transparent);
+  transform: scale(1.06);
+}
+.check-row input:checked + .check-box svg path {
+  stroke-dashoffset: 0;
+}
+.check-row input:focus-visible + .check-box {
+  box-shadow: var(--ring);
+}
+/* A row with unsaved edits. */
+.check-row.dirty::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fbbf24;
+}
+.check-row.locked {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.admin-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+.admin-actions button {
+  margin: 0;
+}
+#discardRule {
+  flex: 0 0 auto;
+  width: auto;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+#discardRule:not(:disabled):hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+#discardRule:disabled {
+  visibility: hidden;
+}
+
 [hidden] {
   display: none !important;
 }

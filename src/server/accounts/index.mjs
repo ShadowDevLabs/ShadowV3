@@ -322,15 +322,32 @@ export function accounts(
         signal: AbortSignal.timeout(5000),
       },
     );
-    if (!r.ok)
+    if (!r.ok) {
+      // Admin-only route: surface Discord's status/code so a bad token (401) vs. bot not in the
+      // guild / wrong guild ID (403 50001, 404 10004) vs. rate limit (429) is obvious.
+      const body = await r.json().catch(() => ({}));
+      console.error(
+        `[accounts] GET guild ${guild} roles -> ${r.status}`,
+        body.code ?? "",
+        body.message ?? "",
+      );
       fail(
         502,
-        "Unable to load Shadow server roles. Check the bot installation and try again.",
+        `Unable to load Shadow server roles (Discord ${r.status}${body.code ? " / " + body.code : ""}). Check the bot installation and try again.`,
       );
+    }
     return (await r.json())
       .filter((role) => role.id !== guild)
       .sort((a, b) => b.position - a.position)
-      .map(({ id, name }) => ({ id, name }));
+      .map(({ id, name, color, colors }) => {
+        // Discord's newer `colors.primary_color` wins over the legacy `color`; 0 means "no colour".
+        const c = colors?.primary_color || color;
+        return {
+          id,
+          name,
+          color: c ? "#" + c.toString(16).padStart(6, "0") : null,
+        };
+      });
   }
   auth.post("/admin/roles", async (_req, res) =>
     res.json({
