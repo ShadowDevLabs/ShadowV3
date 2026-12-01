@@ -2207,7 +2207,7 @@ class Tab {
         { separator: true },
         ...(accountsEnabled ? [{ label: "My Account", icon: ICON.account, onclick: () => this.createTab("shadow://login") }] : []),
         { label: "Settings", icon: ICON.settings, onclick: () => this.createTab("shadow://settings") },
-        { label: "G@me$", icon: ICON.games, onclick: () => this.createTab("shadow://books") },
+        { label: "Games", icon: ICON.games, onclick: () => this.createTab("shadow://books") },
         { label: "AI", icon: ICON.ai, onclick: () => this.createTab("shadow://ai") },
         { label: "Extensions", icon: ICON.extensions, onclick: () => this.createTab("shadow://extensions") },
         { label: "More", icon: ICON.more, submenu: () => this.moreMenuItems() },
