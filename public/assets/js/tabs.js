@@ -367,9 +367,21 @@ class Tab {
    */
   prewarmProxy() {
     const warm = () => this.ensureProxy().catch(() => {});
-    if (window.requestIdleCallback) requestIdleCallback(warm, { timeout: 4000 });
-    else setTimeout(warm, 1500);
+    // Interaction boots it straight away: the user is about to need it.
     for (const type of ["focus", "input", "pointerdown"]) searchInput?.addEventListener(type, warm, { once: true, passive: true });
+    // Otherwise stay off the main thread while the page loads: once it has loaded and gone idle,
+    // only download the proxy (no parsing or running, so nothing blocks), then start it at the
+    // next long idle period.
+    const idle = (fn, timeout) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout }) : setTimeout(fn, 2000));
+    const afterLoad = (fn) => (document.readyState === "complete" ? fn() : addEventListener("load", fn, { once: true }));
+    afterLoad(() =>
+      idle(() => {
+        if (this.controller || this.proxyBoot) return;
+        for (const href of ["/scramjet/scramjet.js", "/controller/controller.api.js", "/dist/shadow-proxy.js"])
+          document.head.append(Object.assign(document.createElement("link"), { rel: "prefetch", href }));
+        setTimeout(() => idle(warm, 20000), 3000);
+      }, 10000),
+    );
   }
 
   registerServiceWorker() {
