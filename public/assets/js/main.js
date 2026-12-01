@@ -73,7 +73,7 @@ function render() {
     img.draggable = false;
     img.addEventListener("error", () => (img.src = "assets/imgs/icons/logo.png"), { once: true });
     const label = document.createElement("p");
-    label.textContent = shortcut.name;
+    label.textContent = shortcut.url === "shadow://roblox" ? `${shortcut.name} (coming soon)` : shortcut.name;
     el.append(img, label);
 
     el.addEventListener("click", (e) => {

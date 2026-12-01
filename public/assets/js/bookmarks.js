@@ -33,7 +33,7 @@ class BookmarksManager {
       this.settings.get("bookmarks-hint-dismissed"),
     ]);
     this.visible = visible !== false;
-    this.hintDismissed = hintDismissed === true;
+    this.hintDismissed ||= hintDismissed === true;
     let list = stored;
     // Stored as an array; very old versions stored a JSON string.
     if (typeof list === "string") {

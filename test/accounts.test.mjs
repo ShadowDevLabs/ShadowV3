@@ -301,7 +301,8 @@ test(
     }
     assert.equal(await service.allowed(null, "roblox"), false);
     assert.equal((await hit(mirror, "/pages/ai.html")).status, 403);
-    assert.equal((await hit(mirror, "/?player=roblox")).status, 403);
+    for (const path of ["/roblox.html", "/pages/roblox.html", "/?player=roblox", "/?url=shadow://roblox"])
+      assert.equal((await hit(mirror, path)).status, 204, "the placeholder is public");
     assert.equal(
       (
         await hit(mirror, "/v1/api/account/access/roblox", undefined, {
