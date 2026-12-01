@@ -207,6 +207,14 @@ export function createFontCipher(table) {
     // Declared after the page's Google Fonts with the same names and weights, so these win.
     const faces = [...loaded].flatMap(([family, weights]) => weights.map((w) =>
       `@font-face{font-family:"${family}";src:url(${fontUrl(fontKey(family, w))}) format("truetype");font-weight:${w};font-display:block}`)).join("");
+    // Google Fonts stylesheets whose every family is drawn from these fonts: a render-blocking
+    // request for faces the page never uses (and the preconnects for it, once none are left).
+    out = out.replace(/<link\b[^>]*href=["']https:\/\/fonts\.googleapis\.com\/css2?\?([^"']*)["'][^>]*>\s*/gi, (tag, query) => {
+      const families = [...query.replace(/&amp;/g, "&").matchAll(/(?:^|&)family=([^:&]+)/g)].map((f) => decodeURIComponent(f[1].replace(/\+/g, " ")));
+      return families.length && families.every((f) => loaded.has(f)) ? "" : tag;
+    });
+    if (!/fonts\.googleapis\.com\/css/i.test(out))
+      out = out.replace(/<link\b[^>]*rel=["']preconnect["'][^>]*href=["']https:\/\/fonts\.(?:googleapis|gstatic)\.com["'][^>]*>\s*/gi, "");
     const head = `<style>${faces}</style><script>${client(table, decode, [...loaded.keys()].map((f) => f.toLowerCase()))}</script>`;
     return /<\/head>/i.test(out) ? out.replace(/<\/head>/i, () => head + "</head>") : head + out;
   };

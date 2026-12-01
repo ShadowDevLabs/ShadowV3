@@ -52,12 +52,14 @@ export function guardWebRtc(win, client, { debug = false, page = "" } = {}) {
   }
 }
 
-/** Debug: reports resources a proxied document fetched without going through Shadow. */
-export function watchResources(win, client, page) {
+/** Debug: reports resources a proxied document fetched without going through Shadow. Polls the
+ * document's resource timeline with the shell's own (unwrapped) Performance methods, since the
+ * page's PerformanceObserver is Scramjet's and its entry names are already un-rewritten. */
+const ENTRIES = Performance.prototype.getEntriesByType;
+export function watchResources(win, _client, page) {
   const own = location.origin;
-  const Observer = client?.native?.PerformanceObserver ?? win.PerformanceObserver;
-  if (typeof Observer !== "function") return;
   const seen = new Set();
+  let index = 0;
   const check = (entry) => {
     let url;
     try {
@@ -80,9 +82,17 @@ export function watchResources(win, client, page) {
     } catch {}
     noteLeak("direct request", url, `${initiator || "resource"} from ${page}`);
   };
-  try {
-    new Observer((list) => list.getEntries().forEach(check)).observe({ type: "resource", buffered: true });
-  } catch (e) {
-    console.warn("[leak] resource watch failed", e);
-  }
+  const poll = () => {
+    let list;
+    try {
+      if (win.closed) return clearInterval(timer);
+      list = ENTRIES.call(win.performance, "resource");
+    } catch (e) {
+      clearInterval(timer);
+      return console.warn("[leak] resource watch stopped", e);
+    }
+    for (; index < list.length; index++) check(list[index]);
+  };
+  const timer = setInterval(poll, 1000);
+  poll();
 }
