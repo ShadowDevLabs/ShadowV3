@@ -2139,6 +2139,7 @@ class Tab {
         await this.workspaces.load();
         break;
       case "bookmarks":
+      case "bookmarks-hint-dismissed":
       case "bookmarks-bar":
         await window.bookmarksManager?.load();
         break;

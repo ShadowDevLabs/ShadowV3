@@ -24,7 +24,7 @@ const settings = new SettingsManager();
 const SYNCED = [
   "theme", "custom", "theme-css",
   "search-engine", "search-suggestions", "search-suggestions-engine",
-  "history", "save-tabs", "bookmarks-bar", "vertical-tabs", "force-dark",
+  "history", "save-tabs", "bookmarks-bar", "bookmarks-hint-dismissed", "vertical-tabs", "force-dark",
   "downloads-autosave", "mask-text", "history-group-by-site", "reader",
   "bookmarks", "shortcuts", "workspaces", "site-settings",
   "ai-chats",
@@ -303,6 +303,16 @@ class ShadowSync {
     const remoteSettings = remote.settings ?? {};
     try {
       for (const key of SYNCED) {
+        if (key === "bookmarks-hint-dismissed") {
+          const dismissed = await settings.get(key);
+          if (remoteSettings[key] === true && dismissed !== true) {
+            await settings.set(key, true);
+            changed = true;
+          } else if (dismissed === true && remoteSettings[key] !== true) {
+            this.dirty.add(key);
+          }
+          continue;
+        }
         if (key === "ai-chats") {
           if (!(key in remoteSettings)) continue;
           const local = await settings.get(key);
@@ -345,8 +355,10 @@ class ShadowSync {
 
   async buildPayload() {
     const values = {};
-    for (const key of SYNCED) {
-      let value = await settings.get(key);
+    // Queue the reads together so SettingsManager uses a single IndexedDB transaction.
+    const snapshot = await Promise.all(SYNCED.map((key) => settings.get(key)));
+    for (const [index, key] of SYNCED.entries()) {
+      let value = snapshot[index];
       if (value === undefined) continue;
       const limit = VALUE_LIMITS[key] ?? MAX_VALUE_BYTES;
       if (key === "ai-chats") value = fitChats(value, limit);
