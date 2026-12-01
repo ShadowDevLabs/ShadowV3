@@ -140,23 +140,41 @@ export function watchHuman(win, client, page = "") {
       ctx.return(p);
     },
   });
+  const xhrRequests = new WeakMap();
   client.Proxy("XMLHttpRequest.prototype.open", {
     apply(ctx) {
-      ctx.this.__hu = { method: ctx.args[0], url: String(ctx.args[1]) };
+      const x = ctx.this;
+      const info = { method: ctx.args[0], url: String(ctx.args[1]) };
+      const result = ctx.call();
+      xhrRequests.get(x)?.listeners?.abort();
+      xhrRequests.set(x, info);
+      ctx.return(result);
     },
   });
   client.Proxy("XMLHttpRequest.prototype.send", {
     apply(ctx) {
-      const x = ctx.this, info = x.__hu;
-      if (!info || !BOT.test(info.url)) return;
-      const body = bodyText(ctx.args[0]);
-      note("xhr", { ...info, body, decoded: decode(body) });
+      const x = ctx.this;
+      const info = xhrRequests.get(x);
+      if (!info || !BOT.test(info.url) || info.listeners) return;
+      const listeners = new win.AbortController();
+      info.listeners = listeners;
       const start = performance.now();
-      let how = "load";
-      for (const ev of ["error", "timeout", "abort"]) x.addEventListener(ev, () => (how = ev));
-      // Status 0 means the request never completed: say why (error/timeout/abort), how long it
-      // took, and the timeout the page set, so a short page timeout vs a proxy failure is obvious.
-      x.addEventListener("loadend", () => note("xhr response", { url: info.url, status: x.status, how, ms: Math.round(performance.now() - start), timeout: x.timeout, withCredentials: x.withCredentials, readyState: x.readyState, text: String(x.responseText ?? "").slice(0, 4000) }));
+      const finish = (event) => {
+        listeners.abort();
+        delete info.listeners;
+        note("xhr response", { url: info.url, status: x.status, how: event.type, ms: Math.round(performance.now() - start), timeout: x.timeout, withCredentials: x.withCredentials, readyState: x.readyState });
+      };
+      for (const type of ["load", "error", "timeout", "abort"]) {
+        x.addEventListener(type, finish, { signal: listeners.signal });
+      }
+      try {
+        note("xhr", { method: info.method, url: info.url });
+        ctx.return(ctx.call());
+      } catch (error) {
+        listeners.abort();
+        delete info.listeners;
+        throw error;
+      }
     },
   });
   client.Proxy("Navigator.prototype.sendBeacon", {
