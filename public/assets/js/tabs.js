@@ -1990,7 +1990,7 @@ class Tab {
     try {
       const info = await (await fetch("/v1/api/relay-h3", { cache: "no-store" })).json();
       if (!info?.port) return;
-      const relay = { restrictRoblox: info.restrictRoblox, url: `https://${location.hostname}:${info.port}${info.path || "/relay"}`, hashes: info.hashes ?? [] };
+      const relay = { restrictRoblox: info.restrictRoblox, ticket: info.ticket, url: `https://${location.hostname}:${info.port}${info.path || "/relay"}`, hashes: info.hashes ?? [] };
       const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
       const wt = new WebTransport(relay.url, relay.hashes.length ? { serverCertificateHashes: relay.hashes.map((h) => ({ algorithm: "sha-256", value: bytes(h) })) } : {});
       wt.closed.catch(() => {});
@@ -1999,6 +1999,16 @@ class Tab {
         wt.close();
       } catch {}
       if (ok) this.h3Relay = relay;
+      // Renew the Roblox ticket before it lapses (it's checked when each session opens).
+      if (ok && info.ticket) {
+        clearInterval(this.h3TicketTimer);
+        this.h3TicketTimer = setInterval(async () => {
+          try {
+            const next = await (await fetch("/v1/api/relay-h3", { cache: "no-store" })).json();
+            if (this.h3Relay) this.h3Relay.ticket = next.ticket;
+          } catch {}
+        }, Math.max(60_000, (info.ticketTtl || 1_800_000) * 0.6));
+      }
     } catch {}
   }
 
