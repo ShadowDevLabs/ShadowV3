@@ -1,6 +1,6 @@
 import { RobloxBridge, wasmJoinId } from "/assets/js/roblox.js";
 import { directFetch } from "/assets/js/direct-cdn.js";
-import { guardWebRtc, watchResources, noteLeak, leaks } from "/assets/js/privacy-guard.js";
+import { guardWebRtc, watchResources, noteLeak, leaks, watchHuman, humanLog } from "/assets/js/privacy-guard.js";
 import { installWebTransport, wtWorkerPreamble } from "/assets/js/webtransport-shim.js";
 import { hookRobloxSite, fixPlayLaunch } from "/assets/js/roblox-site.js";
 import { isJoinRequest, nativeJoinFor, robloxRequest, watchWebJoin } from "/assets/js/roblox-join.js";
@@ -333,6 +333,8 @@ class Tab {
     this.robloxDesktopJoin = (await this.settings.get("roblox-desktop-join")) === true;
     this.webRtcGuard = (await this.settings.get("webrtc-guard")) !== false;
     this.debugLeaks = (await this.settings.get("debug-leaks")) === true;
+    this.debugHuman = (await this.settings.get("debug-human")) === true;
+    this.humanLog = humanLog;
     this.probeH3Relay();
     this.userAgent = userAgent || null;
     this.panicKey = panicKey || null;
@@ -1234,6 +1236,7 @@ class Tab {
       }
     }
     if (this.debugLeaks) watchResources(win, client, page);
+    if (this.debugHuman) watchHuman(win, client, page); // dev: what bot checks send (privacy-guard.js)
 
     // roblox.com: Play starts the game in Shadow's player instead of asking for the desktop app.
     if (isTopLevel) {

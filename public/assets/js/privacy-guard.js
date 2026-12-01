@@ -96,3 +96,76 @@ export function watchResources(win, _client, page) {
   const timer = setInterval(poll, 1000);
   poll();
 }
+
+/** Dev only (setting "debug-human", or tabs.debugHuman = true then reload the tab): logs what a
+ * proxied page sends to HUMAN (PerimeterX) and other bot checks, as the page sees it (un-rewritten
+ * URLs, raw bodies with a base64 decode attempt), plus their responses and the page's uncaught
+ * errors with stacks. Entries go to the shell console as "[human]" and to tabs.humanLog;
+ * copy(JSON.stringify(tabs.humanLog)) to export. Run once in native Chrome devtools with the same
+ * filter to diff the two. */
+export const humanLog = [];
+const BOT = /px-cloud|perimeterx|pxchk|PXbf8|\/px\/|captcha|arkose|funcaptcha|challenge|hcaptcha/i;
+export function watchHuman(win, client, page = "") {
+  const note = (kind, data) => {
+    const e = { t: Math.round(performance.now()), page, kind, ...data };
+    humanLog.push(e);
+    if (humanLog.length > 3000) humanLog.shift();
+    console.log("[human]", kind, data);
+  };
+  const decode = (body) => {
+    if (typeof body !== "string") return undefined;
+    const out = {};
+    try {
+      for (const [k, v] of new URLSearchParams(body)) {
+        let d;
+        try {
+          d = atob(decodeURIComponent(v));
+        } catch {}
+        out[k] = d && /^[\x09\x0a\x0d\x20-\x7e]*$/.test(d.slice(0, 200)) ? { raw: v, b64: d } : v;
+      }
+    } catch {}
+    return out;
+  };
+  const bodyText = (b) => (typeof b === "string" ? b : b instanceof win.URLSearchParams ? String(b) : b == null ? "" : `[${b.constructor?.name}]`);
+  if (!client?.Proxy) return;
+  client.Proxy("fetch", {
+    apply(ctx) {
+      const [input, init] = ctx.args;
+      const url = String(input?.url ?? input);
+      if (!BOT.test(url)) return;
+      const body = bodyText(init?.body);
+      note("fetch", { url, method: init?.method ?? "GET", body, decoded: decode(body) });
+      const p = ctx.call();
+      Promise.resolve(p).then((r) => r.clone().text().then((text) => note("fetch response", { url, status: r.status, text: text.slice(0, 4000) }))).catch((e) => note("fetch error", { url, error: String(e) }));
+      ctx.return(p);
+    },
+  });
+  client.Proxy("XMLHttpRequest.prototype.open", {
+    apply(ctx) {
+      ctx.this.__hu = { method: ctx.args[0], url: String(ctx.args[1]) };
+    },
+  });
+  client.Proxy("XMLHttpRequest.prototype.send", {
+    apply(ctx) {
+      const x = ctx.this, info = x.__hu;
+      if (!info || !BOT.test(info.url)) return;
+      const body = bodyText(ctx.args[0]);
+      note("xhr", { ...info, body, decoded: decode(body) });
+      x.addEventListener("loadend", () => note("xhr response", { url: info.url, status: x.status, text: String(x.responseText ?? "").slice(0, 4000) }));
+    },
+  });
+  client.Proxy("Navigator.prototype.sendBeacon", {
+    apply(ctx) {
+      const url = String(ctx.args[0]);
+      if (BOT.test(url)) note("beacon", { url, body: bodyText(ctx.args[1]), decoded: decode(bodyText(ctx.args[1])) });
+    },
+  });
+  win.addEventListener("error", (e) => note("error", { message: e.message, source: e.filename, line: e.lineno, col: e.colno, stack: e.error?.stack }), true);
+  win.addEventListener("unhandledrejection", (e) => note("rejection", { reason: String(e.reason), stack: e.reason?.stack }));
+  win.addEventListener("message", (e) => {
+    try {
+      const s = typeof e.data === "string" ? e.data : JSON.stringify(e.data);
+      if (s && BOT.test(s + e.origin)) note("message", { origin: e.origin, data: s.slice(0, 2000) });
+    } catch {}
+  });
+}
