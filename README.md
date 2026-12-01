@@ -170,15 +170,14 @@ Use a private window to check a guest against a restricted feature (for example 
 
 Passwords use Argon2id with a random 128-bit salt per account, 64 MiB of memory and three passes. Account management runs on a separate browser origin. Discord user tokens are never persisted.
 
-## Games from another box
+## Moving the games to a new server
 
-Without the games submodule, `/books/files/` is fetched from `GAMES_UPSTREAM` (default `https://phantom.lol/books/files/`). To serve the games from a box of your own by IP, put the game files on that box and run `scripts/games-host.sh` there as root (`ROOT=/path/to/games bash games-host.sh`). It serves that folder on port 8090 as a public mirror, and prints the line to add to the Shadow server's environment:
+The game library (`/books/files/`, ~200 GB) moves over gradually instead of in one copy:
 
-```
-GAMES_UPSTREAM=http://<games box IP>:8090/
-```
+1. **Server A** (has the games): `sudo bash scripts/game-assets/server-a.sh`. It finds the games folder (the one holding `k12learning/`, or `ROOT=/path`) and serves it on port 8090.
+2. **Server B** (runs Shadow), from the Shadow folder: `sudo bash scripts/game-assets/server-b.sh <server A IP>`, then restart Shadow.
 
-Set `TOKEN=...` when running the script (and `GAMES_TOKEN` to the same value on Shadow) to serve only Shadow.
+Server B serves the games it already has from `public/books/files`; anything missing is streamed from server A and saved as it's played, and a background crawl (`scripts/game-assets-mirror.mjs`) pulls the rest. Progress: `curl -s 127.0.0.1:8090/__mirror/status` on server B. Once the crawl is done, server A can go.
 
 ## UDP for games
 

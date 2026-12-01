@@ -4,3 +4,4 @@ node_modules
 dist
 # cloud sync records (src/server/sync.js)
 /data/
+/public/books/files/

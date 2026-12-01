@@ -219,10 +219,9 @@ const shellStatic = express.static(publicPath, {
 });
 // public/dist/ is runtime too: with obfuscation on it only answers at its seeded paths.
 app.use((req, res, next) => (obfuscation && req.path.startsWith("/dist/") ? next() : shellStatic(req, res, next)));
-// Game assets for deployments without the games submodule, from GAMES_UPSTREAM: by default
-// phantom.lol over https (its http address redirects visitors there), or a games box by IP,
-// e.g. GAMES_UPSTREAM=http://203.0.113.7:8090/ with GAMES_TOKEN set to that box's token
-// (scripts/games-host.sh sets one up).
+// Game assets this server doesn't have in public/books/files, from GAMES_UPSTREAM: by default
+// phantom.lol over https (its http address redirects visitors there); during a move, the local
+// game-assets mirror (scripts/game-assets/server-b.sh sets GAMES_UPSTREAM=http://127.0.0.1:8090/).
 const gamesUpstream = new URL(process.env.GAMES_UPSTREAM || "https://phantom.lol/books/files/");
 if (!gamesUpstream.pathname.endsWith("/")) gamesUpstream.pathname += "/";
 const gamesClient = gamesUpstream.protocol === "http:" ? http : https;

@@ -1,32 +1,36 @@
 #!/usr/bin/env bash
-# Serves Shadow's game files from a folder already on this box over HTTP on PORT (8090), as a
-# public mirror, as a systemd service. Run as root, pointing ROOT at the games folder:
-#   ROOT=/path/to/games bash games-host.sh
-# Re-run to change settings. TOKEN=... restricts it to Shadow.
+# SERVER A (old box, has the games). Serves the game folder over plain HTTP on port 8090 so
+# server B's mirror can pull it by IP. Finds the folder itself (the one holding k12learning/);
+# override with ROOT=/path. Run as root:  bash server-a.sh
 set -euo pipefail
 PORT="${PORT:-8090}"
-ROOT="${ROOT:-/srv/shadow-games}"
-[ "$(id -u)" = 0 ] || { echo "Run as root (sudo bash games-host.sh)"; exit 1; }
+[ "$(id -u)" = 0 ] || { echo "Run as root: sudo bash server-a.sh"; exit 1; }
 
-export DEBIAN_FRONTEND=noninteractive
+if [ -z "${ROOT:-}" ]; then
+  ROOT="$(find /var/www /srv /opt /home /root -maxdepth 6 -type d -name k12learning 2>/dev/null | head -n1 | xargs -r dirname)"
+  [ -n "$ROOT" ] || { echo "Couldn't find the games (a folder with k12learning/ in it). Run with ROOT=/path/to/games"; exit 1; }
+fi
+[ -d "$ROOT" ] || { echo "No folder at $ROOT"; exit 1; }
+ROOT="$(cd "$ROOT" && pwd)"
+echo "Games folder: $ROOT"
+
 if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 18 ]; then
+  export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq && apt-get install -y -qq curl ca-certificates
   curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
   apt-get install -y -qq nodejs
 fi
 
-[ -d "$ROOT" ] || { echo "No games folder at $ROOT. Run with ROOT=/path/to/games"; exit 1; }
-ROOT="$(cd "$ROOT" && pwd)"
-
 mkdir -p /opt/shadow-games
-cat > /opt/shadow-games/games-host.mjs <<'SHADOW_GAMES_SERVER'
-// Serves Shadow's game files (the 3kh0 assets) over plain HTTP by IP, as a public mirror.
-// No dependencies. Shadow fetches through it with GAMES_UPSTREAM=http://<this box>:<PORT>/.
-// Optional TOKEN: when set, only requests carrying it (Shadow's GAMES_TOKEN) are served.
-//   ROOT=/srv/shadow-games PORT=8090 node games-host.mjs
+cat > /opt/shadow-games/static-server.mjs <<'SHADOW_GAMES_SERVER'
+// Server A (old box): serves the game files over plain HTTP by IP so server B's mirror
+// (scripts/game-assets-mirror.mjs) can pull them. Folders without an index.html get a listing,
+// which the mirror's crawl follows to find every file. No dependencies.
+// Optional TOKEN: when set, only requests carrying it (x-games-token) are served.
+//   ROOT=/var/www/3kh0 PORT=8090 node static-server.mjs
 import { createServer } from "node:http";
 import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { extname, join, normalize, sep } from "node:path";
 import { timingSafeEqual } from "node:crypto";
 
@@ -62,9 +66,25 @@ createServer(async (req, res) => {
   let info;
   try {
     info = await stat(file);
-    if (info.isDirectory()) info = await stat((file = join(file, "index.html")));
   } catch {
     return res.writeHead(404).end();
+  }
+  if (info.isDirectory()) {
+    if (!path.endsWith("/")) return res.writeHead(301, { Location: encodeURI(path) + "/" }).end();
+    try {
+      info = await stat((file = join(file, "index.html")));
+    } catch {
+      // No index.html: list the folder (what the mirror's crawl reads).
+      const entries = await readdir(join(ROOT, path), { withFileTypes: true }).catch(() => null);
+      if (!entries) return res.writeHead(404).end();
+      const esc = (t) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+      const links = entries
+        .filter((e) => !e.name.startsWith("."))
+        .map((e) => { const name = e.name + (e.isDirectory() ? "/" : ""); return `<a href="${esc(encodeURIComponent(e.name) + (e.isDirectory() ? "/" : ""))}">${esc(name)}</a>`; })
+        .join("\n");
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Access-Control-Allow-Origin": "*" });
+      return res.end(req.method === "HEAD" ? undefined : `<!doctype html><pre>\n${links}\n</pre>`);
+    }
   }
   const etag = `"${info.size.toString(16)}-${Math.floor(info.mtimeMs).toString(16)}"`;
   const headers = {
@@ -98,36 +118,28 @@ createServer(async (req, res) => {
 }).listen(PORT, "0.0.0.0", () => console.log(`games: serving ${ROOT} on :${PORT}`));
 SHADOW_GAMES_SERVER
 
-printf 'TOKEN=%s\n' "${TOKEN:-}" > /etc/shadow-games.env
-chmod 600 /etc/shadow-games.env
-
 cat > /etc/systemd/system/shadow-games.service <<UNIT
 [Unit]
-Description=Shadow game files
+Description=Shadow game files for server B's mirror
 After=network-online.target
 [Service]
-EnvironmentFile=/etc/shadow-games.env
-Environment=ROOT=$ROOT PORT=$PORT
-ExecStart=$(command -v node) /opt/shadow-games/games-host.mjs
-Restart=always
+Environment=ROOT=$ROOT PORT=$PORT TOKEN=${TOKEN:-}
+ExecStart=$(command -v node) /opt/shadow-games/static-server.mjs
 User=$(stat -c %U "$ROOT")
+Restart=always
 [Install]
 WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
-systemctl enable --now shadow-games >/dev/null
+systemctl enable shadow-games >/dev/null 2>&1
 systemctl restart shadow-games
+if command -v ufw >/dev/null && ufw status | grep -q active; then ufw allow "$PORT"/tcp >/dev/null; fi
 
-if command -v ufw >/dev/null && ufw status | grep -q active; then
-  ufw allow "$PORT"/tcp >/dev/null
-fi
-
-IP="$(curl -4fsS https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}')"
 sleep 1
-code="$(curl -s -o /dev/null -w '%{http_code}' -H "x-games-token: ${TOKEN:-}" "http://127.0.0.1:$PORT/" || true)"
+IP="$(curl -4fsS https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}')"
+code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/k12learning/" || true)"
 echo
-echo "Games box ready (local check: HTTP $code)."
-echo "Add this to the Shadow server's environment, then restart Shadow:"
+echo "Server A serving games on :$PORT (check: HTTP $code)."
+echo "On server B, from the Shadow folder, run:"
 echo
-echo "GAMES_UPSTREAM=http://$IP:$PORT/"
-[ -z "${TOKEN:-}" ] || echo "GAMES_TOKEN=$TOKEN"
+echo "  sudo bash scripts/game-assets/server-b.sh $IP"

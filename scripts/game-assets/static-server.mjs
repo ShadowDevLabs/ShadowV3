@@ -1,10 +1,11 @@
-// Serves Shadow's game files (the 3kh0 assets) over plain HTTP by IP, as a public mirror.
-// No dependencies. Shadow fetches through it with GAMES_UPSTREAM=http://<this box>:<PORT>/.
-// Optional TOKEN: when set, only requests carrying it (Shadow's GAMES_TOKEN) are served.
-//   ROOT=/srv/shadow-games PORT=8090 node games-host.mjs
+// Server A (old box): serves the game files over plain HTTP by IP so server B's mirror
+// (scripts/game-assets-mirror.mjs) can pull them. Folders without an index.html get a listing,
+// which the mirror's crawl follows to find every file. No dependencies.
+// Optional TOKEN: when set, only requests carrying it (x-games-token) are served.
+//   ROOT=/var/www/3kh0 PORT=8090 node static-server.mjs
 import { createServer } from "node:http";
 import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { extname, join, normalize, sep } from "node:path";
 import { timingSafeEqual } from "node:crypto";
 
@@ -40,9 +41,25 @@ createServer(async (req, res) => {
   let info;
   try {
     info = await stat(file);
-    if (info.isDirectory()) info = await stat((file = join(file, "index.html")));
   } catch {
     return res.writeHead(404).end();
+  }
+  if (info.isDirectory()) {
+    if (!path.endsWith("/")) return res.writeHead(301, { Location: encodeURI(path) + "/" }).end();
+    try {
+      info = await stat((file = join(file, "index.html")));
+    } catch {
+      // No index.html: list the folder (what the mirror's crawl reads).
+      const entries = await readdir(join(ROOT, path), { withFileTypes: true }).catch(() => null);
+      if (!entries) return res.writeHead(404).end();
+      const esc = (t) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+      const links = entries
+        .filter((e) => !e.name.startsWith("."))
+        .map((e) => { const name = e.name + (e.isDirectory() ? "/" : ""); return `<a href="${esc(encodeURIComponent(e.name) + (e.isDirectory() ? "/" : ""))}">${esc(name)}</a>`; })
+        .join("\n");
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Access-Control-Allow-Origin": "*" });
+      return res.end(req.method === "HEAD" ? undefined : `<!doctype html><pre>\n${links}\n</pre>`);
+    }
   }
   const etag = `"${info.size.toString(16)}-${Math.floor(info.mtimeMs).toString(16)}"`;
   const headers = {
