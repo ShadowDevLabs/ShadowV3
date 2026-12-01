@@ -1,5 +1,6 @@
 import { RobloxBridge, wasmJoinId } from "/assets/js/roblox.js";
 import { directFetch } from "/assets/js/direct-cdn.js";
+import { guardWebRtc, watchResources, noteLeak, leaks } from "/assets/js/privacy-guard.js";
 import { installWebTransport, wtWorkerPreamble } from "/assets/js/webtransport-shim.js";
 import { hookRobloxSite, fixPlayLaunch } from "/assets/js/roblox-site.js";
 import { nativeJoinFor, robloxRequest } from "/assets/js/roblox-join.js";
@@ -321,6 +322,8 @@ class Tab {
       this.siteSettings.ready,
     ]);
     this.robloxDesktopJoin = (await this.settings.get("roblox-desktop-join")) === true;
+    this.webRtcGuard = (await this.settings.get("webrtc-guard")) !== false;
+    this.debugLeaks = (await this.settings.get("debug-leaks")) === true;
     this.probeH3Relay();
     this.userAgent = userAgent || null;
     this.panicKey = panicKey || null;
@@ -488,7 +491,12 @@ class Tab {
       new ShadowPlugin({
         onDocument: (ctx) => this.onDocument(tab, ctx),
         getUserAgent: () => this.siteSettings.userAgentFor(this.hostFor(tab)) ?? this.userAgent,
-        directFetch, // big public CDN files straight from the browser when it can reach them (direct-cdn.js)
+        // big public CDN files straight from the browser when it can reach them (direct-cdn.js)
+        directFetch: async (url, method, headers) => {
+          const response = await directFetch(url, method, headers);
+          if (response && this.debugLeaks) noteLeak("direct CDN (Shadow)", url, `${method} ${response.status}`);
+          return response;
+        },
         onNavigationResponse: (info) => this.onNavigationResponse(tab, info),
         onResponse: (info) => this.onProxyResponse(tab, info),
         // Desktop join (opt-in): Roblox games not enabled for web. Off, every request goes as usual.
@@ -1185,6 +1193,23 @@ class Tab {
         console.warn("[shadow] text masking failed", e);
       }
     }
+
+    // WebRTC can't reveal the user's own public address to the page (privacy-guard.js).
+    const page = (() => {
+      try {
+        return this.currentUrl(tab) || "";
+      } catch {
+        return "";
+      }
+    })();
+    if (this.webRtcGuard) {
+      try {
+        guardWebRtc(win, client, { debug: this.debugLeaks, page });
+      } catch (e) {
+        console.warn("[shadow] WebRTC guard failed", e);
+      }
+    }
+    if (this.debugLeaks) watchResources(win, client, page);
 
     // roblox.com: Play starts the game in Shadow's player instead of asking for the desktop app.
     if (isTopLevel) {
@@ -2012,6 +2037,12 @@ class Tab {
     } catch {}
   }
 
+  /** Console: everything the leak debug saw (tabs.debugLeaks = true, then reload the tab). */
+  leakReport() {
+    console.table(leaks);
+    return leaks;
+  }
+
   openFind() {
     openFind(this);
   }
@@ -2029,6 +2060,12 @@ class Tab {
       }
       case "mask-text": // pages loaded from now on
         this.maskText = (await this.settings.get(key)) !== false;
+        break;
+      case "webrtc-guard":
+        this.webRtcGuard = (await this.settings.get(key)) !== false;
+        break;
+      case "debug-leaks":
+        this.debugLeaks = (await this.settings.get(key)) === true;
         break;
       case "roblox-desktop-join":
         this.robloxDesktopJoin = (await this.settings.get(key)) === true;

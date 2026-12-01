@@ -9,6 +9,11 @@
 // Used by ShadowPlugin's fetch hook (src/client/proxy-entry.js) through tabs.js.
 
 const DIRECT_HOSTS = [/(^|\.)rbxcdn\.com$/i];
+// roblox.com's own page scripts, styles and images come through the proxy like the page itself:
+// loading them from the user's network while the page comes from Shadow's tells Roblox's bot
+// checks the session spans two networks. Only the engine's big downloads go direct.
+const PROXIED_HOSTS = /^(js|css|static|images|apis|tr|t\d|thumbnails)\.rbxcdn\.com$/i;
+const PROXIED_PATHS = /\.(m?js|css|png|jpe?g|gif|webp|svg|ico|woff2?|json)(\?|$)/i;
 const HEADERS_TIMEOUT = 5000;
 // Headers worth passing on. No cookies or auth: these are public files, fetched credential-free.
 const FORWARD = new Set(["range", "if-range", "if-none-match", "if-modified-since", "accept", "accept-language"]);
@@ -20,7 +25,8 @@ const blocked = new Set();
 export function directCandidate(url) {
   try {
     const { protocol, hostname } = new URL(url);
-    return protocol === "https:" && !blocked.has(hostname) && DIRECT_HOSTS.some((re) => re.test(hostname));
+    const { pathname } = new URL(url);
+    return protocol === "https:" && !blocked.has(hostname) && DIRECT_HOSTS.some((re) => re.test(hostname)) && !PROXIED_HOSTS.test(hostname) && !PROXIED_PATHS.test(pathname);
   } catch {
     return false;
   }
