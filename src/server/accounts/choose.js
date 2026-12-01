@@ -25,8 +25,9 @@ import { probe } from "./probe.js";
     frame = document.createElement("iframe");
     frame.title = "My Account";
     frame.referrerPolicy = "origin";
+    if (site === primary) frame.allow = "storage-access " + primary;
     frame.src =
-      site + "/?" + new URLSearchParams({ mirror: location.origin, tab: "1" });
+      site + "/?" + new URLSearchParams({ mirror: location.origin, tab: "1", central: site === primary ? "1" : "0" });
     document.body.append(frame);
     timer = setTimeout(
       () => (site === primary ? mount(fallback) : unavailable()),
