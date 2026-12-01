@@ -410,7 +410,7 @@ function referenceSite(seed, shell, reserved) {
     text = text.replace(runtimeName, rename).replaceAll("scramtag", scramtag);
     text = text.replaceAll("scramjet-attr", attrPrefix).replaceAll("scramjet-injected", injectedAttr);
     // Only this server's own Wisp endpoint: custom Wisp servers keep /wisp/.
-    return text.replaceAll("${location.host}/wisp/", `\${location.host}${wispPath}`);
+    return text.replaceAll("${location.host}/g4n8q2x/", `\${location.host}${wispPath}`);
   };
   for (const [path, text] of sources) sources.set(path, moveRuntime(text));
   const { render, assetPath } = buildUiRewrite(sources, seed, new Set([...reserved, runtimeDir, config.prefix.slice(1, -1)]), shell.names);
@@ -530,7 +530,7 @@ function compileShell(shell) {
     for (const url of runtime.keys()) text = text.replaceAll(url, slot(`m${url}`));
     text = text.replace(runtimeName, (name) => (runtimeNames.add(name), slot(`n${name}`))).replaceAll("scramtag", slot("!t"));
     text = text.replaceAll("scramjet-attr", slot("!ap")).replaceAll("scramjet-injected", slot("!ia"));
-    return text.replaceAll("${location.host}/wisp/", `\${location.host}${slot("!w")}`);
+    return text.replaceAll("${location.host}/g4n8q2x/", `\${location.host}${slot("!w")}`);
   };
   const render = (path, text) => rewriteUiText(path, text, (n) => (renamable.has(n) ? slot(`d${n}`) : n), null).replace(assetReference, (original, quote, reference) => {
     const url = new URL(reference, new URL(path, "http://shadow.invalid"));
@@ -756,8 +756,7 @@ export function installObfuscation(app, { publicPath, runtime = new Map() }) {
 
   app.get("/v1/api/config", (req, res) => {
     res.set("Cache-Control", "no-store");
-    const config = enabled ? site(req.hostname).config : {};
-    res.json(process.env.SHADOW_FINALWISP === "1" ? { ...config, finalwisp: true } : config);
+    res.json(enabled ? site(req.hostname).config : {});
   });
   if (!enabled) return;
   site(); // build the default site at startup, so a broken source fails now and not on a request

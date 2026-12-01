@@ -86,7 +86,7 @@ async function wispURLOption() {
   } else {
     customWispURL.style.display = 'none';
     setWispUrlBtn.style.display = 'none';
-    await window.settings.set("server", `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/wisp/`);
+    await window.settings.set("server", `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/g4n8q2x/`);
     top.tabs.setTransport();
   }
 }

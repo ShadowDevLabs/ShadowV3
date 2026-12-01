@@ -31,7 +31,7 @@ export async function checkWispUrl(url) {
         return url
     }
 
-    return `wss://${location.host}/wisp/`
+    return `wss://${location.host}/g4n8q2x/`
 }
 
 export async function checkWispServer(url) {
