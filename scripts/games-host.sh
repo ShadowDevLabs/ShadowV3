@@ -1,27 +1,22 @@
 #!/usr/bin/env bash
-# Sets up a games box for Shadow: clones the game files and serves them over HTTP on PORT (8090)
-# as a public mirror, as a systemd service. Run as root on the box that will hold the games:
-#   bash games-host.sh
-# Re-run any time to update the games (git pull) and the server. TOKEN=... restricts it to Shadow.
+# Serves Shadow's game files from a folder already on this box over HTTP on PORT (8090), as a
+# public mirror, as a systemd service. Run as root, pointing ROOT at the games folder:
+#   ROOT=/path/to/games bash games-host.sh
+# Re-run to change settings. TOKEN=... restricts it to Shadow.
 set -euo pipefail
 PORT="${PORT:-8090}"
 ROOT="${ROOT:-/srv/shadow-games}"
-REPO="${REPO:-https://github.com/Nailington/3kh0-assets.git}"
 [ "$(id -u)" = 0 ] || { echo "Run as root (sudo bash games-host.sh)"; exit 1; }
 
 export DEBIAN_FRONTEND=noninteractive
-command -v git >/dev/null || { apt-get update -qq && apt-get install -y -qq git; }
 if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 18 ]; then
   apt-get update -qq && apt-get install -y -qq curl ca-certificates
   curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
   apt-get install -y -qq nodejs
 fi
 
-if [ -d "$ROOT/.git" ]; then
-  echo "Updating games in $ROOT"; git -C "$ROOT" pull --ff-only --depth 1 || git -C "$ROOT" pull --ff-only
-else
-  echo "Downloading games into $ROOT (large, takes a while)"; git clone --depth 1 "$REPO" "$ROOT"
-fi
+[ -d "$ROOT" ] || { echo "No games folder at $ROOT. Run with ROOT=/path/to/games"; exit 1; }
+ROOT="$(cd "$ROOT" && pwd)"
 
 mkdir -p /opt/shadow-games
 cat > /opt/shadow-games/games-host.mjs <<'SHADOW_GAMES_SERVER'
@@ -115,7 +110,7 @@ EnvironmentFile=/etc/shadow-games.env
 Environment=ROOT=$ROOT PORT=$PORT
 ExecStart=$(command -v node) /opt/shadow-games/games-host.mjs
 Restart=always
-DynamicUser=yes
+User=$(stat -c %U "$ROOT")
 [Install]
 WantedBy=multi-user.target
 UNIT
