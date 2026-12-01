@@ -256,8 +256,8 @@ export function accounts(
         "Use a 3–32 character username with letters, numbers or underscores and a password up to 1024 bytes.",
       );
     const registering = req.path === "/register";
-    if (registering && [...password].length < 15)
-      fail(400, "Use a password of at least 15 characters.");
+    if (registering && [...password].length < 8)
+      fail(400, "Use a password of at least 8 characters.");
     limit("ip:" + req.ip, 30);
     limit("name:" + name.toLowerCase(), 15);
     if (hashing >= 2) fail(429, "Sign-in is busy. Try again shortly.");
