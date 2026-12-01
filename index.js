@@ -662,7 +662,7 @@ server.once("listening", () => {
 server.on("upgrade", (req, socket, head) => {
   if (accountService?.isLoginHost(req.headers.host)) return socket.end();
   // The Host header without its port (also for [ipv6]:port).
-  const wispPath = obfuscation?.wispPath(req.headers.host?.replace(/:\d+$/, "")) ?? "/wisp/";
+  const wispPath = obfuscation?.wispPath(req.headers.host?.replace(/:\d+$/, "")) ?? "/g4n8q2x/";
   const path = req.url.split("?")[0];
   if (path.endsWith(wispPath + "wt")) relayWebTransport(req, socket, head);
   else if (req.url.endsWith(wispPath)) wisp.routeRequest(req, socket, head);

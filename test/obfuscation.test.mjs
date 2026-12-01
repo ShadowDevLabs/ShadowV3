@@ -145,7 +145,7 @@ test("the proxy runtime moves to seeded paths, references follow, and it still l
     assert.ok(!/["'`]\/(?:scramjet|controller|epoxy)\//.test(body), "no well-known runtime path is left");
   }
   assert.match(wispPath(), /^\/[a-z0-9]{7}\/$/);
-  assert.ok(tabs.includes(`\${location.host}${wispPath()}`) && !tabs.includes("${location.host}/wisp/"));
+  assert.ok(tabs.includes(`\${location.host}${wispPath()}`) && !tabs.includes("${location.host}/g4n8q2x/"));
 
   const moved = (body) => [...body.matchAll(/["'`](\/[a-z0-9]{5}\/[a-z0-9]{10}\.(?:js|wasm))["'`]/g)].map((m) => m[1]);
   const api = [...new Set(moved(tabs))].map((path) => page(path)).find((body) => body?.includes("injectPath:"));
