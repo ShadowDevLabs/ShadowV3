@@ -226,6 +226,45 @@ async function joinRequest(client, url, init) {
   return answer(res, res.status === 200 ? prepareJoin(text) : text);
 }
 
+/** Whether Roblox refused this place for web play recently (in this browser). */
+export const notMadeForWeb = (place) => Date.now() - (desktopPlaces.get(String(place)) ?? 0) < PLACES_KEEP;
+
+/** Whether a request is the engine's game join. */
+export const isJoinRequest = (url, init) => {
+  try {
+    const u = new URL(String(url));
+    return u.hostname === "gamejoin.roblox.com" && JOIN.test(u.pathname) && (init?.method ?? "GET").toUpperCase() === "POST";
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Desktop join off: sends the engine's join exactly as it is and hands back Roblox's answer
+ * unchanged. If Roblox refused the place for web (status 12, which the player shows as an error), it
+ * remembers the place and calls `onRefused(placeId)` so the shell can offer to turn desktop join on.
+ */
+export async function watchWebJoin(client, url, init, onRefused) {
+  const sent = init.body == null ? "" : await new Response(init.body).text();
+  const res = await client.fetch(new URL(String(url)), { ...init, body: sent });
+  const text = await res.text();
+  let status, place = "";
+  try {
+    ({ status } = JSON.parse(text));
+  } catch {}
+  try {
+    place = String(JSON.parse(sent).placeId ?? "");
+  } catch {}
+  if (res.status === 200 && status === 12) {
+    console.info(`[desktop join] off; place ${place}: web join refused (status 12)`);
+    rememberDesktopPlace(place);
+    try {
+      onRefused(place);
+    } catch {}
+  }
+  return answer(res, text);
+}
+
 /**
  * For ShadowPlugin's fetch hook. Resolves with a Response for the requests desktop join changes
  * (the join itself, client settings), or null to let the request go as usual.

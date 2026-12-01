@@ -3,75 +3,111 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Shadow accounts</title>
+    <title>My Account</title>
     <link rel="stylesheet" href="/themes.css" />
     <link rel="stylesheet" href="/account.css" />
     <script type="module" src="/account.js"></script>
   </head>
   <body>
+    <div class="aurora" aria-hidden="true"><span></span><span></span></div>
     <main id="main">
-      <header class="brand">
-        <img src="/brand.png" alt="" /><span>Shadow</span
-        ><span class="brand-section">Accounts</span>
-      </header>
       <div class="stage">
-        <div class="panel">
-          <h1 id="title">Welcome back</h1>
-          <p role="status" id="message" aria-live="polite"></p>
-          <form id="credentials">
-            <label
-              >Username<input
-                id="name"
-                autocomplete="username"
-                required
-                pattern="[A-Za-z0-9_]{3,32}"
-                maxlength="32"
-            /></label>
-            <label
-              >Password<input
-                type="password"
-                id="password"
-                autocomplete="current-password"
-                required
-            /></label>
-            <button id="submit">Sign in</button
-            ><button type="button" id="mode">Create an account</button>
-          </form>
-          <section id="member" hidden>
-            <p id="mirror"></p>
-            <section class="group">
-              <h2>Your access</h2>
-              <div id="benefit"></div>
+        <div class="card">
+          <div class="panel">
+            <header class="hero">
+              <div class="avatar" id="avatar" aria-hidden="true">
+                <img src="/brand.png" alt="" />
+              </div>
+              <div class="hero-text">
+                <p class="eyebrow">Shadow · My Account</p>
+                <h1 id="title">Welcome back</h1>
+                <p class="sub" id="subtitle">
+                  Sign in to sync your perks across every mirror.
+                </p>
+              </div>
+            </header>
+            <p role="status" id="message" aria-live="polite"></p>
+
+            <form id="credentials">
+              <label class="field">
+                <span>Username</span>
+                <input
+                  id="name"
+                  autocomplete="username"
+                  required
+                  pattern="[A-Za-z0-9_]{3,32}"
+                  maxlength="32"
+                />
+              </label>
+              <label class="field">
+                <span>Password</span>
+                <input
+                  type="password"
+                  id="password"
+                  autocomplete="current-password"
+                  required
+                />
+              </label>
+              <button id="submit" class="primary">Sign in</button>
+              <button type="button" id="mode" class="quiet">
+                Create an account
+              </button>
+            </form>
+
+            <section id="member" hidden>
+              <p id="mirror" class="mirror"></p>
+              <section class="block">
+                <h2>Your perks</h2>
+                <div id="benefit" class="perks"></div>
+              </section>
+              <section class="block discord">
+                <div class="discord-mark" aria-hidden="true">
+                  <svg viewBox="0 0 24 24">
+                    <path
+                      d="M10 14a4 4 0 0 0 5.700 0l3-3a4 4 0 0 0-5.700-5.700l-1 1"
+                    />
+                    <path
+                      d="M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1"
+                    />
+                  </svg>
+                </div>
+                <div class="discord-text">
+                  <strong>Discord</strong>
+                  <span id="discord-status"></span>
+                </div>
+                <button id="link" class="pill">Link</button>
+                <button id="unlink" class="pill quiet" hidden>Unlink</button>
+              </section>
+              <button id="continue" class="primary" hidden>
+                Continue to Shadow
+              </button>
+              <button
+                id="adminToggle"
+                class="admin-toggle"
+                aria-controls="admin"
+                aria-expanded="false"
+                hidden
+              >
+                <svg class="lead" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M12 3l7 3v5c0 4.500-3 8.300-7 10-4-1.700-7-5.500-7-10V6l7-3Z"
+                  />
+                  <path d="M9 12l2 2 4-4" />
+                </svg>
+                <span>Manage role perks</span>
+                <svg class="chev" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M6 3l5 5-5 5" />
+                </svg>
+              </button>
+              <button id="logout" class="quiet">Sign out on all mirrors</button>
             </section>
-            <section class="group">
-              <h2>Discord</h2>
-              <p id="discord-status"></p>
-              <button id="link">Link Discord</button
-              ><button id="unlink" hidden>Unlink Discord</button>
-            </section>
-            <button id="continue" hidden>Continue to Shadow</button>
-            <button
-              id="adminToggle"
-              class="admin-toggle"
-              aria-controls="admin"
-              aria-expanded="false"
-              hidden
-            >
-              <span>Role permissions</span>
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M6 3l5 5-5 5" />
-              </svg>
-            </button>
-            <button id="logout">Sign out on all mirrors</button>
-          </section>
+          </div>
         </div>
-        <aside id="admin" class="admin" aria-label="Role permissions" inert>
+
+        <aside id="admin" class="admin" aria-label="Manage role perks" inert>
           <div class="panel admin-inner">
             <header class="admin-head">
-              <div>
-                <h2>Role permissions</h2>
-                <p id="guild"></p>
-              </div>
+              <h2>Role perks</h2>
               <button
                 type="button"
                 id="reloadRoles"
@@ -80,14 +116,14 @@
                 aria-label="Reload roles"
               >
                 <svg viewBox="0 0 16 16" aria-hidden="true">
-                  <path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3" />
+                  <path d="M13 8a5 5 0 1 1-1.600-3.700M13 2.500v3h-3" />
                 </svg></button
               ><button
                 type="button"
                 id="closeAdmin"
                 class="icon"
                 title="Close"
-                aria-label="Close role permissions"
+                aria-label="Close role perks"
               >
                 <svg viewBox="0 0 16 16" aria-hidden="true">
                   <path d="M4 4l8 8M12 4l-8 8" />
@@ -97,14 +133,13 @@
             <p class="admin-status" id="adminStatus" aria-live="polite"></p>
             <div id="editor" hidden>
               <div class="picker" id="picker">
-                <span class="field-label" id="roleLabel">Role</span>
                 <button
                   type="button"
                   id="rolePick"
                   class="role-pick"
                   aria-haspopup="listbox"
                   aria-expanded="false"
-                  aria-labelledby="roleLabel rolePick"
+                  aria-label="Role"
                 ></button>
                 <div class="role-pop" id="rolePop" hidden>
                   <input
@@ -115,21 +150,16 @@
                     aria-label="Search roles"
                     aria-controls="roleList"
                   />
-                  <ul
-                    id="roleList"
-                    role="listbox"
-                    aria-labelledby="roleLabel"
-                  ></ul>
+                  <ul id="roleList" role="listbox" aria-label="Roles"></ul>
                 </div>
               </div>
-              <fieldset class="features">
-                <legend>Features this role unlocks</legend>
-                <div id="features"></div>
-              </fieldset>
-              <div class="admin-actions">
-                <button type="button" id="discardRule" disabled>Discard</button
-                ><button type="button" id="saveRule" disabled>Save</button>
-              </div>
+              <div
+                id="features"
+                class="features"
+                role="group"
+                aria-label="Perks for this role"
+              ></div>
+              <p class="admin-foot">Changes save as you toggle.</p>
             </div>
           </div>
         </aside>

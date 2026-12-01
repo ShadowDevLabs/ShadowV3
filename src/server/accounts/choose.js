@@ -23,7 +23,7 @@ import { probe } from "./probe.js";
       return site === primary ? mount(fallback) : unavailable();
     activeOrigin = site;
     frame = document.createElement("iframe");
-    frame.title = "Shadow account";
+    frame.title = "My Account";
     frame.referrerPolicy = "origin";
     frame.src =
       site + "/?" + new URLSearchParams({ mirror: location.origin, tab: "1" });
@@ -121,7 +121,11 @@ import { probe } from "./probe.js";
         if (r.status !== 204)
           throw Error("Mirror sign-in expired. Reopen Accounts to reconnect.");
         notify("mirror-connected");
+        window.parent.shadowAccount?.refresh();
       }
+      // The account page changed something that can affect perks (roles, Discord link, sign-out).
+      if (e.data?.type === "account-changed")
+        window.parent.shadowAccount?.refresh();
     } catch (err) {
       notify("account-error", { message: err.message });
     }

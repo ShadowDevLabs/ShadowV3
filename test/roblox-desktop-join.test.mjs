@@ -187,3 +187,29 @@ test("desktop joins registered with the server are found by server name", async 
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(JSON.parse(sent[0]), { url: `https://${host}:56986/wt`, hashes: [], native: true });
 });
+
+test("desktop join off: a refused web join goes out untouched and offers desktop join once known", async () => {
+  const url = "https://gamejoin.roblox.com/v1/join-game";
+  const init = { method: "POST", headers: [["content-type", "application/json"]], body: JSON.stringify({ placeId: 4242 }) };
+  assert.equal(join_.isJoinRequest(url, init), true);
+  assert.equal(join_.isJoinRequest("https://gamejoin.roblox.com/v1/join-game", { method: "GET" }), false);
+  const sent = [];
+  const reply = (status) => ({
+    async fetch(u, i) {
+      sent.push(i.body);
+      return new Response(JSON.stringify({ status }), { status: 200 });
+    },
+  });
+  const refused = [];
+  let res = await join_.watchWebJoin(reply(2), url, init, (p) => refused.push(p));
+  assert.equal((await res.json()).status, 2);
+  assert.deepEqual(refused, []);
+  res = await join_.watchWebJoin(reply(6), url, init, (p) => refused.push(p)); // full: not a web refusal
+  assert.deepEqual(refused, []);
+  assert.equal(join_.notMadeForWeb("4242"), false);
+  res = await join_.watchWebJoin(reply(12), url, init, (p) => refused.push(p));
+  assert.equal((await res.json()).status, 12); // Roblox's answer is passed on as is
+  assert.deepEqual(refused, ["4242"]);
+  assert.equal(join_.notMadeForWeb(4242), true);
+  assert.deepEqual(sent.map((b) => JSON.parse(b).placeId), [4242, 4242, 4242]); // body unchanged
+});

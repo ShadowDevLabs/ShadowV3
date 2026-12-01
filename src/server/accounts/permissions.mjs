@@ -4,6 +4,7 @@ export const features = {
   roblox: "Roblox player",
   ai: "Shadow AI",
   video: "Invidious video",
+  aiPlus: "Higher AI limits",
 };
 export function permissionStore(db, premiumRoles) {
   db.exec("BEGIN IMMEDIATE");
@@ -32,7 +33,13 @@ export function permissionStore(db, premiumRoles) {
   for (const key of Object.keys(features))
     seed.run(
       key,
-      JSON.stringify(key === "noAds" ? ["boost", ...premiumRoles] : ["public"]),
+      JSON.stringify(
+        key === "noAds"
+          ? ["boost", ...premiumRoles]
+          : key === "aiPlus"
+            ? [] // a perk: nobody until an admin grants it
+            : ["public"],
+      ),
     );
   const all = db.prepare("SELECT * FROM access_rules");
   const update = db.prepare(

@@ -313,7 +313,10 @@ export function accounts(
     next();
   });
   auth.post("/status", async (req, res) =>
-    res.json(await member(req.login.uid)),
+    res.json({
+      ...(await member(req.login.uid)),
+      name: sql("SELECT name FROM users WHERE id=?").get(req.login.uid)?.name,
+    }),
   );
   const isAdmin = (req) =>
     discord &&
@@ -534,7 +537,7 @@ export function accounts(
       )
       .type("html")
       .send(
-        `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shadow account</title><link rel="stylesheet" href="${api}/wrap.css"></head><body data-primary="${primary}" data-fallback="${fallback(req.accountOrigin)}"><p role="status">Connecting to Shadow accounts…</p><script type="module" src="${api}/choose.js"></script></body></html>`,
+        `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>My Account</title><link rel="stylesheet" href="${api}/wrap.css"></head><body data-primary="${primary}" data-fallback="${fallback(req.accountOrigin)}"><p role="status">Connecting to Shadow accounts…</p><script type="module" src="${api}/choose.js"></script></body></html>`,
       );
   });
   shell.get("/wrap.css", (_req, res) =>
@@ -590,7 +593,11 @@ export function accounts(
   shell.get("/ads", async (req, res) => {
     const login = read(req.cookies[shellCookie], "mirror", req.accountOrigin);
     const status = login && (await member(login.uid));
-    res.json({ showAds: !(status?.permissions || guest()).noAds });
+    // `member` tells the shell it's worth re-checking (roles can change while Shadow is open).
+    res.json({
+      showAds: !(status?.permissions || guest()).noAds,
+      member: !!status,
+    });
   });
   shell.use((_req, res) => res.sendStatus(404));
   function errors(err, _req, res, _next) {

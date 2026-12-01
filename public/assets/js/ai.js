@@ -425,6 +425,10 @@ async function requestAssistantResponse(messages, model, retried = false) {
     csrfToken = await getCsrfToken();
     return requestAssistantResponse(messages, model, true);
   }
+  // Not allowed for this visitor (signed out, or no role with AI): point at My Account.
+  if (response.status === 403 && /requires a Shadow role/.test(data?.error ?? "")) {
+    throw new Error("Shadow AI needs a Shadow account with access. Sign in from My Account in the ⋮ menu, then try again.");
+  }
   if (!response.ok || typeof data?.message !== "string") {
     throw new Error(data?.error || `Shadow AI couldn't answer (${response.status}).`);
   }
