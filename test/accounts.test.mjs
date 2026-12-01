@@ -109,7 +109,7 @@ test(
     const api = "/v1/api/account";
     const user = {
       name: "test_member",
-      password: "a long and unique passphrase",
+      password: "eight888",
     };
     assert.equal((await hit(main, "/sw.js")).status, 403);
     assert.equal(
@@ -117,7 +117,7 @@ test(
       403,
     );
     assert.equal(
-      (await hit(main, "/register", { ...user, password: "short" })).status,
+      (await hit(main, "/register", { ...user, password: "seven77" })).status,
       400,
     );
     const registration = await hit(main, "/register", user);

@@ -174,7 +174,7 @@ el("mode").onclick = () => {
     : "Create an account";
   el("password").autocomplete = register ? "new-password" : "current-password";
   el("message").textContent = register
-    ? "Use at least 15 characters for your password."
+    ? "Use at least 8 characters for your password."
     : "";
 };
 el("credentials").onsubmit = (event) => {
