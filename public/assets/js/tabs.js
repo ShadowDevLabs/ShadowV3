@@ -106,6 +106,7 @@ const CLOSED_TABS_KEY = "shadow-closed-tabs";
 const MAX_TAB_HISTORY = 50;
 const wsScheme = location.protocol === "https:" ? "wss" : "ws";
 const defaultWisp = `${wsScheme}://${location.host}/wisp/`;
+let siteWisp = defaultWisp;
 
 // Proxied URLs look like /~/s/<controller id>/<frame id>/<encoded url>. The ids change on
 // every load, so saved tabs, history and bookmarks store the real URL instead.
@@ -146,7 +147,8 @@ function keyedCodec(key) {
 /** Takes this deployment's proxy prefix and codec from the server; keeps the built-in ones if it has none. */
 async function loadProxyConfig() {
   try {
-    const { prefix, codecKey } = await fetch("/v1/api/config", { cache: "no-store" }).then((r) => r.json());
+    const { prefix, codecKey, finalwisp } = await fetch("/v1/api/config", { cache: "no-store" }).then((r) => r.json());
+    siteWisp = finalwisp ? `${wsScheme}://${location.host}/_/wisp/` : defaultWisp;
     // Validated: the key is pasted into function source above.
     if (/^\/[a-z0-9]+\/$/.test(prefix ?? "")) proxyConfig.prefix = prefix;
     if (/^[0-7]{4,64}$/.test(codecKey ?? "")) proxyConfig.codec = keyedCodec(codecKey);
@@ -436,9 +438,8 @@ class Tab {
   /** Service worker -> transport -> Scramjet controller -> Sapphire (extensions). */
   async bootProxy() {
     const configReady = loadProxyConfig();
-    // The transport (a wasm module to fetch and compile) needs nothing below: start it now, so
-    // it overlaps loading Scramjet instead of waiting for it.
-    const transportReady = this.setTransport();
+    // Load the configured transport while Scramjet initializes.
+    const transportReady = configReady.then(() => this.setTransport());
     const controllerUrl = "/controller/controller.api.js";
     const bundleUrl = "/dist/shadow-proxy.js";
     // Fetch dependencies together while keeping execution in dependency order.
@@ -644,7 +645,7 @@ class Tab {
   // ---------------------------------------------------------------- transport
 
   async setTransport(url, transport) {
-    url = url ?? ((await this.settings.get("server")) || defaultWisp);
+    url = url ?? ((await this.settings.get("server")) || siteWisp);
     transport = transport ?? ((await this.settings.get("transport")) || "/epoxy/index.mjs");
     // The server may rewrite these paths per seed, so older saved values are matched by name.
     const transports = ["/epoxy/index.mjs", "/libcurl/index.mjs"];
@@ -652,9 +653,9 @@ class Tab {
     // A saved "default server" URL follows the page's scheme (wss on https, ws on http).
     try {
       const parsed = new URL(url);
-      if (parsed.host === location.host) url = defaultWisp;
+      if (parsed.host === location.host) url = siteWisp;
     } catch {
-      url = defaultWisp;
+      url = siteWisp;
     }
 
     const key = `${transport}|${url}`;

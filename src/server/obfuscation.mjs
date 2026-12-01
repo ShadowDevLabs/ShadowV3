@@ -243,7 +243,12 @@ function rewriteUiText(path, text, swap, keep) {
   if (path.endsWith(".html")) return rewriteHtml(text, swap, keep);
   if (path.endsWith(".json")) {
     // String values only: keys are property names, not anything put in the DOM.
-    if (keep) for (const m of text.matchAll(/"((?:[^"\\]|\\.)*)"(?!\s*:)/g)) keep.add(m[1].trim());
+    if (keep) {
+      // Consume keys too, so a key's closing quote cannot start a value match.
+      for (const match of text.matchAll(/("(?:[^"\\]|\\.)*")(\s*:)?/g)) {
+        if (!match[2]) keep.add(JSON.parse(match[1]).trim());
+      }
+    }
     return text;
   }
   return rewriteJs(text, swap, keep);
@@ -751,7 +756,8 @@ export function installObfuscation(app, { publicPath, runtime = new Map() }) {
 
   app.get("/v1/api/config", (req, res) => {
     res.set("Cache-Control", "no-store");
-    res.json(enabled ? site(req.hostname).config : {}); // {} = the page keeps its built-in codec
+    const config = enabled ? site(req.hostname).config : {};
+    res.json(process.env.SHADOW_FINALWISP === "1" ? { ...config, finalwisp: true } : config);
   });
   if (!enabled) return;
   site(); // build the default site at startup, so a broken source fails now and not on a request
