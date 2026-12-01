@@ -31,6 +31,7 @@ import { subresourceFallback } from "./src/server/subresource-fallback.mjs";
 import { Readable } from "node:stream";
 
 import dotenv from "dotenv";
+import { setDefaultResultOrder } from "node:dns";
 dotenv.config();
 
 const require = createRequire(import.meta.url);
@@ -618,6 +619,10 @@ wisp.options.port_blacklist = [25];
 // (Discord's QR login ticket, Roblox's HUMAN check) reject the second leg. SHADOW_DNS_ORDER=verbatim
 // or ipv6first to change it.
 wisp.options.dns_result_order = process.env.SHADOW_DNS_ORDER || "ipv4first";
+// wisp-js passes that as `order`, which Node's dns.lookup ignores, so egress followed the OS resolver
+// (often IPv6 first) and the page's traffic could leave on two address families: HUMAN's check on
+// Roblox's sign-in treats that as two networks. The process default is what every lookup uses.
+setDefaultResultOrder(process.env.SHADOW_DNS_ORDER || "ipv4first");
 // Local development only: lets the proxy reach localhost / LAN targets.
 if (process.env.WISP_ALLOW_PRIVATE === "1") {
   wisp.options.allow_loopback_ips = true;
