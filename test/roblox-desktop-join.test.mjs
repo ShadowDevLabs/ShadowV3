@@ -107,7 +107,8 @@ process.stdin.on("data", (c) => {
   return file;
 }
 
-test("the relay hands desktop-joined sessions to the bridge and translates its frames", async () => {
+// The stand-in is a #! script, which Windows can't run, so there the bridge reads as unavailable.
+test("the relay hands desktop-joined sessions to the bridge and translates its frames", { skip: process.platform === "win32" && "the stand-in bridge is a #! script" }, async () => {
   process.env.PYTHON = fakeBridge();
   const { createWebTransportRelay, T } = await import(`../src/server/webtransport-relay.mjs?native=${Date.now()}`);
   const relay = createWebTransportRelay({ allowPrivate: false });

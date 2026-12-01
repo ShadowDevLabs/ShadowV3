@@ -75,7 +75,8 @@ async function getGameMetaByUrl(targetUrl) {
   } catch {}
 
   if (!index || typeof index !== 'object') {
-    const data = await fetch('/books/learningcourses.json', { cache: 'force-cache' }).then(r => r.json());
+    const data = await fetch('/books/data', { cache: 'force-cache' })
+      .then(r => new Response(r.body.pipeThrough(new DecompressionStream('deflate-raw'))).json());
     index = buildGameIndex(data);
     try {
       sessionStorage.setItem(GAME_INDEX_CACHE_KEY, JSON.stringify({ v: GAME_INDEX_CACHE_VERSION, index }));
@@ -134,6 +135,8 @@ url = url && safeFrameUrl(url.replace(/\.html\.html$/i, '.html'));
 if (!url) {
   document.body.innerHTML = '<p style="color:#fff;padding:20px">No URL provided.</p>';
 } else {
+  // The game's own <title> is plain text a filter can read; the tab shows the name, ciphered.
+  gameFrame.addEventListener('load', () => { try { gameFrame.contentDocument.title = ''; } catch {} });
   gameFrame.src = url;
 
   const queryLabel = params.get('title') || '';

@@ -19,6 +19,7 @@ import { rateLimit } from "./src/server/ratelimit.js";
 import { AI_MODELS, aiClient, aiKeyPool, aiLimiter, checkAiMessages, hasImages } from "./src/server/ai.mjs";
 import { patchRuntime, PATCHES as RUNTIME_PATCHES } from "./src/server/runtime-patches.mjs";
 import { readFileSync } from "node:fs";
+import { deflateRawSync } from "node:zlib";
 import { installDev } from "./src/server/dev.mjs";
 import { createWebTransportRelay } from "./src/server/webtransport-relay.mjs";
 import { registerNativeJoin } from "./src/server/native-joins.mjs";
@@ -191,6 +192,12 @@ if (!obfuscation) {
   });
 }
 app.use("/privacy", express.static(publicPath + "/privacy.html"));
+// The game list as raw deflate with no Content-Encoding: traffic shows bytes, not hundreds of game
+// names. The page inflates it (DecompressionStream). Read once: a changed list needs a restart.
+const gameList = deflateRawSync(readFileSync(join(publicPath, "books", "learningcourses.json")));
+app.get("/books/data", (req, res) => {
+  res.set("Cache-Control", "public, max-age=0, must-revalidate, no-transform").type("application/octet-stream").send(gameList); // no-transform: already compressed
+});
 
 // Shadow's own files. Images and fonts are cached for a week. Everything else is revalidated,
 // because a long max-age would make the service worker's background refresh hide a deploy.

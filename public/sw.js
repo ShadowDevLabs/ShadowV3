@@ -72,7 +72,7 @@ const PRECACHE_ASSETS = [
   ].map((n) => `/assets/js/${n}.js`),
   "/assets/data/site-patches.json",
   "/books/script.js",
-  "/books/learningcourses.json",
+  "/books/data",
   "/home/script.js",
   "/manifest.webmanifest",
   "/favicon.ico",
