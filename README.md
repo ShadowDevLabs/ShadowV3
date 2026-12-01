@@ -106,7 +106,7 @@ DISCORD_CLIENT_ID=your_application_id
 DISCORD_CLIENT_SECRET=your_oauth_client_secret
 DISCORD_BOT_TOKEN=your_bot_token
 SHADOW_ADMIN_DISCORD_IDS=your_discord_user_id,second_admin_user_id
-SHUTTLEAI_API_KEY=your_provider_key_for_shadow_ai
+WAVEAI_KEYS=wave-key-one, wave-key-two
 CSRF_SECRET=your_persistent_random_secret
 ```
 
@@ -157,7 +157,7 @@ Open **Shadow Settings → Shadow account**, create or sign in to your account, 
 | --- | --- | --- |
 | No ads | Active server boosters and imported premium roles | Shadow's partner ad script |
 | Roblox player | Everyone | Shadow's Roblox launcher, player page, native join and Roblox relay sessions |
-| Shadow AI | Everyone | The AI page and the server endpoint that calls ShuttleAI |
+| Shadow AI | Everyone | The AI page and the server endpoint that calls WaveAI |
 | Invidious video | Everyone | Shadow's built-in video service under `/in/` |
 
 To make AI premium-only, select **Shadow AI**, clear **Everyone (including guests)**, check your Premium role, and save. To also allow boosters, check **Active server boosters**. Any checked group grants access. Clearing every group disables the feature for everyone, including admins. An admin can always reopen the panel to change the rule. Roblox permissions apply to Shadow's integrated player and relay. General web browsing is a separate feature.

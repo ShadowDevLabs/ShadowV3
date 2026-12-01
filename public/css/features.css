@@ -1086,6 +1086,17 @@ body.offline #header::after {
   cursor: pointer;
 }
 
+/* Ellipsis applies to the text, not the flex box, so a narrow window shows "…" instead of a clipped word. */
+.bookmarks-empty {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.bookmarks-empty span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .bookmarks-empty:hover {
   background: var(--surface-hover);
   color: var(--text);

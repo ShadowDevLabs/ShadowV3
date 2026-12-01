@@ -5,171 +5,152 @@ import { confirmRemoval } from "/assets/js/ui.js";
 const textarea = document.querySelector(".input-container textarea");
 const sendBtn = document.querySelector(".send-btn");
 const messagesContainer = document.querySelector(".messages");
+const thread = document.querySelector(".thread");
 const modelSelector = document.getElementById("model-selector");
+const modelBtn = document.getElementById("model-btn");
+const modelList = document.getElementById("model-list");
 const screenShareBtn = document.getElementById("screen-share-btn");
-const screenShareStatus = document.getElementById("screen-share-status");
+const composerHint = document.getElementById("screen-share-status");
+const quota = document.getElementById("quota");
 const chatList = document.getElementById("chat-list");
 const newChatBtn = document.getElementById("new-chat-btn");
+const chatSearch = document.getElementById("chat-search");
 
 const USER = "user";
 const ASSISTANT = "assistant";
 const STORAGE_KEY = "shadow-ai-sessions-v1";
+const MODEL_KEY = "shadow-ai-model";
 const CONTEXT_LIMIT = 12;
+const CONTEXT_CHARS = 32_000; // under the server's 40k, so a long chat drops its oldest turns instead of failing
+
+const ICONS = {
+  chat: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>',
+  check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>',
+  retry: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg>',
+  send: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
+  chevron: '<svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
+  tick: '<svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>',
+  close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+};
 
 let csrfToken = null;
 let sessions = [];
 let activeSessionId = null;
+let pendingSessionId = null; // the chat waiting on an answer; one at a time
+let lastError = null; // { sessionId, message }: shown under that chat, never saved
 
 let screenStream = null;
 let screenVideoTrack = null;
 let captureVideo = null;
 
 let assistantSession = null;
-const assistantState = {
-  isAsking: false,
-  output: "",
-  error: "",
-};
+const assistantState = { isAsking: false, output: "", error: "" };
 
-function createId() {
-  if (
-    typeof crypto !== "undefined" &&
-    typeof crypto.randomUUID === "function"
-  ) {
-    return crypto.randomUUID();
-  }
-  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
+/* ---- chats ---- */
 
-function createSession(title = "New chat") {
-  return {
-    id: createId(),
-    title,
-    messages: [],
-    updatedAt: Date.now(),
-  };
+function createSession() {
+  return { id: crypto.randomUUID(), title: "New chat", messages: [], updatedAt: Date.now() };
 }
 
 function loadSessions() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
+    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item) =>
-        item && typeof item.id === "string" && Array.isArray(item.messages),
-    );
+    return parsed
+      .filter((s) => s && typeof s.id === "string" && Array.isArray(s.messages))
+      .map((s) => ({
+        ...s,
+        // Older versions saved failed requests as "Error: ..." replies, which then went back to the model.
+        messages: s.messages.filter((m) => typeof m?.content === "string" && !(m.role === ASSISTANT && m.content.startsWith("Error: "))),
+      }));
   } catch {
     return [];
   }
 }
 
 function persistSessions() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
+  } catch {} // full or blocked storage: the chat still works for this visit
 }
 
-function getActiveSession() {
-  return sessions.find((session) => session.id === activeSessionId) || null;
-}
-
-function getSessionById(sessionId) {
-  return sessions.find((session) => session.id === sessionId) || null;
-}
-
-function getNewestSessionId() {
-  if (sessions.length === 0) return null;
-  return [...sessions].sort(
-    (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0),
-  )[0].id;
-}
+const getSessionById = (id) => sessions.find((s) => s.id === id) || null;
+const getActiveSession = () => getSessionById(activeSessionId);
+const newestFirst = () => [...sessions].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 
 function compactTitle(input) {
-  const text = String(input || "")
-    .replace(/\s+/g, " ")
-    .trim();
+  const text = String(input || "").replace(/\s+/g, " ").trim();
   if (!text) return "New chat";
-  return text.length <= 28 ? text : `${text.slice(0, 28)}...`;
+  return text.length <= 40 ? text : `${text.slice(0, 40)}…`;
 }
 
-function formatDate(value) {
-  try {
-    return new Date(value).toLocaleString([], {
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    });
-  } catch {
-    return "";
-  }
+/** "Today", "Yesterday", "Previous 7 days" or "Older", by the day a chat last changed. */
+function chatGroup(updatedAt) {
+  const startOfToday = new Date().setHours(0, 0, 0, 0);
+  const day = 86_400_000;
+  if (updatedAt >= startOfToday) return "Today";
+  if (updatedAt >= startOfToday - day) return "Yesterday";
+  if (updatedAt >= startOfToday - 7 * day) return "Previous 7 days";
+  return "Older";
+}
+
+function chatItem(session) {
+  const chatTitle = compactTitle(session.title);
+  const item = document.createElement("div");
+  item.className = "chat-item" + (session.id === activeSessionId ? " active" : "");
+  item.innerHTML = ICONS.chat;
+  item.addEventListener("click", () => switchSession(session.id));
+
+  const title = document.createElement("button");
+  title.type = "button";
+  title.className = "chat-item-title";
+  title.textContent = chatTitle;
+  if (session.id === activeSessionId) title.setAttribute("aria-current", "true");
+
+  const del = document.createElement("button");
+  del.type = "button";
+  del.className = "chat-item-delete";
+  del.innerHTML = ICONS.trash;
+  del.setAttribute("aria-label", `Delete chat: ${chatTitle}`);
+  del.addEventListener("click", async (event) => {
+    event.stopPropagation();
+    if (await confirmRemoval("Delete chat?", `Remove “${chatTitle}” and its messages from this device?`, "Delete chat")) {
+      deleteSession(session.id);
+      newChatBtn.focus();
+    }
+  });
+
+  item.append(title, del);
+  return item;
 }
 
 function renderChatList() {
-  chatList.innerHTML = "";
-
-  const sorted = [...sessions].sort(
-    (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0),
+  const query = chatSearch.value.trim().toLowerCase();
+  const matches = newestFirst().filter(
+    (s) => !query || s.title.toLowerCase().includes(query) || s.messages.some((m) => m.content.toLowerCase().includes(query)),
   );
-  for (const session of sorted) {
-    const item = document.createElement("div");
-    item.className = "chat-item";
-    if (session.id === activeSessionId) item.classList.add("active");
-
-    const top = document.createElement("div");
-    top.className = "chat-item-top";
-
-    const title = document.createElement("p");
-    title.className = "chat-item-title";
-    const chatTitle = compactTitle(session.title);
-    title.textContent = chatTitle;
-
-    const del = document.createElement("button");
-    del.className = "chat-item-delete";
-    del.type = "button";
-    del.textContent = "×";
-    del.setAttribute("aria-label", `Delete chat: ${chatTitle}`);
-    del.addEventListener("click", async (event) => {
-      event.stopPropagation();
-      if (await confirmRemoval("Delete chat?", `Remove “${chatTitle}” and its messages from this device?`, "Delete chat")) {
-        deleteSession(session.id);
-        newChatBtn.focus();
-      }
-    });
-
-    top.appendChild(title);
-    top.appendChild(del);
-
-    const meta = document.createElement("div");
-    meta.className = "chat-item-meta";
-    meta.textContent = `${session.messages.length} msgs • ${formatDate(session.updatedAt)}`;
-
-    item.appendChild(top);
-    item.appendChild(meta);
-
-    item.addEventListener("click", () => {
-      switchSession(session.id);
-    });
-
-    chatList.appendChild(item);
+  const nodes = [];
+  let group = null;
+  for (const session of matches) {
+    const next = chatGroup(session.updatedAt || 0);
+    if (next !== group) {
+      group = next;
+      const heading = document.createElement("div");
+      heading.className = "chat-group";
+      heading.textContent = group;
+      nodes.push(heading);
+    }
+    nodes.push(chatItem(session));
   }
-}
-
-function renderMessages() {
-  const session = getActiveSession();
-  messagesContainer.innerHTML = "";
-  if (!session) {
-    return;
+  if (!matches.length) {
+    const none = document.createElement("p");
+    none.className = "none";
+    none.textContent = "No chats match.";
+    nodes.push(none);
   }
-
-  if (session.messages.length === 0) {
-    addMsg("**Hello, how may I help you?**", ASSISTANT);
-    return;
-  }
-
-  session.messages.forEach((message) => {
-    addMsg(message.content, message.role);
-  });
+  chatList.replaceChildren(...nodes);
 }
 
 function touchSession(session) {
@@ -178,55 +159,335 @@ function touchSession(session) {
   renderChatList();
 }
 
-function switchSession(sessionId) {
-  if (!sessions.some((session) => session.id === sessionId)) return;
-  activeSessionId = sessionId;
+function switchSession(id) {
+  if (!getSessionById(id) || id === activeSessionId) return;
+  activeSessionId = id;
   renderChatList();
   renderMessages();
+  updateComposer();
 }
 
 function createAndSwitchSession() {
-  const session = createSession();
-  sessions.push(session);
-  activeSessionId = session.id;
+  // An empty chat is already open: reuse it instead of piling up blank ones.
+  const empty = sessions.find((s) => s.messages.length === 0);
+  if (empty) {
+    switchSession(empty.id);
+  } else {
+    const session = createSession();
+    sessions.push(session);
+    persistSessions();
+    switchSession(session.id);
+  }
+  textarea.focus();
+}
+
+function deleteSession(id) {
+  sessions = sessions.filter((s) => s.id !== id);
+  if (lastError?.sessionId === id) lastError = null;
+  if (sessions.length === 0) sessions.push(createSession());
+  if (activeSessionId === id || !getActiveSession()) activeSessionId = newestFirst()[0].id;
   persistSessions();
   renderChatList();
   renderMessages();
+  updateComposer();
 }
 
-function deleteSession(sessionId) {
-  const next = sessions.filter((session) => session.id !== sessionId);
-  sessions = next;
+function addMessageToSession(role, content, sessionId) {
+  const session = getSessionById(sessionId);
+  if (!session) return;
+  session.messages.push({ role, content, createdAt: Date.now() });
+  if (role === USER && session.messages.filter((m) => m.role === USER).length === 1) session.title = compactTitle(content);
+  touchSession(session);
+}
 
-  if (sessions.length === 0) {
-    createAndSwitchSession();
-    return;
+/* ---- thread ---- */
+
+function messageElement({ role, content }, animate) {
+  const el = document.createElement("div");
+  el.className = `message ${role}` + (animate ? " appear" : "");
+  if (role === USER) {
+    el.textContent = content;
+    return el;
+  }
+  const body = document.createElement("div");
+  body.className = "body";
+  body.innerHTML = renderMarkdown(content);
+  const actions = document.createElement("div");
+  actions.className = "msg-actions";
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.className = "msg-btn";
+  copy.innerHTML = `${ICONS.copy}<span>Copy</span>`;
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(content);
+      copy.innerHTML = `${ICONS.check}<span>Copied</span>`;
+      setTimeout(() => (copy.innerHTML = `${ICONS.copy}<span>Copy</span>`), 1500);
+    } catch {}
+  });
+  actions.append(copy);
+  el.append(body, actions);
+  return el;
+}
+
+function errorElement(message, sessionId) {
+  const el = document.createElement("div");
+  el.className = "message error appear";
+  el.setAttribute("role", "alert");
+  const text = document.createElement("span");
+  text.textContent = message;
+  el.append(text);
+  const session = getSessionById(sessionId);
+  if (session?.messages.at(-1)?.role === USER) {
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "msg-btn";
+    retry.innerHTML = `${ICONS.retry}<span>Retry</span>`;
+    retry.addEventListener("click", () => void respond(sessionId));
+    el.append(retry);
+  }
+  return el;
+}
+
+function typingElement() {
+  const el = document.createElement("div");
+  el.className = "message assistant appear";
+  el.setAttribute("aria-label", "Shadow AI is typing");
+  el.innerHTML = '<div class="typing"><span></span><span></span><span></span></div>';
+  return el;
+}
+
+/** Draws the whole active chat. `animateLast` fades in only the newest message. */
+function renderMessages({ animateLast = false } = {}) {
+  const session = getActiveSession();
+  if (!session) return thread.replaceChildren();
+
+  if (session.messages.length === 0 && pendingSessionId !== session.id) {
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    empty.innerHTML = "<h1>How can I help?</h1><p>Ask anything, or share your screen and ask about what's on it.</p>";
+    return thread.replaceChildren(empty);
   }
 
-  if (activeSessionId === sessionId) {
-    activeSessionId = getNewestSessionId();
+  const last = session.messages.length - 1;
+  const nodes = session.messages.map((m, i) => messageElement(m, animateLast && i === last));
+  if (pendingSessionId === session.id) nodes.push(typingElement());
+  else if (lastError?.sessionId === session.id) nodes.push(errorElement(lastError.message, session.id));
+  thread.replaceChildren(...nodes);
+  messagesContainer.scrollTop = messagesContainer.scrollHeight;
+}
+
+/* ---- model picker: a styled listbox over the hidden <select> ---- */
+
+const modelOptions = () => [...modelSelector.options];
+const logoFor = (option) => `<img class="model-logo" src="/assets/imgs/icons/ai/${option.dataset.logo}.svg" alt="" />`;
+
+function renderModelButton() {
+  const option = modelSelector.selectedOptions[0];
+  modelBtn.innerHTML = `${logoFor(option)}<span class="name"></span>${ICONS.chevron}`;
+  modelBtn.querySelector(".name").textContent = option.text;
+  modelBtn.setAttribute("aria-label", `Model: ${option.text}`);
+}
+
+function setModel(value) {
+  if (!modelOptions().some((o) => o.value === value)) return;
+  modelSelector.value = value;
+  try {
+    localStorage.setItem(MODEL_KEY, value);
+  } catch {}
+  renderModelButton();
+  updateComposer();
+}
+
+function closeModelList(focusButton = true) {
+  if (modelList.hidden) return;
+  modelList.hidden = true;
+  modelBtn.setAttribute("aria-expanded", "false");
+  if (focusButton) modelBtn.focus();
+}
+
+function focusModelOption(index) {
+  const items = [...modelList.children];
+  const i = (index + items.length) % items.length;
+  items.forEach((item, n) => item.classList.toggle("focused", n === i));
+  modelList.setAttribute("aria-activedescendant", items[i].id);
+  modelList.dataset.focused = String(i);
+}
+
+function openModelList() {
+  modelList.replaceChildren(
+    ...modelOptions().map((option, i) => {
+      const item = document.createElement("li");
+      item.id = `model-option-${i}`;
+      item.className = "model-option";
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", String(option.selected));
+      item.innerHTML = `${logoFor(option)}<span class="text"><div class="title"></div><div class="note"></div></span>${ICONS.tick}`;
+      item.querySelector(".title").textContent = option.text;
+      item.querySelector(".note").textContent = option.dataset.note || "";
+      item.addEventListener("click", () => {
+        setModel(option.value);
+        closeModelList();
+      });
+      item.addEventListener("pointermove", () => focusModelOption(i));
+      return item;
+    }),
+  );
+  modelList.hidden = false;
+  modelBtn.setAttribute("aria-expanded", "true");
+  focusModelOption(modelSelector.selectedIndex);
+  modelList.focus();
+}
+
+function initModelPicker() {
+  renderModelButton();
+  modelBtn.addEventListener("click", () => (modelList.hidden ? openModelList() : closeModelList()));
+  modelBtn.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      openModelList();
+    }
+  });
+  modelList.addEventListener("keydown", (event) => {
+    const i = Number(modelList.dataset.focused || 0);
+    if (event.key === "ArrowDown") focusModelOption(i + 1);
+    else if (event.key === "ArrowUp") focusModelOption(i - 1);
+    else if (event.key === "Home") focusModelOption(0);
+    else if (event.key === "End") focusModelOption(-1);
+    else if (event.key === "Enter" || event.key === " ") {
+      setModel(modelOptions()[i].value);
+      closeModelList();
+    } else if (event.key === "Escape") closeModelList();
+    else if (event.key === "Tab") return closeModelList(false);
+    else return;
+    event.preventDefault();
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!event.target.closest(".model-pick")) closeModelList(false);
+  });
+}
+
+/* ---- composer ---- */
+
+const selectedIsVision = () => modelSelector.selectedOptions[0]?.hasAttribute("data-vision") ?? false;
+const visionModel = () => (selectedIsVision() ? modelSelector.value : modelSelector.querySelector("[data-vision]").value);
+
+function autosize() {
+  textarea.style.height = "auto";
+  textarea.style.height = `${textarea.scrollHeight}px`;
+}
+
+function updateComposer() {
+  sendBtn.disabled = !textarea.value.trim() || pendingSessionId !== null;
+  const sharing = Boolean(screenStream);
+  composerHint.classList.toggle("warn", sharing && !selectedIsVision());
+  composerHint.textContent = !sharing
+    ? "AI can make mistakes. Check important info."
+    : selectedIsVision()
+      ? "Your screen is attached to each message."
+      : "This model can't see your screen. Switch to Qwen or Kimi to include it.";
+}
+
+function showQuota(left) {
+  if (typeof left !== "number") return;
+  quota.hidden = false;
+  quota.textContent = `${left} message${left === 1 ? "" : "s"} left today`;
+  quota.classList.toggle("low", left <= 3);
+}
+
+/* ---- server ---- */
+
+async function getCsrfToken() {
+  try {
+    const response = await fetch("/csrf-token", { credentials: "include" });
+    return (await response.json()).csrfToken;
+  } catch {
+    return null;
   }
-
-  persistSessions();
-  renderChatList();
-  renderMessages();
 }
 
-function getThemeToken(name, fallback) {
-  const styles = getComputedStyle(document.documentElement);
-  const value = styles.getPropertyValue(name).trim();
-  return value || fallback;
+/** The answer text, or throws an Error whose message can be shown as is. */
+async function requestAssistantResponse(messages, model, retried = false) {
+  let response;
+  try {
+    response = await fetch("/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-csrf-token": csrfToken },
+      credentials: "include",
+      body: JSON.stringify({ messages, model }),
+    });
+  } catch {
+    throw new Error("Couldn't reach Shadow AI. Check your connection and try again.");
+  }
+  const data = await response.json().catch(() => null);
+  // The token cookie can expire or be cleared while the page stays open: fetch a fresh pair once.
+  if (response.status === 403 && data?.error === "Invalid CSRF token" && !retried) {
+    csrfToken = await getCsrfToken();
+    return requestAssistantResponse(messages, model, true);
+  }
+  if (!response.ok || typeof data?.message !== "string") {
+    throw new Error(data?.error || `Shadow AI couldn't answer (${response.status}).`);
+  }
+  showQuota(data.left);
+  return data.message;
 }
 
-function getAssistantTheme() {
-  return {
-    background: getThemeToken("--background", "#0f1117"),
-    surface: getThemeToken("--secondary", "#171a23"),
-    text: getThemeToken("--text", "#e9edf7"),
-    border: getThemeToken("--border", "#2d3342"),
-    accent: getThemeToken("--accent", "#4f79ff"),
-  };
+/** The chat's latest turns that fit the context budget, with a screenshot on the newest user
+ * message when sharing and the model can see. */
+async function buildOutboundMessages(sessionId) {
+  const session = getSessionById(sessionId);
+  if (!session) return [];
+  const context = [];
+  let chars = 0;
+  for (const m of session.messages.slice(-CONTEXT_LIMIT).reverse()) {
+    chars += m.content.length;
+    if (context.length && chars > CONTEXT_CHARS) break;
+    context.unshift({ role: m.role, content: m.content });
+  }
+  const latest = context.at(-1);
+  if (screenStream && selectedIsVision() && latest?.role === USER) {
+    latest.content = [
+      { type: "text", text: latest.content },
+      { type: "image_url", image_url: { url: await captureScreenFrameDataUrl() } },
+    ];
+  }
+  return context;
 }
+
+async function respond(sessionId) {
+  if (pendingSessionId) return;
+  pendingSessionId = sessionId;
+  lastError = null;
+  updateComposer();
+  if (activeSessionId === sessionId) renderMessages();
+  try {
+    const answer = await requestAssistantResponse(await buildOutboundMessages(sessionId), modelSelector.value);
+    pendingSessionId = null;
+    addMessageToSession(ASSISTANT, answer, sessionId);
+    if (activeSessionId === sessionId) renderMessages({ animateLast: true });
+  } catch (error) {
+    pendingSessionId = null;
+    lastError = { sessionId, message: error instanceof Error ? error.message : "Something went wrong." };
+    if (activeSessionId === sessionId) renderMessages();
+  } finally {
+    pendingSessionId = null;
+    updateComposer();
+  }
+}
+
+async function sendMsg() {
+  const message = textarea.value.trim();
+  const sessionId = activeSessionId;
+  if (!message || !sessionId || pendingSessionId) return;
+  lastError = null;
+  addMessageToSession(USER, message, sessionId);
+  textarea.value = "";
+  autosize();
+  renderMessages({ animateLast: true });
+  await respond(sessionId);
+}
+
+/* ---- screen sharing ---- */
 
 function ensureCaptureVideo() {
   if (captureVideo) return captureVideo;
@@ -237,223 +498,207 @@ function ensureCaptureVideo() {
   return captureVideo;
 }
 
+function updateShareUi() {
+  const sharing = Boolean(screenStream);
+  screenShareBtn.querySelector("span").textContent = sharing ? "Stop sharing" : "Share screen";
+  screenShareBtn.classList.toggle("active", sharing);
+  screenShareBtn.setAttribute("aria-pressed", String(sharing));
+  updateComposer();
+  renderAssistantWindow();
+}
+
+function stopScreenShare() {
+  screenStream?.getTracks().forEach((track) => track.stop());
+  screenStream = null;
+  screenVideoTrack = null;
+  if (captureVideo) captureVideo.srcObject = null;
+  updateShareUi();
+}
+
+async function startScreenShare() {
+  if (screenStream) return true;
+  try {
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: { cursor: "always" }, audio: false });
+    const track = stream.getVideoTracks()[0];
+    if (!track) throw new Error("No video track in screen stream");
+    track.addEventListener("ended", stopScreenShare);
+    const video = ensureCaptureVideo();
+    video.srcObject = stream;
+    await video.play().catch(() => undefined);
+    screenStream = stream;
+    screenVideoTrack = track;
+    // Sharing is pointless with a text-only model: move to the first one that can see.
+    const switched = !selectedIsVision();
+    if (switched) setModel(visionModel());
+    updateShareUi();
+    if (switched) composerHint.textContent = `Switched to ${modelSelector.selectedOptions[0].text} so it can see your screen.`;
+    return true;
+  } catch (error) {
+    stopScreenShare();
+    // Cancelling the browser's picker isn't an error worth showing.
+    if (error?.name !== "NotAllowedError" && error?.name !== "AbortError") {
+      composerHint.classList.add("warn");
+      composerHint.textContent = `Couldn't share your screen: ${error?.message || "unknown error"}`;
+    }
+    return false;
+  }
+}
+
+async function captureScreenFrameDataUrl() {
+  if (!screenStream) throw new Error("Screen sharing is not active.");
+  const video = ensureCaptureVideo();
+  if (!video.videoWidth || !video.videoHeight) {
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error("Timed out waiting for your screen.")), 1500);
+      video.addEventListener("loadeddata", () => (clearTimeout(timeout), resolve()), { once: true });
+    });
+  }
+  const scale = Math.min(1, 1280 / video.videoWidth);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+  canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Couldn't capture your screen.");
+  context.drawImage(video, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.82);
+}
+
+/* ---- screen assistant popup (Document Picture-in-Picture) ---- */
+
+const PIP_TOKENS = ["--background", "--primary", "--secondary", "--text", "--accent", "--accent-light", "--on-accent", "--hover-danger"];
+
+const PIP_CSS = `
+  :root {
+    --surface: color-mix(in srgb, var(--text) 5%, transparent);
+    --surface-hover: color-mix(in srgb, var(--text) 9%, transparent);
+    --line: color-mix(in srgb, var(--text) 10%, transparent);
+    --line-strong: color-mix(in srgb, var(--text) 18%, transparent);
+    --muted: color-mix(in srgb, var(--text) 62%, transparent);
+    --faint: color-mix(in srgb, var(--text) 40%, transparent);
+    --danger: var(--hover-danger, #f87171);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    overflow: hidden;
+    background: radial-gradient(120% 80% at 100% 0%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 60%), var(--background);
+    color: var(--text);
+    font: 13.5px/1.55 Poppins, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); }
+  .pip { height: 100%; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 14px; border-bottom: 1px solid var(--line); }
+  .status { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+  .on .dot { background: #22c55e; box-shadow: 0 0 0 3px color-mix(in srgb, #22c55e 25%, transparent); }
+  .spacer { flex: 1; }
+  .ghost { height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 999px; background: transparent; font-size: 12px; }
+  .ghost:hover, .icon:hover { background: var(--surface-hover); }
+  .icon { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted); }
+  .icon svg { width: 15px; height: 15px; }
+  .out { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px; overflow-wrap: anywhere; }
+  .out > :first-child { margin-top: 0; }
+  .out > :last-child { margin-bottom: 0; }
+  .placeholder { color: var(--faint); }
+  .error { color: var(--danger); }
+  .out pre { overflow-x: auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+  .out code { padding: 1px 4px; border-radius: 4px; background: var(--surface-hover); }
+  .out pre code { padding: 0; background: none; }
+  .out a { color: var(--accent-light); }
+  .typing { display: flex; gap: 5px; padding: 6px 0; }
+  .typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: blink 1.2s infinite ease-in-out both; }
+  .typing span:nth-child(2) { animation-delay: .15s; }
+  .typing span:nth-child(3) { animation-delay: .3s; }
+  @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+  form { display: flex; align-items: flex-end; gap: 8px; margin: 0 10px 10px; padding: 6px 6px 6px 12px; border: 1px solid var(--line-strong); border-radius: 18px; background: color-mix(in srgb, var(--primary) 55%, transparent); }
+  form:focus-within { border-color: color-mix(in srgb, var(--accent) 70%, transparent); }
+  textarea { flex: 1; align-self: center; max-height: 96px; padding: 4px 0; border: 0; background: transparent; color: var(--text); font: inherit; resize: none; outline: none; box-shadow: none; }
+  textarea::placeholder { color: var(--faint); }
+  textarea::-webkit-scrollbar, .out::-webkit-scrollbar { width: 8px; }
+  textarea::-webkit-scrollbar-track, .out::-webkit-scrollbar-track { background: transparent; }
+  textarea::-webkit-scrollbar-button, .out::-webkit-scrollbar-button { display: none; }
+  textarea::-webkit-scrollbar-thumb, .out::-webkit-scrollbar-thumb { background: var(--line-strong); border: 2px solid transparent; border-radius: 8px; background-clip: content-box; }
+  textarea::-webkit-scrollbar-thumb:hover, .out::-webkit-scrollbar-thumb:hover { background-color: var(--faint); }
+  .send { display: grid; place-items: center; flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent); }
+  .send:disabled { opacity: .35; cursor: default; }
+  .send svg { width: 16px; height: 16px; stroke-width: 2.4; }
+`;
+
 function getTopLevelSameOriginWindow() {
   try {
-    if (
-      window.top &&
-      window.top !== window &&
-      window.top.location.origin === window.location.origin
-    ) {
-      return window.top;
-    }
-  } catch {
-    return window;
-  }
+    if (window.top && window.top !== window && window.top.location.origin === window.location.origin) return window.top;
+  } catch {}
   return window;
 }
 
-function waitTwoFrames() {
-  return new Promise((resolve) => {
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-  });
-}
+const waitTwoFrames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
 function renderAssistantWindow() {
   if (!assistantSession || assistantSession.window.closed) {
     assistantSession = null;
     return;
   }
-
-  const theme = getAssistantTheme();
   const { window: win, elements } = assistantSession;
-  const output = assistantState.error || assistantState.output;
-  const hasOutput = Boolean(output);
+  const rootStyle = getComputedStyle(document.documentElement);
+  for (const name of PIP_TOKENS) {
+    const value = rootStyle.getPropertyValue(name).trim();
+    if (value) win.document.documentElement.style.setProperty(name, value);
+  }
 
-  win.document.documentElement.style.setProperty(
-    "--assistant-bg",
-    theme.background,
-  );
-  win.document.documentElement.style.setProperty(
-    "--assistant-surface",
-    theme.surface,
-  );
-  win.document.documentElement.style.setProperty(
-    "--assistant-text",
-    theme.text,
-  );
-  win.document.documentElement.style.setProperty(
-    "--assistant-border",
-    theme.border,
-  );
-  win.document.documentElement.style.setProperty(
-    "--assistant-accent",
-    theme.accent,
-  );
+  const sharing = Boolean(screenStream);
+  elements.header.classList.toggle("on", sharing);
+  elements.statusText.textContent = sharing ? "Watching your screen" : "Not sharing";
+  elements.shareBtn.textContent = sharing ? "Stop" : "Share screen";
+  elements.askBtn.disabled = assistantState.isAsking || !elements.input.value.trim();
 
-  elements.statusDot.style.background = screenStream ? "#22c55e" : "#ef4444";
-  elements.statusText.textContent = screenStream
-    ? "Screen sharing active"
-    : "Screen sharing inactive";
-  elements.shareBtn.textContent = screenStream
-    ? "Stop Sharing"
-    : "Share Screen";
-  elements.askBtn.disabled = assistantState.isAsking;
-  elements.askBtn.textContent = assistantState.isAsking ? "Thinking..." : "Ask";
-  elements.outputWrap.style.display = hasOutput ? "block" : "none";
-  elements.outputWrap.innerHTML = hasOutput ? renderMarkdown(output) : "";
+  const out = elements.outputWrap;
+  if (assistantState.isAsking) {
+    out.innerHTML = '<div class="typing" aria-label="Thinking"><span></span><span></span><span></span></div>';
+  } else if (assistantState.error) {
+    out.innerHTML = "";
+    const p = win.document.createElement("p");
+    p.className = "error";
+    p.textContent = assistantState.error;
+    out.append(p);
+  } else if (assistantState.output) {
+    out.innerHTML = renderMarkdown(assistantState.output);
+  } else {
+    out.innerHTML = `<p class="placeholder">${sharing ? "Ask anything about what's on your screen." : "Share your screen to ask about it."}</p>`;
+  }
 }
 
 function closeAssistantWindow() {
-  if (!assistantSession) return;
   try {
-    assistantSession.window.close();
+    assistantSession?.window.close();
   } catch {}
   assistantSession = null;
 }
 
-function ensureAssistantMarkup(doc) {
-  const existingRoot = doc.getElementById("sa-root");
-  if (existingRoot) {
-    return;
-  }
-
-  doc.title = "Shadow Screen Assistant";
-  doc.body.innerHTML = "";
-  doc.body.style.margin = "0";
-  doc.body.style.height = "100vh";
-  doc.body.style.background = "var(--assistant-bg)";
-  doc.body.style.color = "var(--assistant-text)";
-  doc.body.style.fontFamily = "Poppins, sans-serif";
-
-  let style = doc.getElementById("sa-style");
-  if (!style) {
-    style = doc.createElement("style");
-    style.id = "sa-style";
-    style.textContent = `
-      * { box-sizing: border-box; }
-      body { overflow: hidden; }
-      .root {
-        height: 100%;
-        display: grid;
-        grid-template-rows: auto auto auto 1fr;
-        gap: 8px;
-        padding: 10px;
-        background:
-          radial-gradient(120% 100% at 100% 0%, color-mix(in srgb, var(--assistant-accent) 12%, transparent) 0%, transparent 60%),
-          linear-gradient(160deg, color-mix(in srgb, var(--assistant-surface) 94%, black 6%), var(--assistant-bg));
-      }
-      .topbar {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        padding: 7px 10px;
-        border: 1px solid color-mix(in srgb, var(--assistant-border) 88%, white 12%);
-        border-radius: 11px;
-        background: color-mix(in srgb, var(--assistant-surface) 92%, transparent);
-      }
-      .brand {
-        font-size: 11px;
-        font-weight: 700;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        opacity: 0.88;
-      }
-      .status-chip {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        border: 1px solid var(--assistant-border);
-        border-radius: 999px;
-        padding: 3px 8px;
-        font-size: 11px;
-      }
-      .dot { width: 7px; height: 7px; border-radius: 999px; box-shadow: 0 0 10px currentColor; }
-      .status { opacity: 0.88; }
-      .prompt {
-        width: 100%;
-        min-height: 62px;
-        max-height: 130px;
-        resize: vertical;
-        border-radius: 12px;
-        border: 1px solid color-mix(in srgb, var(--assistant-border) 85%, white 15%);
-        background: color-mix(in srgb, var(--assistant-surface) 94%, black 6%);
-        color: var(--assistant-text);
-        padding: 10px 11px;
-        outline: none;
-        font-family: Poppins, sans-serif;
-        line-height: 1.4;
-      }
-      .prompt:focus { border-color: var(--assistant-accent); }
-      .actions { display: flex; align-items: center; gap: 8px; }
-      .btn {
-        height: 32px;
-        border-radius: 9px;
-        border: 1px solid var(--assistant-border);
-        background: color-mix(in srgb, var(--assistant-surface) 90%, black 10%);
-        color: var(--assistant-text);
-        padding: 0 11px;
-        cursor: pointer;
-        font-family: Poppins, sans-serif;
-        font-size: 12px;
-      }
-      .btn:hover { border-color: var(--assistant-accent); }
-      .btn:disabled { opacity: 0.6; cursor: not-allowed; }
-      .btn.ask {
-        background: linear-gradient(145deg, color-mix(in srgb, var(--assistant-accent) 85%, white 15%), var(--assistant-accent));
-        border-color: color-mix(in srgb, var(--assistant-accent) 70%, white 30%);
-        color: #fff;
-        font-weight: 600;
-      }
-      .spacer { flex: 1; }
-      .output {
-        display: none;
-        overflow: auto;
-        border-radius: 12px;
-        border: 1px solid color-mix(in srgb, var(--assistant-border) 86%, white 14%);
-        background: color-mix(in srgb, var(--assistant-surface) 93%, black 7%);
-        padding: 10px;
-        font-size: 13px;
-        line-height: 1.52;
-      }
-      .output p { margin: 0 0 8px; }
-      .output p:last-child { margin-bottom: 0; }
-      .output pre {
-        overflow-x: auto;
-        border: 1px solid var(--assistant-border);
-        border-radius: 8px;
-        padding: 8px;
-        background: color-mix(in srgb, var(--assistant-surface) 80%, black 20%);
-      }
-      .output code {
-        background: color-mix(in srgb, var(--assistant-surface) 80%, black 20%);
-        padding: 1px 4px;
-        border-radius: 4px;
-      }
-    `;
-    doc.head.appendChild(style);
-  }
-
-  const root = doc.createElement("div");
-  root.id = "sa-root";
-  root.className = "root";
-  root.innerHTML = `
-    <div class="topbar">
-      <span class="brand">Shadow Assistant</span>
-      <span class="status-chip">
-        <span class="dot" id="sa-dot"></span>
-        <span class="status" id="sa-status"></span>
-      </span>
-    </div>
-    <textarea class="prompt" id="sa-input" placeholder="Ask about your current screen..."></textarea>
-    <div class="actions">
-      <button class="btn" id="sa-share" type="button">Share Screen</button>
-      <button class="btn ask" id="sa-ask" type="button">Ask</button>
-      <span class="spacer"></span>
-      <button class="btn" id="sa-close" type="button">Close</button>
-    </div>
-    <div class="output" id="sa-output"></div>
-  `;
-  doc.body.appendChild(root);
+function buildAssistantMarkup(doc) {
+  doc.title = "Shadow AI · Screen";
+  const font = doc.createElement("link");
+  font.rel = "stylesheet";
+  font.href = "https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap";
+  const style = doc.createElement("style");
+  style.textContent = PIP_CSS;
+  doc.head.append(font, style);
+  doc.body.innerHTML = `
+    <div class="pip">
+      <header id="sa-header">
+        <span class="status"><span class="dot"></span><span id="sa-status"></span></span>
+        <span class="spacer"></span>
+        <button class="ghost" id="sa-share" type="button"></button>
+        <button class="icon" id="sa-close" type="button" aria-label="Close">${ICONS.close}</button>
+      </header>
+      <div class="out" id="sa-output" aria-live="polite"></div>
+      <form id="sa-form">
+        <textarea id="sa-input" rows="1" maxlength="4000" placeholder="Ask about your screen…" aria-label="Ask about your screen"></textarea>
+        <button class="send" id="sa-ask" type="submit" aria-label="Ask">${ICONS.send}</button>
+      </form>
+    </div>`;
 }
 
 async function openAssistantWindow() {
@@ -461,37 +706,18 @@ async function openAssistantWindow() {
     assistantSession.window.focus();
     return;
   }
-
-  const hostWindow = getTopLevelSameOriginWindow();
+  const pipApi = getTopLevelSameOriginWindow().documentPictureInPicture;
   let targetWindow = null;
-
-  const pipApi = hostWindow.documentPictureInPicture;
-  if (pipApi?.requestWindow) {
-    try {
-      targetWindow = await pipApi.requestWindow({
-        width: 430,
-        height: 170,
-        disallowReturnToOpener: true,
-        preferInitialWindowPlacement: true,
-      });
-    } catch {
-      targetWindow = null;
-    }
-  }
-
-  if (!targetWindow) {
-    addMsg(
-      "Picture-in-Picture is unavailable in this browser/context.",
-      ASSISTANT,
-    );
-    return;
-  }
+  try {
+    targetWindow = await pipApi?.requestWindow({ width: 400, height: 320, disallowReturnToOpener: true, preferInitialWindowPlacement: true });
+  } catch {}
+  // No popup support (Firefox, Safari): sharing still works from the main chat.
+  if (!targetWindow) return;
 
   const doc = targetWindow.document;
-  ensureAssistantMarkup(doc);
-
+  buildAssistantMarkup(doc);
   const elements = {
-    statusDot: doc.getElementById("sa-dot"),
+    header: doc.getElementById("sa-header"),
     statusText: doc.getElementById("sa-status"),
     input: doc.getElementById("sa-input"),
     shareBtn: doc.getElementById("sa-share"),
@@ -499,410 +725,125 @@ async function openAssistantWindow() {
     closeBtn: doc.getElementById("sa-close"),
     outputWrap: doc.getElementById("sa-output"),
   };
-
   assistantSession = { window: targetWindow, elements };
 
   elements.shareBtn.addEventListener("click", async () => {
-    if (screenStream) {
-      stopScreenShare();
-    } else {
-      await startScreenShare();
-    }
-    renderAssistantWindow();
+    if (screenStream) stopScreenShare();
+    else await startScreenShare();
   });
-
-  const submitAsk = async () => {
+  const submitAsk = () => {
     const prompt = elements.input.value.trim();
-    if (!prompt || assistantState.isAsking) return;
-    await askFromAssistant(prompt);
+    if (prompt && !assistantState.isAsking) void askFromAssistant(prompt);
   };
-
-  elements.askBtn.addEventListener("click", () => {
-    void submitAsk();
+  doc.getElementById("sa-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    submitAsk();
   });
-
+  elements.input.addEventListener("input", () => {
+    elements.input.style.height = "auto";
+    elements.input.style.height = `${elements.input.scrollHeight}px`;
+    elements.askBtn.disabled = assistantState.isAsking || !elements.input.value.trim();
+  });
   elements.input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey) {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
-      void submitAsk();
+      submitAsk();
     }
   });
-
   elements.closeBtn.addEventListener("click", () => {
     closeAssistantWindow();
     stopScreenShare();
   });
-
   targetWindow.addEventListener(
     "pagehide",
-    () => {
-      window.setTimeout(() => {
-        if (!targetWindow.closed) {
-          return;
-        }
+    () =>
+      setTimeout(() => {
+        if (!targetWindow.closed) return;
         assistantSession = null;
         stopScreenShare();
-      }, 0);
-    },
+      }, 0),
     { once: true },
   );
 
   renderAssistantWindow();
-  targetWindow.focus();
-}
-
-function updateShareUi() {
-  const sharing = Boolean(screenStream);
-  screenShareBtn.textContent = sharing ? "Stop Sharing" : "Share Screen";
-  screenShareBtn.classList.toggle("active", sharing);
-  screenShareStatus.textContent = sharing ? "Sharing active" : "Not sharing";
-  renderAssistantWindow();
-}
-
-function stopScreenShare() {
-  if (screenStream) {
-    screenStream.getTracks().forEach((track) => track.stop());
-  }
-  screenStream = null;
-  screenVideoTrack = null;
-  if (captureVideo) {
-    captureVideo.srcObject = null;
-  }
-  updateShareUi();
-}
-
-async function startScreenShare() {
-  if (screenStream) return true;
-  try {
-    const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { cursor: "always" },
-      audio: false,
-    });
-    const track = stream.getVideoTracks()[0];
-    if (!track) throw new Error("No video track in screen stream");
-    track.addEventListener("ended", stopScreenShare);
-
-    const video = ensureCaptureVideo();
-    video.srcObject = stream;
-    await video.play().catch(() => undefined);
-
-    screenStream = stream;
-    screenVideoTrack = track;
-    updateShareUi();
-    return true;
-  } catch (error) {
-    const msg =
-      error instanceof Error ? error.message : "Could not start screen sharing";
-    addMsg(`Screen share error: ${msg}`, ASSISTANT);
-    stopScreenShare();
-    return false;
-  }
-}
-
-async function captureScreenFrameDataUrl() {
-  if (!screenStream) {
-    throw new Error("Screen sharing is not active");
-  }
-
-  const video = ensureCaptureVideo();
-  if (!video.videoWidth || !video.videoHeight) {
-    await new Promise((resolve, reject) => {
-      const timeout = window.setTimeout(
-        () => reject(new Error("Timed out waiting for screen frame")),
-        1200,
-      );
-      const onLoaded = () => {
-        window.clearTimeout(timeout);
-        video.removeEventListener("loadeddata", onLoaded);
-        resolve();
-      };
-      video.addEventListener("loadeddata", onLoaded);
-    });
-  }
-
-  const sourceWidth = Math.max(1, video.videoWidth);
-  const sourceHeight = Math.max(1, video.videoHeight);
-  const maxWidth = 1280;
-  const scale = sourceWidth > maxWidth ? maxWidth / sourceWidth : 1;
-  const width = Math.max(1, Math.round(sourceWidth * scale));
-  const height = Math.max(1, Math.round(sourceHeight * scale));
-
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext("2d");
-  if (!context) {
-    throw new Error("Canvas context unavailable");
-  }
-  context.drawImage(video, 0, 0, width, height);
-  return canvas.toDataURL("image/jpeg", 0.82);
-}
-
-function getContextMessages(sessionId = activeSessionId) {
-  const session = getSessionById(sessionId);
-  if (!session) return [];
-  return session.messages.slice(-CONTEXT_LIMIT).map((item) => ({
-    role: item.role,
-    content: item.content,
-  }));
-}
-
-async function buildOutboundMessages(
-  useScreenForLatestUser = false,
-  sessionId = activeSessionId,
-) {
-  const contextMessages = getContextMessages(sessionId);
-  if (
-    !useScreenForLatestUser ||
-    !screenStream ||
-    contextMessages.length === 0
-  ) {
-    return contextMessages;
-  }
-
-  const lastIndex = contextMessages.length - 1;
-  const latest = contextMessages[lastIndex];
-  if (!latest || latest.role !== USER || typeof latest.content !== "string") {
-    return contextMessages;
-  }
-
-  const imageDataUrl = await captureScreenFrameDataUrl();
-  return contextMessages.map((entry, index) => {
-    if (index !== lastIndex) return entry;
-    return {
-      role: USER,
-      content: [
-        { type: "text", text: latest.content },
-        { type: "image_url", image_url: { url: imageDataUrl, detail: "auto" } },
-      ],
-    };
-  });
-}
-
-async function getCsrfToken() {
-  try {
-    const response = await fetch("/csrf-token", { credentials: "include" });
-    const data = await response.json();
-    return data.csrfToken;
-  } catch {
-    return null;
-  }
-}
-
-async function requestAssistantResponse(messages, model) {
-  const response = await fetch("/ask", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-csrf-token": csrfToken,
-    },
-    credentials: "include",
-    body: JSON.stringify({ messages, model }),
-  });
-
-  const data = await response.json();
-  return data.error ? `Error: ${data.error}` : data.message || String(data);
+  elements.input.focus();
 }
 
 async function askFromAssistant(prompt) {
   if (!screenStream) {
-    assistantState.error = "Start screen sharing first.";
-    assistantState.output = "";
+    assistantState.error = "Share your screen first.";
     renderAssistantWindow();
     return;
   }
-
   assistantState.isAsking = true;
   assistantState.error = "";
-  assistantState.output = "Thinking...";
   renderAssistantWindow();
 
-  const hideDuringCapture =
-    screenVideoTrack?.getSettings?.().displaySurface === "monitor" &&
-    assistantSession &&
-    !assistantSession.window.closed;
-
+  const pip = assistantSession?.window;
+  // Sharing the whole monitor would capture the popup itself: hide it for the frame.
+  const hideDuringCapture = screenVideoTrack?.getSettings?.().displaySurface === "monitor" && pip && !pip.closed;
   try {
     if (hideDuringCapture) {
-      assistantSession.window.document.body.style.visibility = "hidden";
+      pip.document.body.style.visibility = "hidden";
       await waitTwoFrames();
     }
-
     const imageDataUrl = await captureScreenFrameDataUrl();
+    if (hideDuringCapture && !pip.closed) pip.document.body.style.visibility = "visible";
 
-    if (
-      hideDuringCapture &&
-      assistantSession &&
-      !assistantSession.window.closed
-    ) {
-      assistantSession.window.document.body.style.visibility = "visible";
-      assistantSession.window.focus();
-    }
-
-    const messages = [
-      {
-        role: USER,
-        content: [
-          { type: "text", text: prompt },
-          {
-            type: "image_url",
-            image_url: { url: imageDataUrl, detail: "auto" },
-          },
-        ],
-      },
-    ];
-
-    const aiMsg = await requestAssistantResponse(messages, modelSelector.value);
-    assistantState.output = aiMsg;
-    assistantState.error = "";
+    assistantState.output = await requestAssistantResponse(
+      [{ role: USER, content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: imageDataUrl } }] }],
+      visionModel(), // the popup always needs one that can see
+    );
+    if (assistantSession) assistantSession.elements.input.value = "";
   } catch (error) {
-    if (assistantSession && !assistantSession.window.closed) {
-      assistantSession.window.document.body.style.visibility = "visible";
-    }
-    assistantState.error =
-      error instanceof Error ? error.message : "Failed to ask about screen";
     assistantState.output = "";
+    assistantState.error = error instanceof Error ? error.message : "Couldn't ask about your screen.";
   } finally {
+    if (pip && !pip.closed) pip.document.body.style.visibility = "visible";
     assistantState.isAsking = false;
     renderAssistantWindow();
   }
 }
 
-function addMsg(content, role, isLoading = false) {
-  const msgElement = document.createElement("div");
-  msgElement.classList.add("message", role);
-
-  if (isLoading) {
-    msgElement.classList.add("loading");
-    msgElement.innerHTML = `<div class="spinner"></div>${content}`;
-  } else {
-    msgElement.innerHTML = renderMarkdown(content);
-  }
-
-  messagesContainer.appendChild(msgElement);
-  messagesContainer.scrollTop = messagesContainer.scrollHeight;
-
-  setTimeout(() => {
-    msgElement.classList.add("show");
-  }, 10);
-
-  return msgElement;
-}
-
-function addMessageToSession(role, content, sessionId = activeSessionId) {
-  const session = getSessionById(sessionId);
-  if (!session) return;
-
-  session.messages.push({ role, content, createdAt: Date.now() });
-  if (
-    role === USER &&
-    session.messages.filter((msg) => msg.role === USER).length === 1
-  ) {
-    session.title = compactTitle(content);
-  }
-
-  touchSession(session);
-}
-
-async function sendMsg() {
-  const message = textarea.value.trim();
-  if (!message) return;
-
-  const requestSessionId = activeSessionId;
-  if (!requestSessionId) return;
-
-  addMessageToSession(USER, message, requestSessionId);
-  addMsg(message, USER);
-  textarea.value = "";
-
-  let outboundMessages;
-  try {
-    outboundMessages = await buildOutboundMessages(
-      Boolean(screenStream),
-      requestSessionId,
-    );
-  } catch (captureError) {
-    const msg =
-      captureError instanceof Error
-        ? captureError.message
-        : "Failed to capture screen frame";
-    addMsg(`Screen capture failed: ${msg}`, ASSISTANT);
-    return;
-  }
-
-  const loadingMsg = addMsg("", ASSISTANT, true);
-
-  try {
-    const aiMsg = await requestAssistantResponse(
-      outboundMessages,
-      modelSelector.value,
-    );
-
-    if (activeSessionId === requestSessionId && loadingMsg.isConnected) {
-      loadingMsg.innerHTML = renderMarkdown(aiMsg);
-      loadingMsg.classList.remove("loading");
-      loadingMsg.classList.add("show");
-      loadingMsg.addEventListener("click", () => {
-        navigator.clipboard.writeText(aiMsg);
-      });
-    }
-
-    addMessageToSession(ASSISTANT, aiMsg, requestSessionId);
-  } catch {
-    if (activeSessionId === requestSessionId && loadingMsg.isConnected) {
-      loadingMsg.innerHTML = "Failed to reach Shadow Assistant. Try again.";
-      loadingMsg.classList.remove("loading");
-      loadingMsg.classList.add("show");
-    }
-  }
-}
+/* ---- start ---- */
 
 async function init() {
-  csrfToken = await getCsrfToken();
-
   sessions = loadSessions();
-  if (sessions.length === 0) {
-    sessions = [createSession()];
-  }
-  activeSessionId = getNewestSessionId();
+  if (sessions.length === 0) sessions = [createSession()];
+  activeSessionId = newestFirst()[0].id;
+
+  const savedModel = localStorage.getItem(MODEL_KEY);
+  if (modelOptions().some((o) => o.value === savedModel)) modelSelector.value = savedModel;
+  initModelPicker();
 
   renderChatList();
   renderMessages();
   updateShareUi();
 
-  sendBtn.addEventListener("click", async () => {
-    await sendMsg();
+  sendBtn.addEventListener("click", () => void sendMsg());
+  textarea.addEventListener("input", () => {
+    autosize();
+    updateComposer();
   });
-
-  screenShareBtn.addEventListener("click", async () => {
-    if (screenStream) {
-      stopScreenShare();
-      return;
-    }
-    const started = await startScreenShare();
-    if (started) {
-      await openAssistantWindow();
-    }
-  });
-
-  newChatBtn.addEventListener("click", () => {
-    createAndSwitchSession();
-  });
-
   textarea.addEventListener("keydown", (event) => {
-    if (
-      event.key === "Enter" &&
-      !(event.shiftKey || event.ctrlKey || event.altKey)
-    ) {
+    if (event.key === "Enter" && !(event.shiftKey || event.ctrlKey || event.altKey) && !event.isComposing) {
       event.preventDefault();
       void sendMsg();
     }
   });
-
-  window.addEventListener("beforeunload", () => {
+  screenShareBtn.addEventListener("click", async () => {
+    if (screenStream) return stopScreenShare();
+    if (await startScreenShare()) await openAssistantWindow();
+  });
+  newChatBtn.addEventListener("click", createAndSwitchSession);
+  chatSearch.addEventListener("input", renderChatList);
+  window.addEventListener("pagehide", () => {
     closeAssistantWindow();
     stopScreenShare();
   });
+
+  csrfToken = await getCsrfToken();
+  textarea.focus();
 }
 
 void init();

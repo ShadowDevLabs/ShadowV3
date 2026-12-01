@@ -535,15 +535,17 @@ export function accounts(
   async function allowed(req, feature) {
     if (guest()[feature]) return true;
     if (!req) return false;
-    const site = "https://" + req.headers.host;
-    if (!(await approved(site))) return false;
+    if (!(await approved("https://" + req.headers.host))) return false;
+    const session = memberSession(req);
+    return !!session && (await member(session.uid)).permissions[feature];
+  }
+  function memberSession(req) {
     const raw = (req.headers.cookie || "")
       .split(";")
       .map((c) => c.trim())
       .find((c) => c.startsWith(shellCookie + "="))
       ?.slice(shellCookie.length + 1);
-    const session = read(raw, "mirror", site);
-    return !!session && (await member(session.uid)).permissions[feature];
+    return read(raw, "mirror", "https://" + req.headers.host);
   }
   shell.get("/access/roblox", async (req, res) =>
     res.sendStatus((await allowed(req, "roblox")) ? 204 : 403),
@@ -566,6 +568,8 @@ export function accounts(
   return {
     isLoginHost,
     allowed,
+    /** The signed-in member's id on this site, if any. */
+    userId: (req) => memberSession(req)?.uid,
     publicRoblox: () => guest().roblox,
     close() {
       clearInterval(timer);
