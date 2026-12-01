@@ -151,7 +151,12 @@ export function watchHuman(win, client, page = "") {
       if (!info || !BOT.test(info.url)) return;
       const body = bodyText(ctx.args[0]);
       note("xhr", { ...info, body, decoded: decode(body) });
-      x.addEventListener("loadend", () => note("xhr response", { url: info.url, status: x.status, text: String(x.responseText ?? "").slice(0, 4000) }));
+      const start = performance.now();
+      let how = "load";
+      for (const ev of ["error", "timeout", "abort"]) x.addEventListener(ev, () => (how = ev));
+      // Status 0 means the request never completed: say why (error/timeout/abort), how long it
+      // took, and the timeout the page set, so a short page timeout vs a proxy failure is obvious.
+      x.addEventListener("loadend", () => note("xhr response", { url: info.url, status: x.status, how, ms: Math.round(performance.now() - start), timeout: x.timeout, withCredentials: x.withCredentials, readyState: x.readyState, text: String(x.responseText ?? "").slice(0, 4000) }));
     },
   });
   client.Proxy("Navigator.prototype.sendBeacon", {
