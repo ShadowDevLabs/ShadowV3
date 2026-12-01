@@ -14,7 +14,12 @@ REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 OWNER="$(stat -c %U "$REPO")"
 DIR="$REPO/public/books/files"
 PORT="${GAMES_PORT:-8090}"
-NODE="$(command -v node)" || { echo "Node isn't installed"; exit 1; }
+# The service runs as the checkout's owner, so use their Node (often nvm under their home, which
+# sudo's PATH and root's own Node can't stand in for).
+NODE="${NODE:-}"; [ -n "$NODE" ] || NODE="$(su - "$OWNER" -c 'bash -ic "command -v node" 2>/dev/null' | tail -n1 || true)"
+[ -x "$NODE" ] || NODE="$(command -v node || true)"
+case "$NODE" in /root/*) NODE="" ;; esac
+[ -x "$NODE" ] || { echo "Can't find a Node that $OWNER can run. Install one for $OWNER, or run: NODE=/path/to/node sudo -E bash $0 $*"; exit 1; }
 
 # Server A has to answer before anything is set up.
 code="$(curl -s -o /dev/null -m 10 -w '%{http_code}' "http://$A:8090/k12learning/" || true)"
@@ -43,6 +48,8 @@ UNIT
 systemctl daemon-reload
 systemctl enable game-assets-mirror >/dev/null 2>&1
 systemctl restart game-assets-mirror
+sleep 2
+systemctl is-active --quiet game-assets-mirror || { echo "The mirror didn't start:"; journalctl -u game-assets-mirror -n 20 --no-pager; exit 1; }
 
 # Shadow sends misses to the mirror.
 ENV="$REPO/.env"
@@ -50,8 +57,7 @@ touch "$ENV" && chown "$OWNER" "$ENV"
 if grep -q '^GAMES_UPSTREAM=' "$ENV"; then sed -i "s#^GAMES_UPSTREAM=.*#GAMES_UPSTREAM=http://127.0.0.1:$PORT/#" "$ENV"
 else echo "GAMES_UPSTREAM=http://127.0.0.1:$PORT/" >> "$ENV"; fi
 
-sleep 2
 echo
 echo "Mirror running: $A -> $DIR"
-echo "Restart Shadow so it picks up GAMES_UPSTREAM, then check progress with:"
+echo "Restart Shadow so it picks up GAMES_UPSTREAM (pm2 restart <name>, as the user that runs it), then check progress with:"
 echo "  curl -s 127.0.0.1:$PORT/__mirror/status"
