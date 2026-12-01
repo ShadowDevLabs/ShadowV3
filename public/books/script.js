@@ -1,4 +1,5 @@
 import { SettingsManager } from "../assets/js/settings_manager.js";
+import { gameEmbedUrl, gameSlug, pathKey } from "../assets/js/game-urls.js";
 
 const BASE_PATH = '/books/files/k12learning/';
 const FAV_KEY = 'arcade_favorites';
@@ -32,10 +33,12 @@ function resolveAsset(u) {
 
 function openGameTab(game) {
   const gameUrl = resolveAsset(game.url);
-  const iconUrl = resolveAsset(game.imageUrl);
   // /pages/embed/ wraps the game in a chromeless iframe and syncs the tab's
-  // title/favicon. Site-absolute so it resolves the same from any Shadow page.
-  const embedUrl = `/pages/embed/?url=${encodeURIComponent(gameUrl)}&icon=${encodeURIComponent(iconUrl)}&src=books`;
+  // title/favicon. The address bar shows shadow://games/<name> for it (game-urls.js); the
+  // name is the game's own unless an earlier game in the catalog already has it.
+  const slug = gameSlug(game.label);
+  const first = slug && allGames.find(g => gameSlug(g.label) === slug && g.url);
+  const embedUrl = gameEmbedUrl(game, first === game ? slug : pathKey(game.url));
 
   try {
     const tabsApi = window.parent?.tabs;
