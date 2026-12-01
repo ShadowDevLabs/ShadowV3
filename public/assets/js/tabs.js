@@ -1,3 +1,4 @@
+import { threadedTransport } from "/assets/js/transport-thread.js";
 // import { RobloxBridge, wasmJoinId } from "/assets/js/roblox.js";
 import { directFetch } from "/assets/js/direct-cdn.js";
 import { guardWebRtc, watchResources, noteLeak, leaks, watchHuman, humanLog } from "/assets/js/privacy-guard.js";
@@ -665,9 +666,20 @@ class Tab {
 
     const key = `${transport}|${url}`;
     if (key !== this.transportKey) {
-      const { default: Transport } = await import(transport);
-      const instance = new Transport({ wisp: url });
-      await instance.init?.();
+      let instance;
+      if (transport === transports[0]) {
+        try {
+          instance = threadedTransport(url);
+          await instance.init();
+        } catch {
+          instance = null;
+        }
+      }
+      if (!instance) {
+        const { default: Transport } = await import(transport);
+        instance = new Transport({ wisp: url });
+        await instance.init?.();
+      }
       this.transport = instance;
       this.transportKey = key;
       this.controller?.setTransport(instance);
