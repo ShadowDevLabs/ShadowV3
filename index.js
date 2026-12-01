@@ -16,6 +16,7 @@ import { build, isBuilt } from "./scripts/build.mjs";
 import { domainMatcher, installObfuscation } from "./src/server/obfuscation.mjs";
 import { syncRouter } from "./src/server/sync.js";
 import { rateLimit } from "./src/server/ratelimit.js";
+import { AI_MODELS, aiClient, aiKeyPool, aiLimiter, checkAiMessages, hasImages } from "./src/server/ai.mjs";
 import { patchRuntime, PATCHES as RUNTIME_PATCHES } from "./src/server/runtime-patches.mjs";
 import { readFileSync } from "node:fs";
 import { installDev } from "./src/server/dev.mjs";
@@ -468,9 +469,13 @@ app.get("/v1/api/ext-search", rateLimit(60), async (req, res) => {
 
 // AI STUFF
 
-// Models the AI page offers. Anything else would let a script pick the priciest one on our key.
-const AI_MODELS = new Set(["shuttleai/auto", "openai/gpt-5.2", "google/gemini-3-flash-preview"]);
-const AI_ROLES = new Set(["system", "user", "assistant"]);
+const AI_SYSTEM = "You are ShadowAssistant, a helpful assistant inside the Shadow browser. When given a screenshot, answer about what is on the screen.";
+// WAVEAI_KEYS=key1, key2, ...: requests take turns; see aiKeyPool for when a key is dropped.
+const aiKeys = aiKeyPool((process.env.WAVEAI_KEYS ?? "").split(",").map((k) => k.trim()).filter(Boolean));
+if (!aiKeys.order().length) console.warn("[ai] WAVEAI_KEYS is not set: the AI page will answer 503");
+// Messages per user: per client (account, else IP or IPv6 /64) plus a server-wide daily budget that bounds the bill
+// however many clients a caller fakes. Counts are per process (per worker with SHADOW_WORKERS).
+const aiLimits = aiLimiter({ perMinute: 5, perDay: 10, globalPerDay: 5000, perClientInFlight: 3, globalInFlight: 24 });
 if (!process.env.CSRF_SECRET) console.warn("[ai] CSRF_SECRET is not set: using a random one, so AI page tokens break on restart and differ between workers");
 const csrfSecret = process.env.CSRF_SECRET || randomBytes(32).toString("hex");
 
@@ -484,77 +489,72 @@ const { generateToken, validateRequest } = doubleCsrf({
 });
 
 // Middleware to protect routes
-const csrfProtection = (req, res, next) => {
-  try {
-    validateRequest(req, res);
-    next();
-  } catch (error) {
-    res.status(403).json({
-      error: "Invalid CSRF token",
-      message: error.message,
-    });
-  }
-};
+// csrf-csrf v3 returns false here instead of throwing.
+const csrfProtection = (req, res, next) =>
+  validateRequest(req) ? next() : res.status(403).json({ error: "Invalid CSRF token" });
 
 // Route to get CSRF token
 app.get("/csrf-token", cookieParser(), (req, res) => {
   res.json({ csrfToken: generateToken(req, res) });
 });
 
+const aiJson = express.json({ limit: "2mb" });
 // Screenshots are sent inline (a 1280px JPEG is well under 2 MB as base64).
-app.post("/ask", rateLimit(20, "Too many AI requests; wait a minute."), cookieParser(), csrfProtection, express.json({ limit: "2mb" }), async (req, res) => {
-  const { messages, model } = req.body ?? {};
+app.post(
+  "/ask",
+  rateLimit(30, "Too many AI requests; wait a minute."), // cheap first line, before any parsing
+  cookieParser(),
+  csrfProtection,
+  (req, res, next) => {
+    const release = aiLimits.take(aiClient(req.ip, accountService?.userId(req)));
+    if (typeof release === "string") return res.status(429).json({ error: release });
+    res.on("close", release); // fires on finish, error and client abort alike
+    res.locals.left = release.left;
+    next();
+  },
+  (req, res, next) => aiJson(req, res, (err) => (err ? res.status(err.status === 413 ? 413 : 400).json({ error: "Invalid request." }) : next())),
+  async (req, res) => {
+    const messages = checkAiMessages(req.body?.messages);
+    if (!messages) return res.status(400).json({ error: "Invalid messages." });
+    const model = req.body.model;
+    if (!Object.hasOwn(AI_MODELS, model)) return res.status(400).json({ error: "Unknown model." });
+    if (!AI_MODELS[model].vision && hasImages(messages)) return res.status(400).json({ error: "This model can't see your screen; pick Qwen or Kimi." });
+    const keys = aiKeys.order();
+    if (!keys.length) return res.status(503).json({ error: "AI is not available right now." });
 
-  if (
-    !Array.isArray(messages) || messages.length === 0 || messages.length > 60 ||
-    !messages.every((m) => AI_ROLES.has(m?.role) && (typeof m.content === "string" || Array.isArray(m.content)))
-  ) {
-    return res
-      .status(400)
-      .json({ error: "msgs need to be in an array format." });
-  }
-
-  const requestedModel = AI_MODELS.has(model) ? model : "shuttleai/auto";
-
-  try {
-    const response = await fetchWithTimeout(
-      "https://api.shuttleai.com/v1/chat/completions",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${process.env.SHUTTLEAI_API_KEY}`,
-        },
-        body: JSON.stringify({
-          model: requestedModel,
-          messages,
-        }),
-      },
-      120000,
-    );
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      const apiMessage =
-        data?.error?.message || data?.error || "AI provider request failed";
-      return res.status(response.status).json({ error: apiMessage });
+    try {
+      const body = JSON.stringify({
+        model,
+        messages: [{ role: "system", content: AI_SYSTEM }, ...messages],
+        max_tokens: 4096, // caps cost per request
+      });
+      let response;
+      for (const key of keys) {
+        response = await fetchWithTimeout(
+          "https://api.twichy.ai/v1/chat/completions",
+          { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key.key}` }, body },
+          120000,
+        );
+        aiKeys.report(key, response.status);
+        // Bad, out of credit or rate limited: this key can't serve it, the next one may.
+        if (![401, 402, 403, 429].includes(response.status)) break;
+        console.warn(`[ai] key #${key.n} got ${response.status}, trying the next`);
+        await response.body?.cancel();
+      }
+      const data = await response.json().catch(() => null);
+      const content = data?.choices?.[0]?.message?.content;
+      // Provider errors stay in the server log: they can name the provider, key or account.
+      if (!response.ok || typeof content !== "string" || !content) {
+        console.error("[ai]", response.status, data?.error ?? data);
+        return res.status(502).json({ error: response.status === 429 ? "AI is busy; try again shortly." : "AI request failed." });
+      }
+      res.json({ message: content.trim(), left: res.locals.left });
+    } catch (error) {
+      console.error("[ai]", error?.message ?? error);
+      if (!res.headersSent) res.status(502).json({ error: "AI request failed." });
     }
-
-    if (!data?.choices?.[0]?.message?.content) {
-      console.error("Unexpected response:", data);
-      return res.status(500).json({ error: "Unexpected response from AI API" });
-    }
-
-    res.json({
-      model: requestedModel,
-      message: data.choices[0].message.content,
-    });
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: "Failed to Retrieve Request" });
-  }
-});
+  },
+);
 
 // The list changes about weekly; scrape it once a day, not once per visitor.
 let userAgentsCache = null;
