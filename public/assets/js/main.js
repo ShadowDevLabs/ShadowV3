@@ -9,7 +9,14 @@ const contextMenu = document.getElementById("shortcut-context-menu");
 const shortcutForm = document.getElementById("shortcut-form");
 const $ = (id) => document.getElementById(id);
 
+// Shadow's own destinations, first on every new tab page.
+const builtinShortcuts = [
+  { name: "Roblox", url: "shadow://roblox", icon: "https://www.google.com/s2/favicons?domain=www.roblox.com&sz=64" },
+  { name: "G@me$", url: "shadow://books", icon: "/assets/imgs/icons/shortcuts/games.svg" },
+  { name: "AI", url: "shadow://ai", icon: "/assets/imgs/icons/shortcuts/ai.svg" },
+];
 const defaultShortcuts = [
+  ...builtinShortcuts,
   { name: "Google", url: "https://www.google.com" },
   { name: "TikTok", url: "https://www.tiktok.com" },
   { name: "Discord", url: "https://discord.com/app" },
@@ -111,9 +118,21 @@ async function loadShortcuts() {
   const valid = Array.isArray(stored) ? stored.filter((s) => s && s.url) : [];
   if (valid.length && !valid.every((s) => retiredDefaults.has(s.url))) {
     shortcuts = valid;
+    // Once per profile: put Shadow's own shortcuts in front of an existing speed dial. Deleting one
+    // afterwards sticks.
+    if (!(await settings.get("shortcuts-builtins-v1"))) {
+      const have = new Set(shortcuts.map((s) => s.url));
+      // Only as many as fit: never push the user's own shortcuts off the end.
+      const room = Math.max(0, maxShortcuts - shortcuts.length);
+      const missing = builtinShortcuts.filter((s) => !have.has(s.url)).slice(0, room);
+      shortcuts = [...missing.map((s) => ({ ...s })), ...shortcuts];
+      await save();
+      await settings.set("shortcuts-builtins-v1", true);
+    }
   } else {
     shortcuts = defaultShortcuts.map((s) => ({ ...s }));
     await save();
+    await settings.set("shortcuts-builtins-v1", true);
   }
   render();
 }

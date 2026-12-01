@@ -3,7 +3,8 @@ import { directFetch } from "/assets/js/direct-cdn.js";
 import { guardWebRtc, watchResources, noteLeak, leaks } from "/assets/js/privacy-guard.js";
 import { installWebTransport, wtWorkerPreamble } from "/assets/js/webtransport-shim.js";
 import { hookRobloxSite, fixPlayLaunch } from "/assets/js/roblox-site.js";
-import { nativeJoinFor, robloxRequest } from "/assets/js/roblox-join.js";
+import { isJoinRequest, nativeJoinFor, robloxRequest, watchWebJoin } from "/assets/js/roblox-join.js";
+import { confirmDesktopJoin, DESKTOP_JOIN_KEY, REFUSED_TITLE } from "/assets/js/roblox-risk.js";
 import { HistoryHelper } from "/assets/js/history_helper.js";
 import { SettingsManager } from "/assets/js/settings_manager.js";
 import { ExtensionUI } from "/assets/js/extension_ui.js";
@@ -165,6 +166,7 @@ globalThis.__shadowUnproxy = (ref) => {
 
 // Material Symbols path data for the toolbar menu (see showMainMenu).
 const ICON = {
+  account: "M234-276q51-39 114-61.5T480-360q69 0 132 22.5T726-276q35-41 54.5-93T800-480q0-133-93.5-226.5T480-800q-133 0-226.5 93.5T160-480q0 59 19.5 111t54.5 93Zm246-164q-59 0-99.5-40.5T340-580q0-59 40.5-99.5T480-720q59 0 99.5 40.5T620-580q0 59-40.5 99.5T480-440Zm0 360q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q53 0 100-15.5t86-44.5q-39-29-86-44.5T480-280q-53 0-100 15.5T294-220q39 29 86 44.5T480-160Zm0-360q26 0 43-17t17-43q0-26-17-43t-43-17q-26 0-43 17t-17 43q0 26 17 43t43 17Zm0-60Zm0 360Z",
   newTab: "M440-440H200v-80h240v-240h80v240h240v80H520v240h-80v-240Z",
   private: "M240-80q-33 0-56.5-23.500T160-160v-400q0-33 23.500-56.5T240-640h40v-80q0-83 58.500-141.500T480-920q83 0 141.500 58.500T680-720v80h40q33 0 56.5 23.500T800-560v400q0 33-23.500 56.5T720-80H240Zm0-80h480v-400H240v400Zm240-120q33 0 56.5-23.500T560-360q0-33-23.500-56.5T480-440q-33 0-56.5 23.500T400-360q0 33 23.500 56.5T480-280ZM360-640h240v-80q0-50-35-85t-85-35q-50 0-85 35t-35 85v80ZM240-160v-400 400Z",
   reopen: "M280-200v-80h284q63 0 109.500-40T720-420q0-60-46.500-100T564-560H312l104 104-56 56-200-200 200-200 56 56-104 104h252q97 0 166.500 63T800-420q0 94-69.500 157T564-200H280Z",
@@ -182,6 +184,13 @@ const ICON = {
   zoom: "M784-120 532-372q-30 24-69 38t-83 14q-109 0-184.5-75.5T120-580q0-109 75.5-184.5T380-840q109 0 184.5 75.5T640-580q0 44-14 83t-38 69l252 252-56 56ZM380-400q75 0 127.5-52.5T560-580q0-75-52.5-127.5T380-760q-75 0-127.5 52.5T200-580q0 75 52.5 127.5T380-400Zm-40-60v-80h-80v-80h80v-80h80v80h80v80h-80v80h-80Z",
   fullscreen: "M120-120v-200h80v120h120v80H120Zm520 0v-80h120v-120h80v200H640ZM120-640v-200h200v80H200v120h-80Zm640 0v-120H640v-80h200v200h-80Z",
 };
+
+// Whether this mirror offers Shadow accounts (decides if the menu shows My Account).
+let accountsEnabled = false;
+fetch("/v1/api/account/enabled", { cache: "no-store" })
+  .then((r) => (r.ok ? r.json() : {}))
+  .then((c) => (accountsEnabled = !!c.enabled))
+  .catch(() => {});
 
 const isInternal = (url) => url.startsWith("shadow://");
 // Shadow pages and blob: downloads load directly, never through the proxy.
@@ -522,7 +531,10 @@ class Tab {
             const fixed = await fixPlayLaunch(url, me?.id, wasmJoinId);
             if (fixed) return new Response(null, { status: 302, headers: { location: fixed } });
           }
-          return this.robloxDesktopJoin ? robloxRequest(client, url, init) : null;
+          if (this.robloxDesktopJoin) return robloxRequest(client, url, init);
+          // Off: the join goes out untouched, but a "not made for web" refusal offers to turn it on.
+          if (isJoinRequest(url, init)) return watchWebJoin(client, url, init, (place) => this.offerDesktopJoin(place, tab));
+          return null;
         },
         // Roblox's engine connects to desktop-joined servers from its worker threads, out of the
         // shell's reach (and the tab is isolated): give those workers the relay shim themselves.
@@ -1658,8 +1670,8 @@ class Tab {
   titleFor(tab) {
     if (tab.title) return tab.title;
     // Fixed names: the cloak rewrites these pages' <title>.
-    const start = (tab.pendingUrl ?? tab.url ?? "").match(/^shadow:\/\/(home|new)$/)?.[1];
-    if (start) return start === "home" ? "Home" : "New Tab";
+    const start = (tab.pendingUrl ?? tab.url ?? "").match(/^shadow:\/\/(home|new|login)$/)?.[1];
+    if (start) return { home: "Home", new: "New Tab", login: "My Account" }[start];
     let title = "";
     if (!tab.pendingUrl) {
       try {
@@ -1870,6 +1882,32 @@ class Tab {
       yes.onclick = () => done(true);
       no.onclick = () => done(false);
     });
+  }
+
+  /**
+   * Asks (with desktop join's own at-your-own-risk notice) whether to turn desktop join on, for a
+   * game Roblox won't run on web. Accepted, the setting goes on and `tab` (the player) reloads so the
+   * join is retried the desktop way. Declined, it doesn't ask again for that game this session.
+   * Resolves true when desktop join is on afterwards.
+   */
+  async offerDesktopJoin(place, tab = null) {
+    if (this.robloxDesktopJoin) return true;
+    this.declinedDesktopJoin ??= new Set();
+    if (this.offeringDesktopJoin || this.declinedDesktopJoin.has(place)) return false;
+    this.offeringDesktopJoin = true;
+    try {
+      if (!(await confirmDesktopJoin(window.shadowUI, REFUSED_TITLE))) {
+        this.declinedDesktopJoin.add(place);
+        return false;
+      }
+      this.robloxDesktopJoin = true;
+      await this.settings.set(DESKTOP_JOIN_KEY, true);
+      const i = tab ? this.tabsArr.indexOf(tab) : -1;
+      if (i !== -1) this.refresh(i);
+      return true;
+    } finally {
+      this.offeringDesktopJoin = false;
+    }
   }
 
   refresh(i = this.activeTabIndex) {
@@ -2164,6 +2202,7 @@ class Tab {
         { label: "View", icon: ICON.view, submenu: () => this.viewMenuItems() },
         { label: "Page tools", icon: ICON.tools, submenu: () => toolsMenuItems(this) },
         { separator: true },
+        ...(accountsEnabled ? [{ label: "My Account", icon: ICON.account, onclick: () => this.createTab("shadow://login") }] : []),
         { label: "Settings", icon: ICON.settings, onclick: () => this.createTab("shadow://settings") },
         { label: "G@me$", icon: ICON.games, onclick: () => this.createTab("shadow://books") },
         { label: "AI", icon: ICON.ai, onclick: () => this.createTab("shadow://ai") },

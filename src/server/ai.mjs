@@ -55,11 +55,16 @@ function expandV6(ip) {
   return ip.includes("::") ? [...a, ...Array(8 - a.length - b.length).fill("0"), ...b] : a;
 }
 
-/** Per-client and server-wide limits on AI requests. `take(client)` reserves one request and
- * returns a release function (its `left` is the client's remaining messages today), or an error
- * message when a limit is hit. The server-wide daily budget
+/** Per-client and server-wide limits on AI requests. `take(client, elevated)` reserves one request
+ * and returns a release function (its `left` is the client's remaining messages today), or an error
+ * message when a limit is hit. `elevated` clients (the "Higher AI limits" permission) get the
+ * `elevated` per-minute/per-day caps instead. The server-wide daily budget
  * holds however many accounts or addresses a caller cycles through. */
-export function aiLimiter({ perMinute, perDay, globalPerDay, perClientInFlight, globalInFlight, now = Date.now }) {
+export function aiLimiter({ perMinute, perDay, elevated = {}, globalPerDay, perClientInFlight, globalInFlight, now = Date.now }) {
+  const tiers = [
+    { perMinute, perDay },
+    { perMinute: elevated.perMinute ?? perMinute, perDay: elevated.perDay ?? perDay },
+  ];
   const minute = new Map(), day = new Map(), inFlight = new Map(); // client -> [windowStart, count] / count
   let global = [0, 0], running = 0;
   const bump = (map, client, windowMs, max) => {
@@ -76,7 +81,8 @@ export function aiLimiter({ perMinute, perDay, globalPerDay, perClientInFlight, 
     for (const [k, e] of map) if (t - e[0] >= windowMs) map.delete(k);
   };
   return {
-    take(client) {
+    take(client, isElevated = false) {
+      const { perMinute, perDay } = tiers[isElevated ? 1 : 0];
       if (running >= globalInFlight) return "AI is busy; try again shortly.";
       if ((inFlight.get(client) ?? 0) >= perClientInFlight) return "Wait for your last answer first.";
       const t = now();

@@ -51,6 +51,19 @@ test("limits per client, per day, in flight, and server-wide", () => {
   assert.equal(typeof l.take("c"), "function");
 });
 
+test("elevated clients get their own caps", () => {
+  let t = 0;
+  const l = aiLimiter({ perMinute: 1, perDay: 1, elevated: { perMinute: 3, perDay: 3 }, globalPerDay: 100, perClientInFlight: 5, globalInFlight: 10, now: () => t });
+  l.take("a")();
+  assert.match(l.take("a"), /minute/);
+  const r = l.take("b", true);
+  assert.equal(r.left, 2);
+  r();
+  l.take("b", true)();
+  l.take("b", true)();
+  assert.match(l.take("b", true), /minute/);
+});
+
 test("drops a key after 3 refusals in a row, not for 429s", () => {
   const pool = aiKeyPool(["k1", "k2"]);
   const [k1] = pool.order().filter((k) => k.key === "k1");

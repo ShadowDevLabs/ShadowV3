@@ -486,7 +486,15 @@ const aiKeys = aiKeyPool((process.env.WAVEAI_KEYS ?? "").split(",").map((k) => k
 if (!aiKeys.order().length) console.warn("[ai] WAVEAI_KEYS is not set: the AI page will answer 503");
 // Messages per user: per client (account, else IP or IPv6 /64) plus a server-wide daily budget that bounds the bill
 // however many clients a caller fakes. Counts are per process (per worker with SHADOW_WORKERS).
-const aiLimits = aiLimiter({ perMinute: 5, perDay: 10, globalPerDay: 5000, perClientInFlight: 3, globalInFlight: 24 });
+// "Higher AI limits" (a Shadow role permission, set in the accounts admin panel) gets the elevated caps.
+const aiLimits = aiLimiter({
+  perMinute: 5,
+  perDay: 10,
+  elevated: { perMinute: 15, perDay: 100 },
+  globalPerDay: 5000,
+  perClientInFlight: 3,
+  globalInFlight: 24,
+});
 if (!process.env.CSRF_SECRET) console.warn("[ai] CSRF_SECRET is not set: using a random one, so AI page tokens break on restart and differ between workers");
 const csrfSecret = process.env.CSRF_SECRET || randomBytes(32).toString("hex");
 
@@ -516,8 +524,9 @@ app.post(
   rateLimit(30, "Too many AI requests; wait a minute."), // cheap first line, before any parsing
   cookieParser(),
   csrfProtection,
-  (req, res, next) => {
-    const release = aiLimits.take(aiClient(req.ip, accountService?.userId(req)));
+  async (req, res, next) => {
+    const elevated = !!accountService && (await accountService.allowed(req, "aiPlus").catch(() => false));
+    const release = aiLimits.take(aiClient(req.ip, accountService?.userId(req)), elevated);
     if (typeof release === "string") return res.status(429).json({ error: release });
     res.on("close", release); // fires on finish, error and client abort alike
     res.locals.left = release.left;

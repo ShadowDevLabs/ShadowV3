@@ -394,8 +394,14 @@ is “mapped the trail before lunch.”</pre>
   </div>
 
   <script>
-    fetch("/v1/api/account/ads", { cache: "no-store" }).then(r => r.json()).then(({showAds}) => {
-      if (!showAds) return;
+    // Ads follow the member's Shadow roles. Signed-in members are re-checked while Shadow stays open
+    // (every minute, on refocus, and right after a change on the account page), so a role change
+    // shows up without a reload. Ad scripts are only ever added, never touched once running (the ad
+    // partner's terms): gaining "No ads" offers a reload instead.
+    (() => {
+      let loaded = false, member = false, offered = false;
+      function loadAds() {
+      loaded = true;
       const network = document.createElement("script");
       network.src = "/libs/main.js";
       network.onload = () => {
@@ -409,7 +415,29 @@ is “mapped the trail before lunch.”</pre>
       const script = document.createElement("script");
       script.src = "https://partner.senty.com.au/partner.js";
       document.body.appendChild(script);
-    }).catch(() => {});
+      }
+      async function check() {
+        try {
+          const r = await fetch("/v1/api/account/ads", { cache: "no-store" });
+          const { showAds, member: signedIn } = await r.json();
+          member = !!signedIn;
+          if (showAds && !loaded) loadAds();
+          else if (!showAds && loaded && !offered) {
+            offered = true;
+            const { toast } = await import("/assets/js/ui.js");
+            toast("Ad-free is now active on your account.", {
+              title: "My Account",
+              timeout: 30_000,
+              buttons: [{ label: "Reload to apply", onclick: () => location.reload() }],
+            });
+          }
+        } catch {}
+      }
+      window.shadowAccount = { refresh: check };
+      check();
+      setInterval(() => member && !document.hidden && check(), 60_000);
+      document.addEventListener("visibilitychange", () => member && !document.hidden && check());
+    })();
   </script>
 </body>
 

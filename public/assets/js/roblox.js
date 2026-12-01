@@ -1,3 +1,4 @@
+import { notMadeForWeb } from "/assets/js/roblox-join.js";
 // Roblox in Shadow: the shell side of shadow://roblox (roblox.html / roblox-page.js).
 //
 // Everything runs in the user's browser, as the user:
@@ -161,6 +162,9 @@ export class RobloxBridge {
     if (!id) return;
     const access = await fetch("/v1/api/account/access/roblox", {cache:"no-store"});
     if (!access.ok) return this.tabs.createTab("shadow://roblox");
+    // Roblox refused this game for web before: offer desktop join up front instead of letting the
+    // player fail first. Declining still launches (the player shows Roblox's error).
+    if (!this.tabs?.robloxDesktopJoin && notMadeForWeb(id)) await this.tabs?.offerDesktopJoin?.(id);
     // Shows in the console which way the join will go (games not made for web need it on).
     console.info(`[desktop join] ${this.tabs?.robloxDesktopJoin ? "on" : "off"} for place ${id}`);
     const params = new URLSearchParams({ placeId: id });

@@ -16,10 +16,7 @@ const params = new URLSearchParams(location.search);
 const callback = location.pathname === "/discord/callback";
 if (!callback) {
   if (params.has("mirror"))
-    tabState.setItem(
-      "return",
-      JSON.stringify(Object.fromEntries(params)),
-    );
+    tabState.setItem("return", JSON.stringify(Object.fromEntries(params)));
   else tabState.removeItem("return");
 }
 if (callback || params.get("tab") !== "1") history.replaceState(null, "", "/");
@@ -59,6 +56,7 @@ if (embedded) {
       run(async () => {
         if (e.data.result.error) throw Error("Discord linking was canceled.");
         display(await post("/discord/finish", e.data.result));
+        changed();
       });
   });
 }
@@ -75,39 +73,64 @@ async function post(path, data = {}, allowGuest = false) {
   const result = await response.json();
   if (!response.ok) {
     if (response.status === 401) {
-      tabState.removeItem("session");
-      el("credentials").hidden = false;
-      el("member").hidden = true;
+      signedOut();
       if (allowGuest) return null;
     }
-    throw Error(result.error || "Request failed.");
+    throw Object.assign(Error(result.error || "Request failed."), {
+      status: response.status,
+    });
   }
   return result;
 }
+// Tell the Shadow tab (choose.js) that perks may have changed, so ads etc. update without a reload.
+const changed = () => embedded && send("account-changed");
+
+const perkNames = {
+  noAds: "Ad-free",
+  roblox: "Roblox",
+  ai: "Shadow AI",
+  video: "Invidious",
+  aiPlus: "AI+ limits",
+};
+let lastPerks = "";
+let userName = "";
 function display(status) {
-  el("title").textContent = "Your account";
+  if (status.name) userName = status.name;
+  el("title").textContent = userName ? "Hey, " + userName : "My Account";
+  el("subtitle").textContent = status.admin
+    ? "Shadow administrator"
+    : status.linked
+      ? "Perks follow your Discord roles."
+      : "Link Discord to unlock your role perks.";
+  el("avatar").replaceChildren(
+    userName
+      ? userName[0]
+      : Object.assign(new Image(), { src: "/brand.png", alt: "" }),
+  );
   el("credentials").hidden = true;
   el("member").hidden = false;
-  const perks = Object.entries({
-    noAds: "Ad-free",
-    roblox: "Roblox",
-    ai: "Shadow AI",
-    video: "Invidious",
-  })
-    .filter(([key]) => status.permissions[key])
-    .map(([, label]) => label);
-  el("benefit").replaceChildren(
-    ...(perks.length ? perks : ["Standard access"]).map((name) => {
-      const tag = document.createElement("span");
-      tag.textContent = name;
-      return tag;
-    }),
-  );
+  const perks = Object.keys(perkNames).filter((key) => status.permissions[key]);
+  const key = perks.join();
+  if (key !== lastPerks) {
+    // Only re-render (and re-animate) when something actually changed.
+    if (lastPerks) changed();
+    lastPerks = key;
+    el("benefit").replaceChildren(
+      ...(perks.length
+        ? perks.map((p, i) => {
+            const tag = make("span", null, perkNames[p]);
+            tag.style.animationDelay = i * 40 + "ms";
+            return tag;
+          })
+        : [make("span", "none", "Standard access")]),
+    );
+  }
   el("discord-status").textContent = status.linked
-    ? "Connected"
+    ? "Connected · roles sync automatically"
     : status.discordEnabled
-      ? "Connect to sync your server roles."
-      : "Discord linking is unavailable.";
+      ? "Connect to sync your server roles"
+      : "Linking is unavailable";
+  document.querySelector(".discord").classList.toggle("linked", status.linked);
   if (embedded) connectMirror();
   el("adminToggle").hidden = !status.admin;
   if (!status.admin) resetAdmin();
@@ -117,6 +140,26 @@ function display(status) {
   if (target)
     el("continue").textContent = "Continue to " + new URL(target.mirror).host;
 }
+function signedOut(message = "") {
+  tabState.removeItem("session");
+  resetAdmin();
+  connecting = false;
+  lastPerks = userName = "";
+  register = false;
+  el("mirror").textContent = "";
+  el("title").textContent = "Welcome back";
+  el("subtitle").textContent =
+    "Sign in to sync your perks across every mirror.";
+  el("avatar").replaceChildren(
+    Object.assign(new Image(), { src: "/brand.png", alt: "" }),
+  );
+  el("submit").textContent = "Sign in";
+  el("mode").textContent = "Create an account";
+  el("password").autocomplete = "current-password";
+  el("member").hidden = true;
+  el("credentials").hidden = false;
+  el("message").textContent = message;
+}
 async function run(action) {
   el("message").textContent = "";
   try {
@@ -125,24 +168,35 @@ async function run(action) {
     el("message").textContent = err.message;
   }
 }
-/* ---- Admin: pick a role, then tick the features it unlocks ----
-   The server stores rules per feature (feature -> groups). This panel edits the same data from
-   the other side and saves each changed feature with its own revision. */
-const notes = {
-  noAds: "Hides ads on every mirror",
-  roblox: "Roblox web player",
-  ai: "Shadow AI chat",
-  video: "Invidious video",
-};
+// Roles can change in Discord (or in the admin panel) while this page is open: keep perks current.
+async function refresh() {
+  // The session can live in the central cookie alone, so don't require one in tab storage.
+  if (document.hidden || el("member").hidden) return;
+  try {
+    display(await post("/status"));
+  } catch {}
+}
+setInterval(refresh, 60_000);
+document.addEventListener("visibilitychange", refresh);
+
+/* ---- Admin: pick a role, then switch the perks it unlocks ----
+   The server stores rules per feature (feature -> groups); this edits the same data from the role's
+   side. Each switch saves at once, one request at a time, guarded by that feature's revision. */
 const builtins = [
-  { id: "public", name: "Everyone", hint: "Including guests", color: null },
+  { id: "public", name: "Everyone", color: null },
   { id: "boost", name: "Server boosters", color: "#f47fff" },
 ];
 let model = null; // { guild, roles, features, rules }
-let draft = null; // feature -> Set of group ids, with unsaved edits
 let current = null; // selected group id
-let shown = []; // groups currently in the list
-let active = -1; // keyboard highlight in the list
+let shown = []; // groups in the open list
+let active = -1; // keyboard highlight
+let queue = Promise.resolve(); // serialises saves
+const make = (tag, cls, text) => {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text != null) node.textContent = text;
+  return node;
+};
 const svg = (d, cls) => {
   const ns = "http://www.w3.org/2000/svg";
   const s = document.createElementNS(ns, "svg");
@@ -154,53 +208,27 @@ const svg = (d, cls) => {
   s.append(path);
   return s;
 };
-const make = (tag, cls, text) => {
-  const node = document.createElement(tag);
-  if (cls) node.className = cls;
-  if (text != null) node.textContent = text;
-  return node;
-};
 const allGroups = () => [...builtins, ...model.roles];
 const group = (id) => allGroups().find((g) => g.id === id);
-// Colourless roles (and "Everyone") borrow the theme accent so checkboxes stay visible.
+// Colourless roles (and Everyone) borrow the theme accent so switches stay visible.
 const tint = (g) => g?.color || "var(--accent)";
+const has = (feature, id) => model.rules[feature].groups.includes(id);
 const granted = (id) =>
-  Object.keys(model.features).filter((f) => draft[f].has(id)).length;
-const dirty = () =>
-  Object.keys(model.features).filter((f) => {
-    const saved = model.rules[f].groups;
-    return (
-      saved.length !== draft[f].size || saved.some((g) => !draft[f].has(g))
-    );
-  });
+  Object.keys(model.features).filter((f) => has(f, id)).length;
 function adminMessage(text, error = false) {
   el("adminStatus").textContent = text;
   el("adminStatus").classList.toggle("error", error);
 }
-async function runAdmin(action) {
-  adminMessage("");
-  try {
-    await action();
-  } catch (err) {
-    adminMessage(err.message, true);
-  }
-}
-function syncDraft() {
-  draft = Object.fromEntries(
-    Object.entries(model.rules).map(([f, r]) => [f, new Set(r.groups)]),
-  );
-}
 function dot(g) {
   const d = make("span", "role-dot");
-  if (g.color || g.id === "public")
-    d.style.setProperty("--c", g.color || "var(--accent)");
+  if (g.color || g.id === "public") d.style.setProperty("--c", tint(g));
   return d;
 }
 function count(g) {
   const n = granted(g.id);
   const c = make("span", "role-count" + (n ? " on" : ""), String(n));
   c.style.setProperty("--c", tint(g));
-  c.title = n + " of " + Object.keys(model.features).length + " features";
+  c.title = n + " of " + Object.keys(model.features).length + " perks";
   return c;
 }
 function renderPick() {
@@ -268,54 +296,60 @@ function choose(id) {
   renderFeatures();
 }
 function renderFeatures() {
-  const isPublic = current === "public";
-  const rows = Object.entries(model.features).map(([f, name]) => {
-    const row = make("label", "check-row");
+  const rows = Object.entries(model.features).map(([feature, name]) => {
+    const row = make("label", "perk");
     const box = make("input");
     box.type = "checkbox";
-    box.checked = draft[f].has(current);
-    const text = make("span", "check-text", name);
-    const hint =
-      !isPublic && draft[f].has("public")
-        ? "Everyone already has this"
-        : notes[f];
-    if (hint) text.append(make("small", null, hint));
-    const mark = () =>
-      row.classList.toggle(
-        "dirty",
-        box.checked !== model.rules[f].groups.includes(current),
-      );
-    box.onchange = () => {
-      draft[f][box.checked ? "add" : "delete"](current);
-      mark();
-      renderPick();
-      // Toggling "Everyone" changes the hint on other roles' rows; this role's rows are fine.
-      updateActions();
-    };
-    mark();
-    const check = make("span", "check-box");
-    check.append(svg("M3.5 8.5l3 3 6-7"));
-    row.append(box, check, text);
+    box.checked = has(feature, current);
+    row.append(box, make("span", "switch"), make("span", "perk-name", name));
+    // Already everyone's: say so, so a role toggle that changes nothing isn't confusing.
+    if (current !== "public" && has(feature, "public"))
+      row.append(make("span", "perk-tag", "Everyone"));
+    box.onchange = () => save(feature, box.checked, row, box);
     return row;
   });
   el("features").replaceChildren(...rows);
-  updateActions();
 }
-function updateActions() {
-  const n = dirty().length;
-  el("saveRule").disabled = !n;
-  el("discardRule").disabled = !n;
-  el("saveRule").textContent = n
-    ? "Save " + n + " change" + (n > 1 ? "s" : "")
-    : "Saved";
+function save(feature, on, row, box) {
+  const id = current;
+  row.classList.add("saving");
+  queue = queue.then(async () => {
+    try {
+      const groups = new Set(model.rules[feature].groups);
+      on ? groups.add(id) : groups.delete(id);
+      model.rules = await post("/admin/save", {
+        feature,
+        groups: [...groups],
+        revision: model.rules[feature].revision,
+      });
+      adminMessage("");
+      row.classList.remove("saved");
+      void row.offsetWidth; // restart the flash
+      row.classList.add("saved");
+    } catch (err) {
+      box.checked = !on;
+      if (err.status === 409) {
+        await loadRoles().catch(() => {});
+        adminMessage("Another admin changed this. Reloaded, try again.", true);
+      } else adminMessage(err.message, true);
+    } finally {
+      row.classList.remove("saving");
+      if (model) {
+        renderPick();
+        if (id === "public") renderFeatures(); // the "Everyone" tags change
+      }
+    }
+  });
+  // Once the burst of toggles settles, refresh this account's own perks.
+  const mine = queue;
+  queue.then(() => mine === queue && refresh());
 }
 async function loadRoles() {
   el("reloadRoles").classList.add("spin");
   el("reloadRoles").disabled = true;
   try {
     model = await post("/admin/roles");
-    syncDraft();
-    el("guild").textContent = "Shadow server · " + model.guild;
+    el("reloadRoles").title = "Reload roles · server " + model.guild;
     if (!current || !group(current)) current = model.roles[0]?.id || "public";
     renderPick();
     renderFeatures();
@@ -323,6 +357,14 @@ async function loadRoles() {
   } finally {
     el("reloadRoles").classList.remove("spin");
     el("reloadRoles").disabled = false;
+  }
+}
+async function runAdmin(action) {
+  adminMessage("");
+  try {
+    await action();
+  } catch (err) {
+    adminMessage(err.message, true);
   }
 }
 function setAdmin(open) {
@@ -334,7 +376,7 @@ function setAdmin(open) {
 }
 function resetAdmin() {
   setAdmin(false);
-  model = draft = current = null;
+  model = current = null;
   el("editor").hidden = true;
   el("features").replaceChildren();
   el("rolePick").replaceChildren();
@@ -374,35 +416,22 @@ el("roleSearch").onkeydown = (e) => {
 document.addEventListener("pointerdown", (e) => {
   if (!el("picker").contains(e.target)) closePop();
 });
-el("discardRule").onclick = () => {
-  syncDraft();
-  renderPick();
-  renderFeatures();
-};
-el("saveRule").onclick = () =>
-  runAdmin(async () => {
-    const changed = dirty();
-    el("saveRule").disabled = true;
-    try {
-      // One request per feature, each guarded by that feature's revision.
-      for (const feature of changed)
-        model.rules = await post("/admin/save", {
-          feature,
-          groups: [...draft[feature]],
-          revision: model.rules[feature].revision,
-        });
-    } finally {
-      renderPick();
-      renderFeatures();
-    }
-    adminMessage(
-      "Saved " + changed.map((f) => model.features[f]).join(", ") + ".",
-    );
-    display(await post("/status"));
-  });
+document.addEventListener("keydown", (e) => {
+  if (
+    e.key === "Escape" &&
+    el("rolePop").hidden &&
+    el("main").classList.contains("admin-open")
+  )
+    el("closeAdmin").click();
+});
+
+/* ---- sign in / out, Discord ---- */
 el("mode").onclick = () => {
   register = !register;
   el("title").textContent = register ? "Create an account" : "Welcome back";
+  el("subtitle").textContent = register
+    ? "One account, every Shadow mirror."
+    : "Sign in to sync your perks across every mirror.";
   el("submit").textContent = register ? "Create account" : "Sign in";
   el("mode").textContent = register
     ? "Use an existing account"
@@ -441,22 +470,13 @@ el("unlink").onclick = () =>
   run(async () => {
     await post("/discord/unlink");
     display(await post("/status"));
+    changed();
   });
 el("logout").onclick = () =>
   run(async () => {
     await post("/logout");
-    resetAdmin();
-    connecting = false;
-    el("mirror").textContent = "";
-    el("title").textContent = "Welcome back";
-    register = false;
-    el("submit").textContent = "Sign in";
-    el("mode").textContent = "Create an account";
-    el("password").autocomplete = "current-password";
-    tabState.removeItem("session");
-    el("member").hidden = true;
-    el("credentials").hidden = false;
-    el("message").textContent = "Signed out on all mirrors.";
+    signedOut("Signed out on all mirrors.");
+    changed();
   });
 run(async () => {
   const status = await post("/status", {}, true);
@@ -465,5 +485,6 @@ run(async () => {
   if (callback) {
     if (params.has("error")) throw Error("Discord linking was canceled.");
     display(await post("/discord/finish", Object.fromEntries(params)));
+    changed();
   }
 });
