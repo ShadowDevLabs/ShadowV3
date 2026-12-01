@@ -95,6 +95,7 @@ const perkNames = {
 let lastPerks = "";
 let userName = "";
 function display(status) {
+  el("resumeSession").hidden = true;
   if (status.name) userName = status.name;
   el("title").textContent = userName ? "Hey, " + userName : "My Account";
   el("subtitle").textContent = status.admin
@@ -141,6 +142,7 @@ function display(status) {
     el("continue").textContent = "Continue to " + new URL(target.mirror).host;
 }
 function signedOut(message = "") {
+  el("resumeSession").hidden = true;
   tabState.removeItem("session");
   resetAdmin();
   connecting = false;
@@ -478,9 +480,42 @@ el("logout").onclick = () =>
     signedOut("Signed out on all mirrors.");
     changed();
   });
+// A central cookie can exist in a first-party tab but be withheld in this frame.
+// Ask for access on a real click when the browser requires user activation.
+async function restoreCentralSession() {
+  const resume = el("resumeSession");
+  resume.disabled = true;
+  try {
+    await document.requestStorageAccess();
+  } catch {
+    signedOut("Sign in to continue on this mirror.");
+    return;
+  } finally {
+    resume.disabled = false;
+  }
+  const status = await post("/status", {}, true);
+  if (status) display(status);
+}
+el("resumeSession").onclick = () => run(restoreCentralSession);
+
+async function offerCentralSession() {
+  if (!embedded || target.central !== "1" || !document.requestStorageAccess ||
+      !document.hasStorageAccess || await document.hasStorageAccess()) return;
+  let permission;
+  try {
+    permission = await navigator.permissions.query({ name: "storage-access" });
+  } catch {
+    // Some browsers implement the storage API without a permission query.
+  }
+  if (permission?.state === "denied") return;
+  if (permission?.state === "granted") return restoreCentralSession();
+  el("credentials").hidden = true;
+  el("resumeSession").hidden = false;
+  el("subtitle").textContent = "Continue to use your Shadow account on this mirror.";
+}
 run(async () => {
   const status = await post("/status", {}, true);
-  if (!status) return;
+  if (!status) return offerCentralSession();
   display(status);
   if (callback) {
     if (params.has("error")) throw Error("Discord linking was canceled.");
