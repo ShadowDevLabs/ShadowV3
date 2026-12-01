@@ -35,7 +35,7 @@ function openGameTab(game) {
   const iconUrl = resolveAsset(game.imageUrl);
   // /pages/embed/ wraps the game in a chromeless iframe and syncs the tab's
   // title/favicon. Site-absolute so it resolves the same from any Shadow page.
-  const embedUrl = `/pages/embed/?url=${encodeURIComponent(gameUrl)}&title=${encodeURIComponent(game.label || '')}&icon=${encodeURIComponent(iconUrl)}&src=books`;
+  const embedUrl = `/pages/embed/?url=${encodeURIComponent(gameUrl)}&icon=${encodeURIComponent(iconUrl)}&src=books`;
 
   try {
     const tabsApi = window.parent?.tabs;
@@ -49,11 +49,26 @@ function openGameTab(game) {
 const HEART_FILLED = `<svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px" fill="currentColor"><path d="m480-120-58-52q-101-91-167-157T150-447.5Q111-500 95.5-544T80-634q0-94 63-157t157-63q52 0 99 22t81 62q34-40 81-62t99-22q94 0 157 63t63 157q0 46-15.5 90T810-447.5Q771-395 705-329T538-172l-58 52Z"/></svg>`;
 const HEART_EMPTY  = `<svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px" fill="currentColor"><path d="m480-120-58-52q-101-91-167-157T150-447.5Q111-500 95.5-544T80-634q0-94 63-157t157-63q52 0 99 22t81 62q34-40 81-62t99-22q94 0 157 63t63 157q0 46-15.5 90T810-447.5Q771-395 705-329T538-172l-58 52Zm0-108q96-86 158-147.5t98-107q36-45.5 50-81t14-70.5q0-60-40-100t-100-40q-47 0-87 26.5T518-680h-76q-15-41-55-67.5T300-774q-60 0-100 40t-40 100q0 35 14 70.5t50 81q36 45.5 98 107T480-228Zm0-273Z"/></svg>`;
 
+// Thumbnails load as blob: URLs, so the DOM has no image paths (some name the game).
+const blobs = new Map();
+function blobSrc(src) {
+  if (!blobs.has(src)) blobs.set(src, fetch(src).then(r => r.ok ? r.blob() : Promise.reject()).then(b => URL.createObjectURL(b)));
+  return blobs.get(src);
+}
+
+// Hidden, empty elements of random tags between cards, so the grid isn't a run of identical siblings.
+// display:none children take no grid cell, so the layout doesn't change.
+const DECOY_TAGS = ['div', 'span', 'section', 'i', 'b', 'p', 'aside'];
+function decoy() {
+  const el = document.createElement(DECOY_TAGS[Math.random() * DECOY_TAGS.length | 0]);
+  el.hidden = true;
+  return el;
+}
+
 function buildCard(game) {
   const a = document.createElement('a');
   a.className = 'card';
   a.href = '#';
-  a.dataset.gameLabel = game.label;
   a.addEventListener('click', e => {
     e.preventDefault();
     openGameTab(game);
@@ -66,8 +81,8 @@ function buildCard(game) {
 
   if (game.imageUrl) {
     const img = document.createElement('img');
-    img.src = resolveAsset(game.imageUrl);
-    img.alt = game.label;
+    img.alt = ''; // the card's name says it, ciphered; an alt would be plain text
+    blobSrc(resolveAsset(game.imageUrl)).then(u => { img.src = u; }, () => img.onerror());
     img.loading = 'lazy';
     img.decoding = 'async';
     img.onload = () => {
@@ -141,7 +156,10 @@ function renderMore() {
   if (rendered >= visible.length) return;
   const frag = document.createDocumentFragment();
   const end = Math.min(rendered + BATCH, visible.length);
-  for (let i = rendered; i < end; i++) frag.appendChild(buildCard(visible[i]));
+  for (let i = rendered; i < end; i++) {
+    frag.appendChild(buildCard(visible[i]));
+    for (let n = Math.random() * 3 | 0; n > 0; n--) frag.appendChild(decoy());
+  }
   rendered = end;
   grid.insertBefore(frag, sentinel);
   // Re-arm: if the sentinel is still on screen, this fires again and keeps
@@ -151,7 +169,7 @@ function renderMore() {
 
 function renderVisible() {
   const grid = document.getElementById('grid');
-  grid.querySelectorAll('.card').forEach(c => c.remove());
+  [...grid.children].forEach(c => { if (c !== sentinel && !c.classList.contains('empty')) c.remove(); });
   rendered = 0;
   if (!sentinel) {
     sentinel = document.createElement('div');
@@ -241,7 +259,8 @@ function debounce(fn, ms) {
 async function init() {
   await loadFavorites();
   try {
-    const data = await fetch('learningcourses.json').then(r => r.json());
+    // Served deflated (index.js: /books/data) so the names don't cross the network as text.
+    const data = await fetch('data').then(r => new Response(r.body.pipeThrough(new DecompressionStream('deflate-raw'))).json());
     allGames = data.games.filter(g => g.label !== 'Request Games');
     document.getElementById('loading').style.display = 'none';
     document.getElementById('grid').style.display = 'grid';
@@ -254,7 +273,7 @@ async function init() {
     window.addEventListener('offline', applyFilters);
   } catch {
     document.getElementById('loading').innerHTML =
-      '<div class="empty"><strong>ERROR</strong>Could not load learningcourses.json</div>';
+      '<div class="empty"><strong>ERROR</strong>Could not load the game list</div>';
   }
 }
 

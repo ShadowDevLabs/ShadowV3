@@ -889,6 +889,9 @@ class Tab {
     const titleContainer = document.createElement("div");
     titleContainer.className = "tab-title";
     tab.tab.appendChild(titleContainer);
+    // A tooltip is a plain attribute the font cipher can't hide, so it only exists while hovered.
+    tab.tab.addEventListener("mouseenter", () => (tab.tab.title = this.titleFor(tab)));
+    tab.tab.addEventListener("mouseleave", () => tab.tab.removeAttribute("title"));
 
     // Speaker: shown while the tab is making sound (or muted); click to mute.
     const audioBtn = document.createElement("span");
@@ -1720,7 +1723,6 @@ class Tab {
     const title = this.titleFor(tab);
     const titleEl = tab.tab.querySelector(".tab-title");
     if (titleEl.textContent !== title) titleEl.textContent = title;
-    tab.tab.title = title;
     // The Back/Forward list shows page titles; a page's title is only known once it has loaded.
     const entry = tab.hist[tab.histIndex];
     if (entry && !tab.loading && !tab.expecting && !tab.pendingUrl) entry.title = title;
