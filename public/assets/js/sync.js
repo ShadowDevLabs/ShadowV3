@@ -6,9 +6,15 @@
 // stores one opaque blob per account).
 //
 // Merging is simple: each device tracks keys it changed since its last sync. Pulls let remote win except
-// for those; a stale push gets a 409 and retries after a pull.
+// for those; a stale push gets a 409 and retries after a pull. AI chats merge chat by chat instead.
+//
+// Signed in to a Shadow account (and no code typed in by hand), the account supplies the code
+// (/v1/api/account/sync-code), so every mirror and device signed in to it syncs automatically. Shadow
+// keeps that code with the account, so this mode is encrypted at rest but not end-to-end, and it
+// leaves out the open-tabs list. A hand-typed code stays end-to-end and takes precedence.
 import { SettingsManager } from "/assets/js/settings_manager.js";
 import { toast } from "/assets/js/ui.js";
+import { fitChats, mergeChats } from "/assets/js/sync-merge.js";
 
 const API = "/v1/api/sync/";
 const settings = new SettingsManager();
@@ -21,8 +27,11 @@ const SYNCED = [
   "history", "save-tabs", "bookmarks-bar", "vertical-tabs", "force-dark",
   "downloads-autosave", "mask-text", "history-group-by-site", "reader",
   "bookmarks", "shortcuts", "workspaces", "site-settings",
+  "ai-chats",
 ];
 const MAX_VALUE_BYTES = 24 * 1024;
+// Bigger allowances for some keys (the server takes 1 MiB in all, encrypted and base64'd).
+const VALUE_LIMITS = { "ai-chats": 560 * 1024, bookmarks: 96 * 1024 };
 const PUSH_DELAY = 4000;
 const TAB_PUSH_INTERVAL = 5 * 60 * 1000;
 const PULL_INTERVAL = 5 * 60 * 1000;
@@ -74,6 +83,7 @@ async function decrypt(key, text) {
 class ShadowSync {
   constructor() {
     this.keys = null;
+    this.mode = ""; // "code" (typed in), "account" (from the Shadow account), or "" (off)
     this.version = 0;
     this.dirty = new Set();
     this.devices = {};
@@ -106,7 +116,9 @@ class ShadowSync {
     } catch {}
     window.addEventListener("online", () => this.enabled && this.sync().catch(() => {}));
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden && this.enabled && Date.now() - this.lastSync > PULL_INTERVAL) this.sync().catch(() => {});
+      if (document.hidden) return;
+      if (this.mode !== "code") this.checkAccount().catch(() => {});
+      else if (Date.now() - this.lastSync > PULL_INTERVAL) this.sync().catch(() => {});
     });
     setInterval(() => {
       if (this.enabled && !document.hidden && navigator.onLine) this.sync({ tabs: true }).catch(() => {});
@@ -114,9 +126,51 @@ class ShadowSync {
 
     if (code && crypto.subtle) {
       this.code = code;
+      this.mode = "code";
       this.keys = await deriveKeys(code);
       this.sync().catch(() => {});
+    } else await this.checkAccount().catch(() => {});
+  }
+
+  /**
+   * Account sync: on when this mirror has a signed-in Shadow account (and no hand-typed code), off
+   * again after signing out (local data stays). Called at start, on refocus, and by the shell when
+   * the account changes (window.shadowAccount).
+   */
+  async checkAccount() {
+    if (this.mode === "code" || !crypto.subtle) return;
+    let code = "", account = "";
+    try {
+      const res = await fetch("/v1/api/account/sync-code", { cache: "no-store" });
+      if (res.ok) ({ code, account } = await res.json());
+    } catch {
+      return; // offline: leave things as they are
     }
+    if (!code) {
+      if (this.mode === "account") {
+        this.keys = null;
+        this.mode = "";
+        this.code = "";
+        this.emit();
+      }
+      return;
+    }
+    if (this.mode === "account" && this.code === code) {
+      if (Date.now() - this.lastSync > PULL_INTERVAL) this.sync().catch(() => {});
+      return;
+    }
+    const linked = await settings.get("sync-account");
+    if (String(linked) !== String(account)) {
+      // First time this device syncs with this account: start from the account's copy (keys it
+      // doesn't have yet get pushed from here, chats merge).
+      this.version = 0;
+      this.dirty.clear();
+      await Promise.all([settings.set("sync-account", String(account)), settings.set("sync-version", 0), settings.set("sync-dirty", [])]);
+    }
+    this.code = code;
+    this.keys = await deriveKeys(code);
+    this.mode = "account";
+    await this.sync().catch(() => {});
   }
 
   onChange(callback) {
@@ -156,6 +210,7 @@ class ShadowSync {
     }
     this.keys = keys;
     this.code = code;
+    this.mode = "code";
     this.version = 0;
     // A new account starts from this device's data; a joined one from the remote copy.
     this.dirty = new Set(joining ? [] : SYNCED);
@@ -172,16 +227,18 @@ class ShadowSync {
     }
     this.keys = null;
     this.code = "";
+    this.mode = "";
     this.version = 0;
     this.devices = {};
     this.dirty.clear();
     clearTimeout(this.pushTimer);
-    await Promise.all(["sync-code", "sync-version", "sync-dirty", "sync-last"].map((key) => settings.remove(key)));
+    await Promise.all(["sync-code", "sync-version", "sync-dirty", "sync-last", "sync-account"].map((key) => settings.remove(key)));
     this.emit();
+    this.checkAccount().catch(() => {}); // falls back to account sync when signed in
   }
 
   get displayCode() {
-    return this.code ? formatCode(this.code) : "";
+    return this.code && this.mode === "code" ? formatCode(this.code) : "";
   }
 
   async setDeviceName(name) {
@@ -243,10 +300,29 @@ class ShadowSync {
   async applyRemote(remote, version) {
     this.applying = true;
     let changed = false;
+    const remoteSettings = remote.settings ?? {};
     try {
       for (const key of SYNCED) {
-        if (this.dirty.has(key) || !(key in (remote.settings ?? {}))) continue;
-        const value = remote.settings[key];
+        if (key === "ai-chats") {
+          if (!(key in remoteSettings)) continue;
+          const local = await settings.get(key);
+          const merged = mergeChats(local, remoteSettings[key]);
+          if (JSON.stringify(merged) !== JSON.stringify(local)) {
+            await settings.set(key, merged);
+            changed = true;
+          }
+          // This device had chats the account didn't: send them up.
+          if (JSON.stringify(merged.sessions.map((s) => [s.id, s.updatedAt])) !== JSON.stringify((remoteSettings[key]?.sessions ?? []).map((s) => [s.id, s.updatedAt])))
+            this.dirty.add(key);
+          continue;
+        }
+        if (!(key in remoteSettings)) {
+          // Something this device has that the account copy lacks (first sync here): push it.
+          if (this.version === 0 && (await settings.get(key)) !== undefined) this.dirty.add(key);
+          continue;
+        }
+        if (this.dirty.has(key)) continue;
+        const value = remoteSettings[key];
         if (JSON.stringify(await settings.get(key)) === JSON.stringify(value)) continue;
         await settings.set(key, value);
         changed = true;
@@ -270,9 +346,11 @@ class ShadowSync {
   async buildPayload() {
     const values = {};
     for (const key of SYNCED) {
-      const value = await settings.get(key);
+      let value = await settings.get(key);
       if (value === undefined) continue;
-      if (JSON.stringify(value).length > MAX_VALUE_BYTES) continue; // oversized values stay local
+      const limit = VALUE_LIMITS[key] ?? MAX_VALUE_BYTES;
+      if (key === "ai-chats") value = fitChats(value, limit);
+      else if (JSON.stringify(value).length > limit) continue; // oversized values stay local
       values[key] = value;
     }
     const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
@@ -285,7 +363,7 @@ class ShadowSync {
   /** This device's open tabs (private tabs, blank pages and local blobs left out). */
   localTabs() {
     const tabs = window.tabs;
-    if (!tabs) return [];
+    if (!tabs || this.mode === "account") return []; // account sync doesn't carry browsing
     return tabs.tabsArr
       .filter((tab) => !tab.private)
       .map((tab) => ({ url: tab.pendingUrl ?? tab.url, title: String(tabs.titleFor(tab) ?? "").slice(0, 80) }))

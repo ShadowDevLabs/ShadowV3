@@ -1,0 +1,23 @@
+# Temporary game-assets mirror (scripts/game-assets-mirror.mjs).
+#
+# Put this snippet at the top level of /etc/caddy/Caddyfile, then add `import game_assets` as the FIRST
+# line inside every Shadow site block (before its reverse_proxy to Shadow). Files already in
+# /var/www/game-assets are served by Caddy directly; everything else goes to the mirror service,
+# which streams it from the old server and saves it for next time.
+(game_assets) {
+	handle_path /books/files/* {
+		root * /var/www/game-assets
+		@have file {
+			try_files {path} {path}/index.html
+		}
+		handle @have {
+			header Cache-Control "public, max-age=604800"
+			file_server
+		}
+		handle {
+			reverse_proxy 127.0.0.1:8090 {
+				flush_interval -1
+			}
+		}
+	}
+}

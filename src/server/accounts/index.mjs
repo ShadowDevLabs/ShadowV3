@@ -90,6 +90,9 @@ export function accounts(
     CREATE INDEX IF NOT EXISTS tickets_expiry ON tickets(expires);
     CREATE TABLE IF NOT EXISTS throttle(key TEXT PRIMARY KEY, hits INTEGER NOT NULL, until INTEGER NOT NULL);`);
   const sql = (s) => db.prepare(s);
+  // Each account's sync code (public/assets/js/sync.js): signed-in members sync through it.
+  if (!sql("PRAGMA table_info(users)").all().some((c) => c.name === "sync"))
+    db.exec("ALTER TABLE users ADD COLUMN sync TEXT");
   const rules = permissionStore(db, roles);
   const now = Date.now;
   function issue(kind, uid, site, binding, ttl, parent = null) {
@@ -587,6 +590,24 @@ export function accounts(
       ?.slice(shellCookie.length + 1);
     return read(raw, "mirror", "https://" + req.headers.host);
   }
+  // The signed-in member's sync code, made on first use. Shadow keeps it with the account, so
+  // account sync is encrypted at rest but not end-to-end (a code typed by hand still is).
+  const SYNC_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789";
+  shell.get("/sync-code", (req, res) => {
+    const site = req.get("sec-fetch-site");
+    if (site && site !== "same-origin") return res.sendStatus(403);
+    const login = read(req.cookies[shellCookie], "mirror", req.accountOrigin);
+    if (!login) return res.status(401).json({ error: "Not signed in." });
+    let code = sql("SELECT sync FROM users WHERE id=?").get(login.uid)?.sync;
+    if (!code) {
+      const fresh = [...randomBytes(24)]
+        .map((b) => SYNC_ALPHABET[b % SYNC_ALPHABET.length])
+        .join("");
+      sql("UPDATE users SET sync=? WHERE id=? AND sync IS NULL").run(fresh, login.uid);
+      code = sql("SELECT sync FROM users WHERE id=?").get(login.uid).sync;
+    }
+    res.json({ code, account: login.uid });
+  });
   shell.get("/access/roblox", async (req, res) =>
     res.sendStatus((await allowed(req, "roblox")) ? 204 : 403),
   );

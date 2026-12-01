@@ -1,6 +1,7 @@
 import { renderMarkdown } from "/dist/markdown.js";
 
 import { confirmRemoval } from "/assets/js/ui.js";
+import { SettingsManager } from "/assets/js/settings_manager.js";
 
 const textarea = document.querySelector(".input-container textarea");
 const sendBtn = document.querySelector(".send-btn");
@@ -18,6 +19,11 @@ const chatSearch = document.getElementById("chat-search");
 
 const USER = "user";
 const ASSISTANT = "assistant";
+// Chats live in IndexedDB (settingsDB, key "ai-chats") as { v, sessions, deleted }, which sync
+// (assets/js/sync.js) carries to the user's other devices and Shadow account. The localStorage key is
+// the old home, read once to move existing chats over.
+const store = new SettingsManager();
+const CHATS_KEY = "ai-chats";
 const STORAGE_KEY = "shadow-ai-sessions-v1";
 const MODEL_KEY = "shadow-ai-model";
 const CONTEXT_LIMIT = 12;
@@ -37,6 +43,9 @@ const ICONS = {
 
 let csrfToken = null;
 let sessions = [];
+let deleted = {}; // chat id -> when it was deleted, so sync doesn't bring it back
+let lastWritten = ""; // the JSON this page last saved, to tell its own echo from another tab's edit
+let saveTimer = null;
 let activeSessionId = null;
 let pendingSessionId = null; // the chat waiting on an answer; one at a time
 let lastError = null; // { sessionId, message }: shown under that chat, never saved
@@ -54,27 +63,71 @@ function createSession() {
   return { id: crypto.randomUUID(), title: "New chat", messages: [], updatedAt: Date.now() };
 }
 
-function loadSessions() {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
-    if (!Array.isArray(parsed)) return [];
-    return parsed
+const cleanSessions = (list) =>
+  (Array.isArray(list) ? list : [])
       .filter((s) => s && typeof s.id === "string" && Array.isArray(s.messages))
       .map((s) => ({
         ...s,
         // Older versions saved failed requests as "Error: ..." replies, which then went back to the model.
         messages: s.messages.filter((m) => typeof m?.content === "string" && !(m.role === ASSISTANT && m.content.startsWith("Error: "))),
       }));
-  } catch {
-    return [];
+
+async function loadSessions() {
+  let value;
+  try {
+    value = await store.get(CHATS_KEY);
+  } catch {}
+  if (value === undefined) {
+    // First run with IndexedDB: bring over chats from localStorage.
+    let old = [];
+    try {
+      old = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+    } catch {}
+    value = { v: 1, sessions: cleanSessions(old), deleted: {} };
+    if (value.sessions.length) {
+      await writeSessions(value);
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch {}
+    }
   }
+  deleted = value?.deleted && typeof value.deleted === "object" ? value.deleted : {};
+  return cleanSessions(value?.sessions);
 }
 
-function persistSessions() {
+async function writeSessions(value) {
+  lastWritten = JSON.stringify(value);
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
-  } catch {} // full or blocked storage: the chat still works for this visit
+    await store.set(CHATS_KEY, value);
+  } catch {} // blocked storage: the chat still works for this visit
 }
+
+function persistSessions(now = false) {
+  clearTimeout(saveTimer);
+  // Empty "New chat" placeholders aren't worth keeping or syncing.
+  const save = () => writeSessions({ v: 1, sessions: sessions.filter((s) => s.messages.length), deleted });
+  if (now) return save();
+  saveTimer = setTimeout(save, 250);
+}
+
+// Another tab, or sync, changed the chats: pick them up (not while an answer is on its way).
+async function reloadFromStore() {
+  if (pendingSessionId) return setTimeout(reloadFromStore, 1000);
+  const value = await store.get(CHATS_KEY).catch(() => undefined);
+  if (!value || JSON.stringify(value) === lastWritten) return;
+  lastWritten = JSON.stringify(value);
+  deleted = value.deleted ?? {};
+  const keep = sessions.filter((s) => !s.messages.length); // a blank chat open here
+  sessions = [...cleanSessions(value.sessions), ...keep];
+  if (sessions.length === 0) sessions = [createSession()];
+  if (!getActiveSession()) activeSessionId = newestFirst()[0].id;
+  renderChatList();
+  renderMessages();
+  updateComposer();
+}
+try {
+  new BroadcastChannel("shadow-settings").addEventListener("message", (e) => e.data?.key === CHATS_KEY && reloadFromStore());
+} catch {}
 
 const getSessionById = (id) => sessions.find((s) => s.id === id) || null;
 const getActiveSession = () => getSessionById(activeSessionId);
@@ -183,6 +236,7 @@ function createAndSwitchSession() {
 
 function deleteSession(id) {
   sessions = sessions.filter((s) => s.id !== id);
+  deleted[id] = Date.now();
   if (lastError?.sessionId === id) lastError = null;
   if (sessions.length === 0) sessions.push(createSession());
   if (activeSessionId === id || !getActiveSession()) activeSessionId = newestFirst()[0].id;
@@ -812,7 +866,9 @@ async function askFromAssistant(prompt) {
 /* ---- start ---- */
 
 async function init() {
-  sessions = loadSessions();
+  // Ask the browser not to evict Shadow's storage (chats, settings) under disk pressure.
+  navigator.storage?.persist?.().catch(() => {});
+  sessions = await loadSessions();
   if (sessions.length === 0) sessions = [createSession()];
   activeSessionId = newestFirst()[0].id;
 
@@ -842,6 +898,7 @@ async function init() {
   newChatBtn.addEventListener("click", createAndSwitchSession);
   chatSearch.addEventListener("input", renderChatList);
   window.addEventListener("pagehide", () => {
+    if (saveTimer) persistSessions(true);
     closeAssistantWindow();
     stopScreenShare();
   });

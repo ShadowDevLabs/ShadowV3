@@ -31,6 +31,7 @@ bindSwitch($("bookmarksBarSwitch"), "bookmarks-bar", { fallback: true });
 bindSwitch($("forceDarkSwitch"), "force-dark");
 bindSwitch($("downloadsAutosaveSwitch"), "downloads-autosave", { fallback: true });
 bindSwitch($("maskTextSwitch"), "mask-text", { fallback: true });
+bindSwitch($("webRtcGuardSwitch"), "webrtc-guard", { fallback: true });
 bindDesktopJoin($("robloxDesktopJoinSwitch"), settings, (() => {
   try {
     return window.top.shadowUI;
@@ -115,13 +116,17 @@ function renderSync() {
     $("syncDevicesSection").hidden = true;
     return;
   }
+  // Account sync: the code belongs to the Shadow account, so there's nothing to copy or disconnect here.
+  const account = sync.mode === "account";
+  for (const el of [$("syncCode").previousElementSibling, $("syncCode"), $("syncCopy"), $("syncDisconnect"), $("syncWipe")]) if (el) el.hidden = account;
   $("syncCode").value = sync.displayCode;
   if (document.activeElement !== $("syncDeviceName")) $("syncDeviceName").value = sync.deviceName;
+  const when = sync.lastSync ? `Last synced ${new Date(sync.lastSync).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.` : "Syncing…";
   syncStatus.textContent = sync.lastError
     ? `Sync problem: ${sync.lastError}`
-    : sync.lastSync
-      ? `Last synced ${new Date(sync.lastSync).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`
-      : "Syncing…";
+    : account
+      ? `Syncing settings, bookmarks, shortcuts and AI chats with your Shadow account. ${when}`
+      : when;
 
   const devices = sync.otherDevices();
   const box = $("syncDevices");
