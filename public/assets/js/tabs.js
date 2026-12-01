@@ -1,6 +1,7 @@
 import { threadedTransport } from "/assets/js/transport-thread.js";
 // import { RobloxBridge, wasmJoinId } from "/assets/js/roblox.js";
 import { directFetch } from "/assets/js/direct-cdn.js";
+import { gameDisplayUrl, resolveGameUrl, GAMES_PREFIX } from "/assets/js/game-urls.js";
 import { guardWebRtc, watchResources, noteLeak, leaks, watchHuman, humanLog } from "/assets/js/privacy-guard.js";
 import { installWebTransport, wtWorkerPreamble } from "/assets/js/webtransport-shim.js";
 // import { hookRobloxSite, fixPlayLaunch } from "/assets/js/roblox-site.js";
@@ -709,6 +710,8 @@ class Tab {
     }
 
     let url = self.resolveInput(src, this.searchEngine);
+    // shadow://games/<name>: the game's embed page, or the games library if there's no such game.
+    if (url.startsWith(GAMES_PREFIX)) url = (await resolveGameUrl(url)) ?? "shadow://books";
     // An extension can replace the new tab page (manifest chrome_url_overrides.newtab), as in Chrome.
     if (url === "shadow://new") url = (await this.newTabOverride()) ?? url;
     if (/^https?:/i.test(url) && !this.isExtensionUrl(url)) {
@@ -1500,8 +1503,9 @@ class Tab {
   /** The tab's URL may have changed: refresh the strip, omnibox, history, saved tabs. */
   noteNavigation(tab, how) {
     if (!this.tabsArr.includes(tab)) return;
-    const url = this.currentUrl(tab);
-    if (url && url !== "about:blank") tab.url = url;
+    const raw = this.rawUrl(tab);
+    if (raw && raw !== "about:blank") tab.url = raw;
+    const url = gameDisplayUrl(raw) ?? raw;
     this.recordHistory(tab, url, how);
     // Websites assume a white canvas; Shadow's own pages paint their own background.
     tab.iframe.classList.toggle("proxied", this.isProxied(tab));
@@ -1659,8 +1663,15 @@ class Tab {
     }
   }
 
-  /** The real URL a tab is showing: https://…, shadow://…, or chrome-extension://… */
+  /** The URL a tab is showing, as the address bar shows it: https://…, shadow://…,
+   *  chrome-extension://…, or shadow://games/<name> for a game (game-urls.js). */
   currentUrl(tab) {
+    const url = this.rawUrl(tab);
+    return gameDisplayUrl(url) ?? url;
+  }
+
+  /** What the tab actually loaded (a game is its /pages/embed/ URL). */
+  rawUrl(tab) {
     if (tab.pendingUrl) return tab.pendingUrl;
     let loc;
     try {
@@ -1715,7 +1726,7 @@ class Tab {
   iconFor(tab) {
     if (tab.icon) return tab.icon;
     const url = tab.pendingUrl ?? this.currentUrl(tab) ?? "";
-    if (isInternal(url)) return internalIcon(url);
+    if (isInternal(url) && !url.startsWith(GAMES_PREFIX)) return internalIcon(url);
     if (!tab.pendingUrl && this.isProxied(tab)) {
       try {
         const doc = tab.iframe.contentDocument;
