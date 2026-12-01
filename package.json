@@ -52,6 +52,7 @@
     }
   },
   "allowScripts": {
+    "@fails-components/webtransport-transport-http3-quiche@1.6.12": true,
     "bufferutil@4.2.0": true,
     "esbuild@0.25.12": true
   },
