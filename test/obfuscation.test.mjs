@@ -55,10 +55,12 @@ const re = /"card"/; // regex, not a string
 style.textContent = \`
   * { box-sizing: border-box; }
   .card { color: red; }\`;`],
-    ["/more.css", `.tab-x { }`],
+    ["/more.css", `.tab-x { } :root.aurora { } :root.ember { }`],
+    ["/themes.json", JSON.stringify([{ value: "aurora" }, { value: "ember" }])],
   ]);
   const { map, render, assetPath } = buildUiRewrite(sources, "seed");
   for (const name of ["panel", "card", "hot"]) assert.match(map.get(name), /^[a-z][a-z0-9]{4,8}$/);
+  assert.ok(!map.has("aurora") && !map.has("ember"), "theme names read from JSON match CSS selectors");
   assert.ok(!map.has("dark"), "value= data keeps its name");
   assert.ok(!map.has("tab-x"), "names built from a fragment keep their name");
 

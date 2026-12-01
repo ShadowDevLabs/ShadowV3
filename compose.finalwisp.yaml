@@ -1,0 +1,7 @@
+services:
+  finalwisp:
+    image: ghcr.io/theogbob/finalwisp:v1.6.0
+    restart: unless-stopped
+    network_mode: host
+    command: ["--host", "127.0.0.1", "--port", "6001", "--trusted-proxy", "127.0.0.1"]
+    stop_grace_period: 40s
