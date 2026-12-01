@@ -196,7 +196,8 @@ export function wtCore(NativeWebSocket, NativeWebTransport) {
     closed.catch(() => {});
 
     // Restricted Roblox joins use the mirror WebSocket, which carries the host-only session cookie.
-    const restricted = h3?.restrictRoblox && (native || /(^|\.)roblox\.com\.?$/i.test(new URL(url).hostname));
+    // Role-restricted Roblox over HTTP/3 needs the shell's signed ticket (no cookies there).
+    const restricted = h3?.restrictRoblox && !h3.ticket && (native || /(^|\.)roblox\.com\.?$/i.test(new URL(url).hostname));
     const ws = openChannel(relayUrl, restricted ? null : h3);
     ws.binaryType = "arraybuffer";
     let state = "connecting";
@@ -273,7 +274,8 @@ export function wtCore(NativeWebSocket, NativeWebTransport) {
 
     ws.onopen = () => {
       const hashes = (options?.serverCertificateHashes ?? []).map((h) => toBase64(h.value));
-      ws.send(JSON.stringify(native ? { url, hashes, native: native === true ? true : { joinScript: native } } : { url, hashes }));
+      const ticket = h3?.ticket || undefined;
+      ws.send(JSON.stringify(native ? { url, hashes, ticket, native: native === true ? true : { joinScript: native } } : { url, hashes, ticket }));
     };
     ws.onmessage = ({ data }) => {
       if (typeof data === "string") return;

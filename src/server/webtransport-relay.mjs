@@ -195,7 +195,7 @@ export function createWebTransportRelay({ allowPrivate = false, perIp = 4, perMi
     } catch {
       return fail("WebTransport URLs must be https:");
     }
-    if ((request.native || /(^|\.)roblox\.com\.?$/i.test(url.hostname)) && !await allowRoblox(req))
+    if ((request.native || /(^|\.)roblox\.com\.?$/i.test(url.hostname)) && !await allowRoblox(req, request.ticket))
       return fail("Your Shadow role needs Roblox access");
     if (request.native === true) {
       const joinScript = nativeJoinForHost(url.hostname);

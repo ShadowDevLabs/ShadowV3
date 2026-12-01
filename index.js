@@ -23,6 +23,7 @@ import { installDev } from "./src/server/dev.mjs";
 import { createWebTransportRelay } from "./src/server/webtransport-relay.mjs";
 import { registerNativeJoin } from "./src/server/native-joins.mjs";
 import { startH3Relay } from "./src/server/h3-relay.mjs";
+import { relayTickets } from "./src/server/relay-ticket.mjs";
 import { storeListing, storeIcon } from "./src/server/webstore.mjs";
 import { invidiousProxy, startInvidious } from "./src/server/invidious.mjs";
 import cluster from "node:cluster";
@@ -265,11 +266,21 @@ app.get("/v1/api/isolation-probe", (req, res) => {
 });
 
 // Where the HTTP/3 (UDP) relay listens, for webtransport-shim.js; 404 when it isn't running.
+// When Roblox is limited to a Discord role, members get a signed ticket to carry over UDP, where
+// the relay can't read cookies (relay-ticket.mjs).
 let h3Relay = null;
-app.get("/v1/api/relay-h3", (req, res) => {
+const tickets = relayTickets({ dataDir: join(dirname(fileURLToPath(import.meta.url)), "data") });
+app.get("/v1/api/relay-h3", async (req, res) => {
   res.set("Cache-Control", "no-store");
   if (!h3Relay) return res.status(404).json({});
-  res.json({ ...h3Relay.info(), restrictRoblox: accountService ? !accountService.publicRoblox() : false });
+  const restrictRoblox = accountService ? !accountService.publicRoblox() : false;
+  let ticket;
+  if (restrictRoblox) {
+    try {
+      if (await accountService.allowed(req, "roblox")) ticket = tickets.issue();
+    } catch {}
+  }
+  res.json({ ...h3Relay.info(), restrictRoblox, ticket, ticketTtl: ticket ? tickets.ttl : undefined });
 });
 
 // A desktop join for the relay to find by server name (roblox-join.js; native-joins.mjs).
@@ -593,6 +604,11 @@ app.use((req, res) => {
 
 // Block port 25 so the server's IP doesn't get blacklisted for spam. Everything else stays open.
 wisp.options.port_blacklist = [25];
+// One address family for every connection a page makes. On dual-stack hosts "verbatim" lets one
+// request leave over IPv6 and the next over IPv4, and sites that tie a flow to the client IP
+// (Discord's QR login ticket, Roblox's HUMAN check) reject the second leg. SHADOW_DNS_ORDER=verbatim
+// or ipv6first to change it.
+wisp.options.dns_result_order = process.env.SHADOW_DNS_ORDER || "ipv4first";
 // Local development only: lets the proxy reach localhost / LAN targets.
 if (process.env.WISP_ALLOW_PRIVATE === "1") {
   wisp.options.allow_loopback_ips = true;
@@ -602,7 +618,15 @@ if (process.env.WISP_ALLOW_PRIVATE === "1") {
 // WebTransport for proxied pages whose network blocks the real host (public/assets/js/webtransport-shim.js).
 // The same client-IP rule as Express's: Caddy's X-Forwarded-For, trusted only from loopback.
 const relayWebTransport = createWebTransportRelay({
-  allowRoblox: req => accountService ? accountService.allowed(req,"roblox") : true,
+  allowRoblox: async (req, ticket) => {
+    if (!accountService || accountService.publicRoblox()) return true;
+    if (tickets.verify(ticket)) return true;
+    try {
+      return !!req && !!(await accountService.allowed(req, "roblox"));
+    } catch {
+      return false;
+    }
+  },
   allowPrivate: process.env.WISP_ALLOW_PRIVATE === "1",
   perIp: Number(process.env.SHADOW_WT_PER_IP) || 4,
   max: Number(process.env.SHADOW_WT_MAX) || 2000,
