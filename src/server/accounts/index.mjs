@@ -675,6 +675,7 @@ export function accounts(
       let feature;
       if (["/ai.html", "/pages/ai.html", "/ask", "/csrf-token"].includes(path))
         feature = "ai";
+      /* Resume the page role check when the Roblox player ships.
       if (
         ["/roblox.html", "/pages/roblox.html", "/v1/api/native-join"].includes(
           path,
@@ -685,6 +686,9 @@ export function accounts(
           (req.query.player === "roblox" ||
             req.query.url === "shadow://roblox"))
       )
+        feature = "roblox";
+      */
+      if (path === "/v1/api/native-join" || path === "/webclient" || path.startsWith("/webclient/"))
         feature = "roblox";
       if (path === "/in" || path.startsWith("/in/")) feature = "video";
       if (feature) {

@@ -21,9 +21,9 @@ import { patchRuntime, PATCHES as RUNTIME_PATCHES } from "./src/server/runtime-p
 import { readFileSync } from "node:fs";
 import { installDev } from "./src/server/dev.mjs";
 import { createWebTransportRelay } from "./src/server/webtransport-relay.mjs";
-import { registerNativeJoin } from "./src/server/native-joins.mjs";
+// import { registerNativeJoin } from "./src/server/native-joins.mjs";
 import { startH3Relay } from "./src/server/h3-relay.mjs";
-import { relayTickets } from "./src/server/relay-ticket.mjs";
+// import { relayTickets } from "./src/server/relay-ticket.mjs";
 import { storeListing, storeIcon } from "./src/server/webstore.mjs";
 import { invidiousProxy, startInvidious } from "./src/server/invidious.mjs";
 import cluster from "node:cluster";
@@ -64,8 +64,12 @@ app.use(compression());
 const accountService = process.env.SHADOW_ACCOUNT_ORIGIN
   ? (await import("./src/server/accounts/index.mjs")).accounts()
   : null;
+// Older shells can still ask for access or submit a join after the player is paused.
+app.all(["/v1/api/account/access/roblox", "/v1/api/native-join"], (_req, res) =>
+  res.set("Cache-Control", "no-store").status(503).json({ error: "Roblox is coming soon." }),
+);
 if (accountService) app.use(accountService.middleware);
-app.get("/v1/api/account/access/roblox", async (req,res) => res.set("Cache-Control","no-store").sendStatus(!accountService || await accountService.allowed(req,"roblox") ? 204 : 403));
+// app.get("/v1/api/account/access/roblox", async (req,res) => res.set("Cache-Control","no-store").sendStatus(!accountService || await accountService.allowed(req,"roblox") ? 204 : 403));
 app.get("/v1/api/account/ads", (_req,res) => res.set("Cache-Control","no-store").json({ showAds:true }));
 app.get("/v1/api/account/enabled", (_req,res) => res.set("Cache-Control","no-store").json({enabled:false}));
 app.get("/v1/api/account/start", (_req,res) => res.status(503).type("text").send("Accounts are not configured on this mirror."));
@@ -130,13 +134,15 @@ app.use((req, res, next) => {
 // cross-origin-isolated window of its own. Ordinary Shadow windows keep their embed policy.
 app.use((req, res, next) => {
   if (req.path === "/" && req.query.player === "roblox") {
-    res.set("Cross-Origin-Opener-Policy", "same-origin");
-    res.set("Cross-Origin-Embedder-Policy", "credentialless");
+    // res.set("Cross-Origin-Opener-Policy", "same-origin");
+    // res.set("Cross-Origin-Embedder-Policy", "credentialless");
+    return res.set("Cache-Control", "no-store").redirect("/?url=shadow%3A%2F%2Froblox");
   }
   next();
 });
 // Local engine probe (prototype/webclient), for development only: never streams the ~100 MB engine
 // through the server. Players download it straight from Roblox's CDN (public/assets/js/direct-cdn.js).
+/* Roblox engine probe, paused for this release.
 if (process.env.SHADOW_WEBCLIENT_DIR) {
   const probeDir = fileURLToPath(new URL("./prototype/webclient/", import.meta.url));
   app.use("/webclient/", (req, res, next) => {
@@ -150,6 +156,7 @@ if (process.env.SHADOW_WEBCLIENT_DIR) {
     app.get("/webclient/" + name, (_req, res) => res.sendFile(join(resolve(process.env.SHADOW_WEBCLIENT_DIR), name)));
   }
 }
+*/
 // Proxy runtime, served from node_modules.
 //   /scramjet/    rewriter + client
 //   /controller/  page, injected and service worker scripts
@@ -270,10 +277,12 @@ app.get("/v1/api/isolation-probe", (req, res) => {
 // When Roblox is limited to a Discord role, members get a signed ticket to carry over UDP, where
 // the relay can't read cookies (relay-ticket.mjs).
 let h3Relay = null;
-const tickets = relayTickets({ dataDir: join(dirname(fileURLToPath(import.meta.url)), "data") });
+// const tickets = relayTickets({ dataDir: join(dirname(fileURLToPath(import.meta.url)), "data") });
 app.get("/v1/api/relay-h3", async (req, res) => {
   res.set("Cache-Control", "no-store");
   if (!h3Relay) return res.status(404).json({});
+  res.json({ ...h3Relay.info(), restrictRoblox: true });
+  /* Roblox relay tickets, paused for this release.
   const restrictRoblox = accountService ? !accountService.publicRoblox() : false;
   let ticket;
   if (restrictRoblox) {
@@ -282,15 +291,18 @@ app.get("/v1/api/relay-h3", async (req, res) => {
     } catch {}
   }
   res.json({ ...h3Relay.info(), restrictRoblox, ticket, ticketTtl: ticket ? tickets.ttl : undefined });
+  */
 });
 
 // A desktop join for the relay to find by server name (roblox-join.js; native-joins.mjs).
+/* Roblox desktop join, paused for this release.
 app.post("/v1/api/native-join", rateLimit(30), express.json({ limit: "80kb" }), (req, res) => {
   if (req.get("sec-fetch-site") && req.get("sec-fetch-site") !== "same-origin") return res.status(403).end();
   if (process.env.SHADOW_NATIVE_JOIN === "off") return res.status(404).end();
   const host = registerNativeJoin(req.body?.joinScript);
   res.status(host ? 204 : 400).end();
 });
+*/
 
 app.get("/v1/api/version", (req, res) => {
   if (req.query.v && req.query.v != version) {
@@ -632,6 +644,8 @@ if (process.env.WISP_ALLOW_PRIVATE === "1") {
 // WebTransport for proxied pages whose network blocks the real host (public/assets/js/webtransport-shim.js).
 // The same client-IP rule as Express's: Caddy's X-Forwarded-For, trusted only from loopback.
 const relayWebTransport = createWebTransportRelay({
+  allowRoblox: () => false,
+  /*
   allowRoblox: async (req, ticket) => {
     if (!accountService || accountService.publicRoblox()) return true;
     if (tickets.verify(ticket)) return true;
@@ -641,6 +655,7 @@ const relayWebTransport = createWebTransportRelay({
       return false;
     }
   },
+  */
   allowPrivate: process.env.WISP_ALLOW_PRIVATE === "1",
   perIp: Number(process.env.SHADOW_WT_PER_IP) || 4,
   max: Number(process.env.SHADOW_WT_MAX) || 2000,
