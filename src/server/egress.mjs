@@ -3,9 +3,11 @@
 // Roblox's sign-in score the IP a request comes from, and a datacenter IP fails them.
 //
 //   SHADOW_EGRESS_PROXY  socks5://user:pass@host:port  or  http://user:pass@host:port (CONNECT).
-//                        Default: socks5://127.0.0.1:1055 (tailscaled's SOCKS5 server, see
-//                        scripts/egress/). "off" disables. While the proxy isn't reachable at
-//                        all, connections go out directly (logged), so a missing exit isn't an outage.
+//                        scripts/egress/shadow-egress.sh writes it (and _VIA) to .env. Unset or
+//                        "off": no egress routing. While the proxy isn't reachable at all,
+//                        connections go out directly (logged), so a missing exit isn't an outage.
+//   SHADOW_EGRESS_VIA    optional first hop to reach that proxy, e.g. socks5://127.0.0.1:1055
+//                        (userspace tailscaled) when the proxy is on a Tailscale IP.
 //   SHADOW_EGRESS_HOSTS  comma-separated domains (subdomains included). Default: Roblox and HUMAN.
 //
 // Only wisp TCP streams are routed (that's every page request through Epoxy/libcurl). The upstream
@@ -20,7 +22,7 @@ export const DEFAULT_EGRESS_HOSTS = [
   "px-cloud.net", "px-cdn.net", "perimeterx.net", "pxchk.net", "px-client.net", "humansecurity.com",
 ];
 
-export const DEFAULT_EGRESS_PROXY = "socks5://127.0.0.1:1055";
+export const DEFAULT_EGRESS_PROXY = "";
 
 export function parseEgress(env = process.env) {
   const raw = (env.SHADOW_EGRESS_PROXY ?? DEFAULT_EGRESS_PROXY).trim();
@@ -28,6 +30,7 @@ export function parseEgress(env = process.env) {
   const url = new URL(raw);
   const kind = url.protocol.replace(/:$/, "");
   if (!["socks5", "socks5h", "http", "https"].includes(kind)) throw new Error(`SHADOW_EGRESS_PROXY: unsupported scheme ${kind}`);
+  const via = (env.SHADOW_EGRESS_VIA || "").trim();
   const hosts = (env.SHADOW_EGRESS_HOSTS || DEFAULT_EGRESS_HOSTS.join(","))
     .split(",").map((h) => h.trim().toLowerCase().replace(/^\*?\./, "")).filter(Boolean);
   return {
@@ -37,6 +40,7 @@ export function parseEgress(env = process.env) {
     user: decodeURIComponent(url.username),
     pass: decodeURIComponent(url.password),
     hosts,
+    via: via && via !== "off" ? parseEgress({ SHADOW_EGRESS_PROXY: via, SHADOW_EGRESS_HOSTS: "x" }) : null,
   };
 }
 
@@ -45,11 +49,28 @@ export const matchesHost = (hostname, hosts) => {
   return hosts.some((d) => h === d || h.endsWith("." + d));
 };
 
-/** Opens a TCP tunnel to host:port through the upstream proxy. Resolves with the connected socket. */
-export function tunnel(cfg, host, port, { timeout = 15000 } = {}) {
+/**
+ * Opens a TCP tunnel to host:port through the upstream proxy. Resolves with the connected socket.
+ * With cfg.via, the proxy itself is reached through another proxy first (e.g. a SOCKS server on a
+ * home machine's Tailscale IP, reached through userspace tailscaled's SOCKS5 server).
+ */
+export async function tunnel(cfg, host, port, { timeout = 15000 } = {}) {
+  if (!cfg.via) return handshake(cfg, host, port, { timeout });
+  let first;
+  try {
+    first = await handshake(cfg.via, cfg.host, cfg.port, { timeout });
+  } catch (error) {
+    // Either hop missing (tailscaled down, home box offline): the exit is unreachable.
+    error.unreachable = true;
+    throw error;
+  }
+  return handshake(cfg, host, port, { timeout, socket: first });
+}
+
+function handshake(cfg, host, port, { timeout, socket: existing }) {
   return new Promise((resolve, reject) => {
-    const socket = cfg.kind === "https" ? tls.connect({ host: cfg.host, port: cfg.port, servername: cfg.host }) : net.connect({ host: cfg.host, port: cfg.port });
-    socket.setNoDelay(true);
+    const socket = existing ?? (cfg.kind === "https" ? tls.connect({ host: cfg.host, port: cfg.port, servername: cfg.host }) : net.connect({ host: cfg.host, port: cfg.port }));
+    socket.setNoDelay?.(true);
     let buf = Buffer.alloc(0);
     let stage = 0;
     let reached = false;
@@ -130,10 +151,14 @@ export function tunnel(cfg, host, port, { timeout = 15000 } = {}) {
         socket.write(`CONNECT ${host}:${port} HTTP/1.1\r\nHost: ${host}:${port}\r\n${auth}\r\n`);
       }
     };
-    socket.once(cfg.kind === "https" ? "secureConnect" : "connect", () => {
+    if (existing) {
       reached = true;
       start();
-    });
+    } else
+      socket.once(cfg.kind === "https" ? "secureConnect" : "connect", () => {
+        reached = true;
+        start();
+      });
   });
 }
 
@@ -175,7 +200,7 @@ export async function installEgress(env = process.env, log = console) {
       this.socket = null;
     });
   };
-  log.log?.(`[egress] ${cfg.hosts.length} domains go out through ${cfg.kind}://${cfg.host}:${cfg.port}`);
+  log.log?.(`[egress] ${cfg.hosts.length} domains go out through ${cfg.kind}://${cfg.host}:${cfg.port}${cfg.via ? ` (via ${cfg.via.host}:${cfg.via.port})` : ""}`);
   return cfg;
 }
 
