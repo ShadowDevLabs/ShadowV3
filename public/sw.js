@@ -152,13 +152,102 @@ self.addEventListener("message", (event) => {
   }
 });
 
+// ---------------------------------------------------------------- rewritten-script cache
+// The browser's HTTP cache never sees proxied responses (they come from this worker), so every
+// session re-fetched each script, stylesheet, font and image through the proxy, and scripts paid
+// Scramjet's rewrite on the shell's thread again (about a second for a few MB of JS). Responses the
+// site lets browsers cache (max-age / immutable, no cookies involved) are kept here, after the
+// rewrite, until they expire. Keyed by the real URL: proxied URLs carry per-session ids.
+const REWRITE_CACHE_VERSION = 1;
+// Largest response kept, per kind of request.
+const REWRITE_LIMITS = { script: 12e6, style: 4e6, worker: 12e6, sharedworker: 12e6, font: 4e6, image: 2e6 };
+const REWRITE_MAX_ENTRIES = 2500;
+const REWRITE_MAX_AGE = 7 * 24 * 3600;
+let rewriteSetup = null;
+let rewritePuts = 0;
+
+function rewriteCacheSetup() {
+  rewriteSetup ??= fetch("/v1/api/config", { cache: "no-store" })
+    .then((r) => r.json())
+    .catch(() => ({}))
+    .then(({ prefix = "/~/s/", codecKey = "" }) => ({
+      prefix,
+      // The rewrite embeds this deploy's names, so a new seed or Shadow version gets a new cache.
+      name: `shadow-rewrite-v${REWRITE_CACHE_VERSION}-${STATIC_CACHE}-${prefix.replace(/\W/g, "")}-${codecKey}`,
+    }))
+    .then(async (setup) => {
+      for (const name of await caches.keys()) if (name.startsWith("shadow-rewrite-") && name !== setup.name) caches.delete(name);
+      return setup;
+    });
+  return rewriteSetup;
+}
+
+/** The cache key for a proxied URL: its encoded real URL (and query), without the session ids. */
+function rewriteKey(url, prefix) {
+  if (!url.pathname.startsWith(prefix)) return null;
+  const rest = url.pathname.slice(prefix.length).split("/").slice(2).join("/");
+  return rest ? "https://shadow-rewrite.invalid/" + rest + url.search : null;
+}
+
+/** Seconds the site allows this response to be cached, or 0. */
+function cacheLifetime(response) {
+  if (response.status !== 200 || response.headers.has("set-cookie")) return 0;
+  const vary = (response.headers.get("vary") || "").toLowerCase();
+  if (/\*|cookie|authorization/.test(vary)) return 0;
+  const cc = (response.headers.get("cache-control") || "").toLowerCase();
+  if (/no-store|no-cache/.test(cc)) return 0;
+  const maxAge = Number(/(?:^|,)\s*max-age=(\d+)/.exec(cc)?.[1] ?? 0);
+  const age = Number(response.headers.get("age") || 0);
+  const life = (/immutable/.test(cc) ? Math.max(maxAge, REWRITE_MAX_AGE) : maxAge) - age;
+  return life >= 300 ? Math.min(life, REWRITE_MAX_AGE) : 0;
+}
+
+async function proxiedRequest(event) {
+  const request = event.request;
+  // Not request.cache "reload": frames Shadow opens get it on every subresource, not just hard reloads.
+  const maxBytes = REWRITE_LIMITS[request.destination];
+  if (DEV || request.method !== "GET" || !maxBytes || request.cache === "no-store" || request.headers.has("range"))
+    return $scramjetController.route(event);
+  let setup, key;
+  try {
+    setup = await rewriteCacheSetup();
+    key = rewriteKey(new URL(request.url), setup.prefix);
+  } catch {}
+  if (!key) return $scramjetController.route(event);
+
+  const cache = await caches.open(setup.name);
+  const hit = await cache.match(key);
+  if (hit && Number(hit.headers.get("x-shadow-expires")) > Date.now()) return hit;
+
+  const response = await $scramjetController.route(event);
+  const life = cacheLifetime(response);
+  const length = Number(response.headers.get("content-length") || 0);
+  if (life && length <= maxBytes) {
+    const copy = response.clone();
+    event.waitUntil(
+      (async () => {
+        const body = await copy.arrayBuffer();
+        if (body.byteLength > maxBytes) return;
+        const headers = new Headers(copy.headers);
+        headers.set("x-shadow-expires", String(Date.now() + life * 1000));
+        await cache.put(key, new Response(body, { status: 200, statusText: copy.statusText, headers }));
+        // Every 50 writes: over the limit, drop the oldest batch (keys() lists oldest first).
+        if (++rewritePuts % 50) return;
+        const keys = await cache.keys();
+        if (keys.length > REWRITE_MAX_ENTRIES) await Promise.all(keys.slice(0, 250).map((k) => cache.delete(k)));
+      })().catch(() => {}),
+    );
+  }
+  return response;
+}
+
 self.addEventListener("fetch", (event) => {
   if ($sapphireRouter.shouldRoute(event)) {
     event.respondWith($sapphireRouter.route(event));
     return;
   }
   if ($scramjetController.shouldRoute(event)) {
-    event.respondWith($scramjetController.route(event));
+    event.respondWith(proxiedRequest(event));
     return;
   }
   // Shadow's own static assets: serve from cache, refresh in the background.
