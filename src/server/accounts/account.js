@@ -504,17 +504,28 @@ el("mode").onclick = () => {
 el("credentials").onsubmit = (event) => {
   event.preventDefault();
   run(async () => {
-    el("submit").disabled = true;
+    if (el("submit").disabled) return;
+    el("mode").disabled = el("submit").disabled = true;
     try {
-      const result = await post(register ? "/register" : "/login", {
+      const data = {
         name: el("name").value,
         password: el("password").value,
-      });
+      };
+      if (register) {
+        el("message").textContent = "Checking signup…";
+        const challenge = await post("/signup-challenge", { name: data.name });
+        if (challenge.enabled) {
+          const { complete } = await import("/signup-check.js");
+          data.proof = await complete(challenge, el("signupCheck"));
+        }
+      }
+      const result = await post(register ? "/register" : "/login", data);
+      el("message").textContent = "";
       tabState.setItem("session", result.session);
       el("password").value = "";
       display(await post("/status"));
     } finally {
-      el("submit").disabled = false;
+      el("mode").disabled = el("submit").disabled = false;
     }
   });
 };

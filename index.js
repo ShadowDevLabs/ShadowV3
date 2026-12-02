@@ -17,6 +17,7 @@ import { build, isBuilt } from "./scripts/build.mjs";
 import { domainMatcher, installObfuscation } from "./src/server/obfuscation.mjs";
 import { syncRouter } from "./src/server/sync.js";
 import { rateLimit } from "./src/server/ratelimit.js";
+import { loadSignupGuard } from "./src/server/accounts/signup-guard.mjs";
 import { dusqRouter } from "./src/server/dusq.mjs";
 import { AI_MODELS, aiClient, aiKeyPool, aiLimiter, checkAiMessages, hasImages } from "./src/server/ai.mjs";
 import { patchRuntime, PATCHES as RUNTIME_PATCHES } from "./src/server/runtime-patches.mjs";
@@ -65,7 +66,7 @@ app.set("trust proxy", "loopback");
 // gzip/brotli for text responses.
 app.use(compression());
 const accountService = process.env.SHADOW_ACCOUNT_ORIGIN
-  ? (await import("./src/server/accounts/index.mjs")).accounts()
+  ? (await import("./src/server/accounts/index.mjs")).accounts(process.env, fetch, fetch, await loadSignupGuard())
   : null;
 // Older shells can still ask for access or submit a join after the player is paused.
 app.all(["/v1/api/account/access/roblox", "/v1/api/native-join"], (_req, res) =>
@@ -332,6 +333,7 @@ app.use("/v1/api/sync", syncRouter());
 // Dusq interest survey answers and their admin view (src/server/dusq.mjs).
 app.use("/v1/api/dusq", dusqRouter({
   file: join(dirname(fileURLToPath(import.meta.url)), "data", "dusq-interest.jsonl"),
+  survey: accountService?.survey,
   isAdmin: (req) => accountService?.isAdmin(req) ?? false,
 }));
 
