@@ -197,7 +197,7 @@ fetch("/v1/api/account/enabled", { cache: "no-store" })
 const isInternal = (url) => url.startsWith("shadow://");
 // Address-bar autocomplete for shadow:// (most useful first; the bar shows five).
 const SHADOW_PAGES = [
-  { name: "books", aliases: ["games", "arcade"] },
+  { name: "games", aliases: ["books", "arcade"] },
   { name: "ai", aliases: ["chat"] },
   { name: "settings" },
   { name: "invidious", aliases: ["in", "youtube", "yt", "video"] },
@@ -744,6 +744,8 @@ class Tab {
     let url = self.resolveInput(src, this.searchEngine);
     // shadow://account and shadow://accounts are other names for the account page.
     if (/^shadow:\/\/accounts?\/?$/i.test(url)) url = "shadow://login";
+    // shadow://games is the games library (served as the books page).
+    if (/^shadow:\/\/games\/?$/i.test(url)) url = "shadow://books";
     // A partial shadow:// name that matches one page ("shadow://sett", "shadow://yt") goes there.
     const partial = /^shadow:\/\/([a-z-]+)\/?$/i.exec(url)?.[1]?.toLowerCase();
     if (partial && !SHADOW_PAGE_FILES.has(partial)) {
@@ -1746,7 +1748,7 @@ class Tab {
     if (isLocalPath(tab.url ?? "") && !tab.url.startsWith("blob:") && loc.pathname.startsWith(tab.url.split(/[?#]/)[0].replace(/[^/]*$/, ""))) return tab.url;
     if (loc.pathname === "/v1/api/account/start") return "shadow://login";
     const page = loc.pathname.replace(".html", "").replace("/pages/", "").replace(/\//g, "");
-    return "shadow://" + (page || "home");
+    return "shadow://" + (page === "books" ? "games" : page || "home");
   }
 
   // Kept for pages/bookmarks that call tabs.parseUrl().

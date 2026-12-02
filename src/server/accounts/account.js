@@ -154,6 +154,8 @@ function display(status) {
       : "Linking is unavailable";
   document.querySelector(".discord").classList.toggle("linked", status.linked);
   if (embedded) connectMirror();
+  // The popup opened by the gate: signed in here, so one click (a top-level interaction) and back.
+  if (activating) showGate("activated");
   el("adminToggle").hidden = !status.admin;
   if (!status.admin) resetAdmin();
   el("link").hidden = status.linked || !status.discordEnabled;
@@ -544,14 +546,73 @@ async function restoreCentralSession() {
   try {
     await document.requestStorageAccess();
   } catch {
-    signedOut("Sign in to continue on this mirror.");
+    // Usually: this site was never used in its own window, so the browser won't share its login
+    // with an embedded copy. Opening it once (a popup) and clicking there fixes that.
+    if (silent) return send("silent-signed-out");
+    showGate("open");
     return;
   } finally {
     resume.disabled = false;
   }
+  hideGate();
   const status = await post("/status", {}, true);
   if (status) display(status);
+  else signedOut("Sign in to continue on this mirror.");
 }
+
+// ---- storage-access gate
+// The login site sends Cross-Origin-Opener-Policy, so the popup and this frame can't talk; the
+// person just clicks through both.
+const activating = !embedded && params.has("activate");
+let popup = null;
+function showGate(stage, note = "") {
+  const host = location.host;
+  el("gate").hidden = false;
+  if (stage === "open") {
+    el("gateTitle").textContent = "One quick step";
+    el("gateText").textContent = note || `Your browser only shares your Shadow login with this page after you've opened ${host} in its own window once.`;
+    el("gateButton").textContent = `Click here to open ${host}`;
+    el("gateButton").onclick = () => {
+      popup = window.open(location.origin + "/?activate=1", "shadow-login", "popup,width=460,height=680");
+      showGate("waiting");
+    };
+  } else if (stage === "waiting") {
+    el("gateTitle").textContent = "Finish in the new window";
+    el("gateText").textContent = "Sign in there if it asks and click Continue in that window, then come back and click below. No window? Allow pop-ups for this site.";
+    el("gateButton").textContent = "Continue";
+    el("gateButton").onclick = () => run(restoreCentralSession);
+  } else if (stage === "ready") {
+    el("gateTitle").textContent = "Almost done";
+    el("gateText").textContent = "Click Continue to use your Shadow account here.";
+    el("gateButton").textContent = "Continue";
+    el("gateButton").onclick = () => run(restoreCentralSession);
+  } else if (stage === "activated") {
+    el("gateTitle").textContent = "You're all set";
+    el("gateText").textContent = "Click Continue, then click Continue again back in Shadow.";
+    el("gateButton").textContent = "Continue";
+    el("gateSkip").hidden = true;
+    el("gateButton").onclick = () => {
+      try {
+        window.opener.postMessage({ type: "shadow-activated" }, location.origin);
+      } catch {}
+      window.close();
+      el("gateText").textContent = "Done. You can close this window and go back to Shadow.";
+    };
+  }
+  el("gateButton").focus();
+}
+function hideGate() {
+  el("gate").hidden = true;
+}
+el("gateSkip").onclick = () => {
+  hideGate();
+  signedOut("Sign in to continue on this mirror.");
+};
+window.addEventListener("message", (e) => {
+  if (e.origin !== location.origin || !popup || e.source !== popup || e.data?.type !== "shadow-activated") return;
+  popup = null;
+  showGate("ready");
+});
 el("resumeSession").onclick = () => run(restoreCentralSession);
 
 // Silent mode can't ask for anything: use the central cookie if the browser already allows it.
