@@ -160,6 +160,61 @@ h1 {
   animation-fill-mode: both;
 }
 
+/* Shadow's own destinations: small pills between the search box and the speed dial. */
+.quick-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: -6px 0 26px;
+  animation: MoveUp 0.8s ease 0.3s forwards;
+  animation-fill-mode: both;
+}
+.quick-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 55%, transparent);
+  backdrop-filter: blur(10px);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: border-color 0.15s var(--ease), background-color 0.15s var(--ease), transform 0.15s var(--ease);
+}
+.quick-link:hover,
+.quick-link:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--primary));
+  outline: none;
+}
+.quick-link:active {
+  transform: scale(0.97);
+}
+.quick-link img {
+  width: 22px;
+  height: 22px;
+  padding: 3px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--surface-strong);
+  object-fit: contain;
+}
+.quick-soon {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent-light, var(--accent));
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
 .shortcut {
   display: flex;
   flex-direction: column;
