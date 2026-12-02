@@ -96,7 +96,7 @@
 #custom-menu li a {
   color: var(--main-text-color);
   text-decoration: none;
-  font-family: "Exo 2", sans-serif;
+  font-family: inherit;
 }
 
 #custom-menu li a i {

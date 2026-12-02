@@ -90,6 +90,16 @@ if (process.env.SHADOW_PX_NOWRAP !== "0")
     "for(let e of(0,s.BR)(r.config.flags))p[e]=(0,n.U5)(e,r);try{/(^|\\.)(px-cloud|px-cdn|perimeterx|pxchk)\\.net$/i.test(new URL(a.base.href).hostname)&&(p.disableComputedWrap=!0)}catch{}",
   ]);
 
+// Intercept(Class) gives the class's prototype (and the class itself) a fresh prototype holding
+// every native member of the interface it wraps, so `super.x` in its methods reaches the native x.
+// That copied hundreds of descriptors per interface (all of window's for Window) into new objects,
+// ~40 ms of every proxied document's start. Only the members the class reaches through `super.`
+// are copied now; a class that uses `super[...]` still gets everything.
+PATCHES["/scramjet/scramjet.js"].push([
+  "let l=(0,p.y2)(e.prototype),c=(0,p.y2)(e),u={};(0,p.$T)(u,this.nativeStore.get(o)),(0,p.Cu)(e.prototype,u);let h={},d=(0,p.y2)(a),f=this.slots.get(a);",
+  "let l=(0,p.y2)(e.prototype),c=(0,p.y2)(e),u={},U=(()=>{let s=Function.prototype.toString.call(e);if(s.includes(\"super[\"))return null;let n=new Set;for(let m of s.matchAll(/super\\.([\\w$]+)/g))n.add(m[1]);return n})(),K=D=>{if(!U)return D;let F={};for(let k of U)k in D&&(F[k]=D[k]);return F};(0,p.$T)(u,K(this.nativeStore.get(o))),(0,p.Cu)(e.prototype,u);let h={},d=U?(()=>{let F={};for(let k of U){let q=(0,p.R7)(a,k);q&&(F[k]=q)}return F})():(0,p.y2)(a),f=this.slots.get(a);",
+]);
+
 /** `text` (a runtime file served at `url`) with its patches applied. */
 export function patchRuntime(url, text) {
   for (const [from, to] of PATCHES[url] ?? []) {

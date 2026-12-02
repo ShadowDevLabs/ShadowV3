@@ -211,7 +211,7 @@ const SHADOW_PAGES = [
   { name: "privacy" },
 ];
 // shadow:// names that are real pages (public/pages) or handled in load().
-const SHADOW_PAGE_FILES = new Set([...SHADOW_PAGES.map((p) => p.name), "chat", "games", "roblox", "extensions", "in", "youtube", "account", "accounts"]);
+const SHADOW_PAGE_FILES = new Set([...SHADOW_PAGES.map((p) => p.name), "games", "roblox", "extensions", "in", "youtube", "account", "accounts"]);
 // Shadow's own Invidious (/in/) when it can play videos right now, else a public instance.
 const PUBLIC_INVIDIOUS = "https://invidious.tiekoetter.com";
 let invidiousHealth = null;

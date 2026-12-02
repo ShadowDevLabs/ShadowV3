@@ -184,46 +184,69 @@ function renderPalette() {
   paletteItems = paletteItems.slice(0, 50);
   paletteActive = 0;
 
-  paletteList.innerHTML = "";
-  paletteItems.forEach((it, i) => {
-    const row = document.createElement("div");
-    row.className = "cmd-item" + (i === paletteActive ? " active" : "");
-    // Built node by node: labels, kinds (device names from sync) and icon URLs
-    // all come from pages or other devices.
-    const add = (tag, className, text) => {
-      const node = document.createElement(tag);
-      if (className) node.className = className;
-      if (text !== undefined) node.textContent = text;
-      row.appendChild(node);
-      return node;
-    };
-    if (it.icon) {
-      const img = add("img");
-      img.alt = "";
-      img.onerror = () => img.remove();
-      img.src = it.icon;
-    } else {
-      add("span", "cmd-dot");
-    }
-    add("span", "cmd-label", it.label);
-    if (it.kind) add("span", "cmd-kind", it.kind);
-    if (it.hint) add("span", "cmd-hint", it.hint);
-    row.addEventListener("mousedown", (e) => { e.preventDefault(); runPalette(i); });
-    // Only real pointer movement highlights a row, and hovering never scrolls the list: the
-    // mousemove Chrome fires when content scrolls under a still pointer used to run it away.
-    row.addEventListener("pointermove", (e) => {
-      if (e.movementX === 0 && e.movementY === 0) return;
-      if (i !== paletteActive) setActive(i, { scroll: false });
-    });
-    paletteList.appendChild(row);
+  // Rows are kept between keystrokes and only moved, added or dropped: typing used to rebuild ~50
+  // rows (and their images) on every key.
+  const counts = new Map();
+  const rows = paletteItems.map((it, i) => {
+    const base = `${it.kind ?? ""}\0${it.label}\0${it.hint ?? ""}\0${it.icon ?? ""}`;
+    const n = counts.get(base) ?? 0;
+    counts.set(base, n + 1);
+    const row = paletteRow(`${base}\0${n}`, it);
+    row.index = i;
+    row.classList.toggle("active", i === paletteActive);
+    return row;
   });
+  rows.forEach((row, i) => {
+    const at = paletteList.children[i];
+    if (at !== row) paletteList.insertBefore(row, at ?? null);
+  });
+  while (paletteList.children.length > rows.length) paletteList.lastElementChild.remove();
   paletteList.scrollTop = 0;
   requestAnimationFrame(() => paletteList.updateEdges?.());
 }
 
+let paletteRows = new Map(); // key -> row, for the palette's current opening
+
+function paletteRow(key, it) {
+  let row = paletteRows.get(key);
+  if (row) return row;
+  row = document.createElement("div");
+  row.className = "cmd-item";
+  // Built node by node: labels, kinds (device names from sync) and icon URLs
+  // all come from pages or other devices.
+  const add = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    row.appendChild(node);
+    return node;
+  };
+  if (it.icon) {
+    const img = add("img");
+    img.alt = "";
+    img.onerror = () => img.remove();
+    img.src = it.icon;
+  } else {
+    add("span", "cmd-dot");
+  }
+  add("span", "cmd-label", it.label);
+  if (it.kind) add("span", "cmd-kind", it.kind);
+  if (it.hint) add("span", "cmd-hint", it.hint);
+  row.addEventListener("mousedown", (e) => { e.preventDefault(); runPalette(row.index); });
+  // Only real pointer movement highlights a row, and hovering never scrolls the list: the
+  // mousemove Chrome fires when content scrolls under a still pointer used to run it away.
+  row.addEventListener("pointermove", (e) => {
+    if (e.movementX === 0 && e.movementY === 0) return;
+    if (row.index !== paletteActive) setActive(row.index, { scroll: false });
+  });
+  paletteRows.set(key, row);
+  return row;
+}
+
 function setActive(i, { scroll = true } = {}) {
+  paletteList.children[paletteActive]?.classList.remove("active");
   paletteActive = i;
-  [...paletteList.children].forEach((el, n) => el.classList.toggle("active", n === i));
+  paletteList.children[i]?.classList.add("active");
   // The list only: scrollIntoView() would scroll the shell behind the palette too.
   const row = paletteList.children[i];
   if (row && scroll) {
@@ -254,6 +277,7 @@ export function openCommandPalette(tabs) {
   paletteEl.classList.remove("closing");
   paletteEl.classList.add("open");
   paletteInput.value = "";
+  paletteRows = new Map(); // labels (tab titles, bookmarks) may have changed since last time
   renderPalette();
   paletteInput.focus();
 }
