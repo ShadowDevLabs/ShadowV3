@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request } from "node:http";
 import express from "express";
+import { dusqRouter } from "../src/server/dusq.mjs";
 
 test(
   "mirrors share accounts, isolate grants and verify Discord perks",
@@ -64,6 +65,9 @@ test(
     );
     const app = express();
     app.use(service.middleware);
+    const legacy = join(dir, "survey.jsonl");
+    writeFileSync(legacy, JSON.stringify({ id: "legacy001", at: "2020-01-01", use: "no" }) + "\n");
+    app.use("/v1/api/dusq", dusqRouter({ file: legacy, survey: service.survey, adminKey: "test-admin" }));
     app.use((_req, res) => res.sendStatus(204));
     const server = await new Promise((resolve) => {
       const s = app.listen(0, "127.0.0.1", () => resolve(s));
@@ -235,6 +239,40 @@ test(
     const session = accepted.headers["set-cookie"]
       .find((c) => c.startsWith("__Host-shadow-member"))
       .split(";")[0];
+    const survey = "/v1/api/dusq";
+    const cookie = { cookie: session };
+    assert.equal((await hit(mirror, survey + "/status")).status, 401);
+    assert.equal((await hit(mirror, survey, { use: "yes" })).status, 401);
+    assert.equal((await hit(other, survey + "/status", undefined, cookie)).status, 401);
+    const { accountId } = (await hit(mirror, survey + "/status", undefined, cookie)).body;
+    assert.ok(Number.isInteger(accountId));
+    const answer = { accountId, use: "yes", games: ["Minecraft"], gamesPlayed: 90, accountName: "forged" };
+    assert.equal((await hit(mirror, survey, { ...answer, accountId: accountId + 1 }, cookie)).status, 409);
+    assert.equal((await hit(mirror, survey, answer, { ...cookie, "sec-fetch-site": "cross-site" })).status, 403);
+    const play = (game, seconds) => hit(mirror, api + "/games/played", { game, label: game, seconds }, cookie);
+    for (const game of ["One", "Two"]) {
+      assert.equal((await play(game, 0)).status, 204);
+      assert.equal((await play(game, 90)).status, 204);
+    }
+    assert.equal((await hit(mirror, survey, { ...answer, partial: true }, cookie)).status, 204);
+    assert.equal((await hit(mirror, survey, answer, cookie)).status, 204);
+    assert.equal((await hit(mirror, survey + "/status", undefined, cookie)).body.complete, true);
+    await play("Three", 60);
+    assert.equal((await hit(mirror, survey, { ...answer, use: "no", partial: true }, cookie)).status, 204);
+    assert.equal((await hit(mirror, survey + "/admin?format=json")).status, 403);
+    const admin = { "x-dusq-key": "test-admin" };
+    const rows = (await hit(mirror, survey + "/admin?format=json", undefined, admin)).body;
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].accountName, user.name);
+    assert.equal(rows[0].accountId, accountId);
+    assert.equal(rows[0].gamesPlayed, 2);
+    assert.equal(rows[0].totalPlays, 2);
+    assert.equal(rows[0].use, "yes");
+    assert.equal(rows[0].hoursPlayed, 0.05);
+    assert.deepEqual(rows[0].playHistory.map((g) => g.hours), [0.025, 0.025]);
+    assert.equal(rows[1].accountId, undefined);
+    assert.match((await hit(mirror, survey + "/admin?format=csv", undefined, admin)).body, /test_member,2,2,0.05/);
+    assert.match((await hit(mirror, survey + "/admin", undefined, admin)).body, /Legacy anonymous/);
     const ads = async (site = mirror) =>
       (await hit(site, api + "/ads", undefined, { cookie: session })).body
         .showAds;

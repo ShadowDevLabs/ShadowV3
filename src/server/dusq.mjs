@@ -1,16 +1,8 @@
-// Dusq interest survey: answers from the shell's "Play Android games in your browser" prompt
-// (public/assets/js/shell-prompts.js), one JSON line each in data/dusq-interest.jsonl.
-//
-//   POST /v1/api/dusq          one answer (rate-limited per IP, one per browser via its id)
-//   GET  /v1/api/dusq/admin    counts and the latest answers; ?format=csv or ?format=json to export
-//
-// The admin view is open to Shadow administrators (signed in on this mirror) and to anyone with
-// SHADOW_DUSQ_KEY, given as ?key= or an X-Dusq-Key header.
+// Signed-in survey answers are stored in the accounts database. Existing anonymous
+// JSONL responses stay available in the admin report and exports.
 import express from "express";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
-import { rateLimit } from "./ratelimit.js";
 
 const USE = new Set(["yes", "maybe", "no"]);
 const PRICES = new Set(["free", "2", "5", "10", "15+"]);
@@ -52,12 +44,10 @@ const csvCell = (v) => {
 };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-export function dusqRouter({ file, adminKey = process.env.SHADOW_DUSQ_KEY, isAdmin = async () => false } = {}) {
-  mkdirSync(dirname(file), { recursive: true });
+export function dusqRouter({ file, survey, adminKey = process.env.SHADOW_DUSQ_KEY, isAdmin = async () => false } = {}) {
   const router = express.Router();
-  const seen = new Set(); // browser ids already answered, this process
 
-  function readAll() {
+  function readLegacy() {
     if (!existsSync(file)) return [];
     const out = [];
     for (const line of readFileSync(file, "utf8").split("\n")) {
@@ -69,19 +59,24 @@ export function dusqRouter({ file, adminKey = process.env.SHADOW_DUSQ_KEY, isAdm
     for (const r of out) byId.set(r.id || Symbol(), r);
     return [...byId.values()];
   }
-  for (const r of readAll()) if (r.id && !r.partial) seen.add(r.id);
-
-  router.post("/", rateLimit(6, "Too many answers."), express.json({ limit: "8kb" }), (req, res) => {
-    const b = req.body ?? {};
+  async function respondent(req, res, next) {
+    res.set("Cache-Control", "private, no-store");
     if (req.get("sec-fetch-site") && req.get("sec-fetch-site") !== "same-origin") return res.sendStatus(403);
+    req.respondent = await survey?.status(req);
+    if (!req.respondent) return res.sendStatus(401);
+    next();
+  }
+  router.get("/status", respondent, (req, res) => res.json(req.respondent));
+  router.post("/", respondent, express.json({ limit: "8kb" }), (req, res) => {
+    const b = req.body ?? {};
+    // The client echoes the account shown the form. A session switch must not misattribute it.
+    if (b.accountId !== req.respondent.accountId) return res.sendStatus(409);
+    if (req.respondent.complete) return res.sendStatus(204);
     const use = clip(b.use, 8);
     if (!USE.has(use)) return res.status(400).json({ error: "Missing answer." });
-    const id = /^[a-z0-9]{8,40}$/i.test(b.id) ? b.id : undefined;
-    if (id && seen.has(id)) return res.status(204).end();
     const price = PRICES.has(b.price) ? b.price : undefined;
     const record = {
       at: new Date().toISOString(),
-      id,
       use,
       partial: !!b.partial || undefined,
       games: use === "no" ? undefined : list(b.games, 30, 60),
@@ -92,8 +87,12 @@ export function dusqRouter({ file, adminKey = process.env.SHADOW_DUSQ_KEY, isAdm
       host: clip(req.headers.host, 120),
       device: device(b.device, req.get("user-agent") ?? ""),
     };
-    appendFileSync(file, JSON.stringify(record) + "\n");
-    if (id && !record.partial) seen.add(id);
+    try {
+      survey.save(req.respondent.accountId, record);
+    } catch (err) {
+      if (err.publicStatus === 429) return res.status(429).json({ error: err.message });
+      throw err;
+    }
     res.status(204).end();
   });
 
@@ -101,12 +100,15 @@ export function dusqRouter({ file, adminKey = process.env.SHADOW_DUSQ_KEY, isAdm
     const ok = sameKey(req.query.key || req.get("x-dusq-key"), adminKey) || (await Promise.resolve().then(() => isAdmin(req)).catch(() => false));
     res.set("Cache-Control", "no-store");
     if (!ok) return res.status(403).type("text").send("Sign in as a Shadow administrator on this site, or add ?key=SHADOW_DUSQ_KEY.");
-    const rows = readAll().reverse();
+    const rows = [...readLegacy(), ...(survey?.rows() ?? [])].sort((a, b) => b.at.localeCompare(a.at));
     if (req.query.format === "json") return res.json(rows);
-    const cols = ["at", "use", "partial", "games", "other", "price", "payment", "contact", "host", "os", "browser", "mobile", "screen"];
+    const cols = ["at", "accountId", "accountName", "gamesPlayed", "totalPlays", "hoursPlayed", "playHistory", "use", "partial", "games", "other", "price", "payment", "contact", "host", "os", "browser", "mobile", "screen"];
     if (req.query.format === "csv") {
       const lines = [cols.join(",")];
-      for (const r of rows) lines.push(cols.map((c) => csvCell(c in (r.device ?? {}) && !(c in r) ? r.device[c] : r[c])).join(","));
+      for (const r of rows) {
+        const flat = { ...r.device, ...r, playHistory: r.playHistory && JSON.stringify(r.playHistory) };
+        lines.push(cols.map((c) => csvCell(flat[c])).join(","));
+      }
       return res.type("text/csv").attachment("dusq-interest.csv").send(lines.join("\n"));
     }
     const count = (pick) => {
@@ -115,6 +117,18 @@ export function dusqRouter({ file, adminKey = process.env.SHADOW_DUSQ_KEY, isAdm
       return [...m].sort((a, b) => b[1] - a[1]);
     };
     const table = (title, entries) => `<section><h2>${esc(title)}</h2>${entries.length ? `<table>${entries.slice(0, 25).map(([k, n]) => `<tr><td>${esc(k)}</td><td>${n}</td><td><i style="width:${Math.round((n / Math.max(1, rows.length)) * 100)}%"></i></td></tr>`).join("")}</table>` : "<p>None yet.</p>"}</section>`;
+    function respondentRow(r) {
+      const history = (r.playHistory ?? []).map((g) => esc(g.label || g.game) + " · " + esc(g.hours.toFixed(2)) + " h");
+      const details = [
+        ["Requested", [...(r.games ?? []), r.other].filter(Boolean).join(", ")],
+        ["Price", r.price === "free" ? "Free only" : r.price && "$" + r.price + "/mo"],
+        ["Payment", (r.payment ?? []).join(", ")], ["Contact", r.contact],
+      ].filter(([, value]) => value).map(([label, value]) => esc(label) + ": " + esc(value));
+      return `<tr><td>${esc(r.accountName ?? "Legacy anonymous")}</td>
+        <td>${esc(r.use)}${r.partial ? " (partial)" : ""}${details.length ? "<details><summary>Answers</summary>" + details.join("<br>") + "</details>" : ""}</td>
+        <td>${esc(r.gamesPlayed ?? "—")}</td><td>${esc(r.totalPlays ?? "—")}</td><td>${esc(r.hoursPlayed?.toFixed(2) ?? "—")}</td>
+        <td>${history.length ? "<details><summary>By game</summary>" + history.join("<br>") + "</details>" : "—"}</td></tr>`;
+    }
     const interested = rows.filter((r) => r.use !== "no");
     const keyParam = req.query.key ? `&key=${encodeURIComponent(req.query.key)}` : "";
     res.type("html").send(`<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Dusq interest</title>
@@ -122,7 +136,8 @@ export function dusqRouter({ file, adminKey = process.env.SHADOW_DUSQ_KEY, isAdm
 <h1>Dusq interest</h1><div>Export: <a href="?format=csv${keyParam}">CSV</a> · <a href="?format=json${keyParam}">JSON</a></div>
 <div class=top><div><b>${rows.length}</b>answers</div><div><b>${rows.filter((r) => r.use === "yes").length}</b>yes</div><div><b>${rows.filter((r) => r.use === "maybe").length}</b>maybe</div><div><b>${rows.filter((r) => r.use === "no").length}</b>no</div><div><b>${interested.filter((r) => r.price && r.price !== "free").length}</b>would pay</div><div><b>${interested.filter((r) => r.contact).length}</b>left contact</div></div>
 <div class=grid>${table("Games and apps", count((r) => r.games ?? []))}${table("Price", count((r) => (r.price ? (r.price === "free" ? "Free only" : "$" + r.price + "/mo") : undefined)))}${table("Payment", count((r) => r.payment ?? []))}${table("Device", count((r) => r.device?.os))}${table("Browser", count((r) => r.device?.browser))}${table("Mobile", count((r) => (r.device ? (r.device.mobile ? "mobile" : "desktop") : undefined)))}</div>
-<section class=list><h2>Latest with contact or comments</h2><table>${interested.filter((r) => r.contact || r.other).slice(0, 200).map((r) => `<tr><td>${esc(r.at.slice(0, 16).replace("T", " "))}</td><td>${esc(r.use)}</td><td>${esc(r.contact ?? "")}</td><td>${esc((r.games ?? []).join(", "))}${r.other ? " · " + esc(r.other) : ""}</td><td>${esc(r.price ? (r.price === "free" ? "free" : "$" + r.price) : "")} ${esc((r.payment ?? []).join(", "))}</td></tr>`).join("") || "<tr><td>None yet.</td></tr>"}</table></section>`);
+<section class=list><h2>Latest respondents</h2><table><thead><tr><th>Account</th><th>Interest</th><th>Games played</th><th>Opens</th><th>Hours</th><th>Play history</th></tr></thead><tbody>${rows.slice(0, 200).map(respondentRow).join("")}</tbody></table></section>
+<section class=list><h2>Latest with contact or comments</h2><table>${interested.filter((r) => r.contact || r.other).slice(0, 200).map((r) => `<tr><td>${esc(r.accountName ?? "Legacy anonymous")}</td><td>${esc(r.at.slice(0, 16).replace("T", " "))}</td><td>${esc(r.use)}</td><td>${esc(r.contact ?? "")}</td><td>${esc((r.games ?? []).join(", "))}${r.other ? " · " + esc(r.other) : ""}</td><td>${esc(r.price ? (r.price === "free" ? "free" : "$" + r.price) : "")} ${esc((r.payment ?? []).join(", "))}</td></tr>`).join("") || "<tr><td>None yet.</td></tr>"}</table></section>`);
   });
 
   return router;
