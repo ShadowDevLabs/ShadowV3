@@ -80,6 +80,15 @@ PATCHES["/scramjet/scramjet.js"].push([
   'saveNatives(){for(let e of(0,p.Ze)((0,p.SP)(this.global))){let t=this.global[e];if("function"==typeof t&&"prototype"in t){let r=(0,p.dR)(null),n=e=>{let t=(0,p.Cw)(e);t&&n(t),(0,p.EE)(r,(0,p.y2)(e))};n(t.prototype),this.nativeStore.set(e,r)}}let e=(0,p.dR)(null),t=r=>{let n=(0,p.Cw)(r);n&&t(n),(0,p.EE)(e,(0,p.y2)(r))};t(this.global),this.nativeStore.set("window",e)}',
   'saveNatives(){const P=new Map,own=o=>{let d=P.get(o);return d||(d=(0,p.y2)(o),P.set(o,d)),d},chain=o=>{let c=[];for(let x=o;x;x=(0,p.Cw)(x))c.push(own(x));return c},L=new Map;for(let e of(0,p.Ze)((0,p.SP)(this.global))){let t=this.global[e];if("function"==typeof t&&"prototype"in t)L.set(e,chain(t.prototype))}L.set("window",chain(this.global));const S=this.nativeStore,g=S.get.bind(S),h=S.has?S.has.bind(S):()=>!1;S.get=k=>{let r=g(k);if(r||!L.has(k))return r;let c=L.get(k),o=(0,p.dR)(null);for(let i=c.length-1;i>=0;i--)(0,p.EE)(o,c[i]);for(const n of Object.keys(o))o[n]={...o[n]};S.set(k,o);return o};S.has=k=>h(k)||L.has(k)}',
 ]);
+// Experiment (SHADOW_PX_NOWRAP=1): don't wrap computed property reads (obj[key]) in scripts that run
+// in HUMAN's frames (base on a px-cloud / px-cdn / perimeterx host). Their captcha's bytecode VM
+// does every property read that way and crashes under the wrapper ("reading 'pti'"). Costs: those
+// scripts see the real location/parent/top through computed reads.
+if (process.env.SHADOW_PX_NOWRAP === "1")
+  PATCHES["/scramjet/scramjet.js"].push([
+    "for(let e of(0,s.BR)(r.config.flags))p[e]=(0,n.U5)(e,r);",
+    "for(let e of(0,s.BR)(r.config.flags))p[e]=(0,n.U5)(e,r);try{/(^|\\.)(px-cloud|px-cdn|perimeterx|pxchk)\\.net$/i.test(new URL(a.base.href).hostname)&&(p.disableComputedWrap=!0)}catch{}",
+  ]);
 
 /** `text` (a runtime file served at `url`) with its patches applied. */
 export function patchRuntime(url, text) {

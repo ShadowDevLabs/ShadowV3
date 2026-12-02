@@ -10,8 +10,10 @@
 import net from "node:net";
 import tls from "node:tls";
 
+// Roblox's sites and APIs plus HUMAN's hosts. Not the rbxcdn.com image/JS CDNs: they aren't scored,
+// and they're most of the bytes (residential exits bill by the GB). apis.rbxcdn.com serves captcha config.
 export const DEFAULT_EGRESS_HOSTS = [
-  "roblox.com", "rbxcdn.com", "rbx.com", "robloxlabs.com",
+  "roblox.com", "apis.rbxcdn.com",
   "px-cloud.net", "px-cdn.net", "perimeterx.net", "pxchk.net", "px-client.net", "humansecurity.com",
 ];
 
