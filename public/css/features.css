@@ -1116,7 +1116,7 @@ body.offline #header::after {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 10px;
-  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-family: "Shadow Mono", ui-monospace, Menlo, Consolas, monospace;
   font-size: 12.5px;
   line-height: 1.7;
   overflow-wrap: anywhere;

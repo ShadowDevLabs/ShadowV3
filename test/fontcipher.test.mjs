@@ -33,7 +33,7 @@ test("the ciphered font keeps every original character and draws each Coptic one
   assert.equal(after.size, before.size + 26 * 2 + 10 * 2);
 });
 
-test("pages get Coptic text, fonts under their own names and the in-page script; code and forms stay", () => {
+test("pages get Coptic text and fonts under their own names, and no script; code and forms stay", () => {
   const table = cipherTable(random);
   const back = Object.fromEntries(Object.entries(table).map(([a, b]) => [b, a]));
   const { render } = createFontCipher(table);
@@ -46,10 +46,11 @@ test("pages get Coptic text, fonts under their own names and the in-page script;
   assert.equal(text.replace(/[Ⲁ-ⳣ]/g, (c) => back[c]), "Unblocked proxy &amp; games 42");
   assert.ok(out.includes('<script>let proxy = "proxy";</script><select><option>proxy</option></select><code>proxy</code>'));
   assert.ok(out.includes('@font-face{font-family:"Poppins";src:url(/f/Poppins-400.ttf)') && out.includes("url(/f/Poppins-600.ttf)"));
-  assert.ok(!out.includes("Poppins-500"), "only the weights the page loads");
-  const script = out.match(/<\/style><script>([\s\S]*?)<\/script><\/head>/)[1];
-  assert.ok(!/[^\x20-\x7e\n]/.test(script), "the script is plain ASCII");
-  new Function(script); // parses
+  assert.ok(!out.includes("Poppins-500.ttf"), "only the upright weights the page loads");
+  assert.ok(out.includes('url(/f/Poppins-500i.ttf) format("truetype");font-weight:500;font-style:italic'), "every italic, downloaded only if used");
+  assert.ok(out.includes('font-family:"Shadow Mono";src:url(/f/ShadowMono-400.ttf)'), "Shadow Mono for monospace UI text");
+  assert.ok(!out.includes('rel="preload" as="font" type="font/ttf" crossorigin href="/f/Poppins-400i.ttf"'), "italics aren't preloaded");
+  assert.equal(out.match(/<script>/g).length, 1, "only the page's own script: nothing in the page knows the table");
   assert.equal(render("<p>proxy</p>", () => ""), "<p>proxy</p>", "pages that load no font we cipher are left alone");
 });
 
@@ -62,4 +63,18 @@ test("a page's fonts are read from its links and its stylesheets' imports", () =
     { Roboto: [300], "Open Sans": [400] }, "every family we cipher, none we don't");
   assert.deepEqual(fonts('@import url("https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:wght@400;500;600");'),
     { "Bebas Neue": [400], "DM Sans": [400, 500] });
+});
+
+test("UI strings in scripts are marked for the cipher; data, CSS, markup and escapes aren't", async () => {
+  const { markUiStrings, markHtmlScripts, marked } = await import("../src/server/uistrings.mjs");
+  const runs = (code) => [...markUiStrings(code).matchAll(marked)].map((m) => m[1]);
+  assert.deepEqual(runs('el.textContent = "Saved"; el.className = "saved"; localStorage.setItem("k", "Saved")'), ["Saved"]);
+  assert.deepEqual(runs('el.textContent = on ? "On" : "Off" + n; if (b.textContent.trim() === "Copy") x()'), ["On", "Off", "Copy"]);
+  assert.deepEqual(runs('s.textContent = ".a{color:red}"'), [], "CSS put in a <style>");
+  assert.deepEqual(runs('el.innerHTML = `<b class="x">Hi ${name}</b> &amp; <code>npm i</code><span class="material-symbols">close</span>`'), ["Hi "]);
+  assert.deepEqual(runs('el.textContent = "It\\u2019s\\nok"'), ["It", "s", "ok"], "escapes are never split or ciphered");
+  assert.deepEqual(runs('toast("Bookmarked."); dialog({ title: "Rename", fields: [{ name: "n", label: "Name" }] }); h("div", { class: "a" }, "Hello", x); h("style", {}, "b{}")'),
+    ["Bookmarked.", "Rename", "Name", "Hello"]);
+  assert.deepEqual(runs('showMenu(1, 2, [{ label: "Open", onclick }, { label: "More", submenu: [{ label: "Pin" }] }])'), ["Open", "More", "Pin"]);
+  assert.equal(markHtmlScripts('<script src="a.js"></script><script>x.textContent="Ad"; senty()</script>'), '<script src="a.js"></script><script>x.textContent="Ad"; senty()</script>', "ad code is left alone");
 });

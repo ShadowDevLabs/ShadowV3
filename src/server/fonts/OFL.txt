@@ -1,3 +1,6 @@
+JetBrainsMono-*.ttf (served as "Shadow Mono"): Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono), same license.
+Poppins-*i.ttf are the italic faces of Poppins, below.
+
 Copyright 2020 The Poppins Project Authors (https://github.com/itfoundry/Poppins)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.

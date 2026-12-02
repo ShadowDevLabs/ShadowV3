@@ -1,6 +1,9 @@
 // Font cipher: page text is served as Coptic letters (a->ⲭ, A->Ⲭ, ...). Each web font is re-served
 // under its own name with Coptic code points mapped to the real glyphs. People see normal text; scrapers,
-// filters and copy/paste get Coptic. Only the character map grows.
+// filters and copy/paste get Coptic. Only the character map grows, so real letters (page titles, user
+// input, anything a script adds) still draw normally. Everything happens here, at build time: the HTML's
+// text, the UI strings in Shadow's scripts (obfuscation.mjs marks them) and every face that text can be
+// drawn in (upright, italic, Shadow Mono). Nothing in the page knows the table.
 
 import { readFileSync } from "node:fs";
 
@@ -14,7 +17,15 @@ const FONTS = {
   "Rubik": [400],
   "Bebas Neue": [400],
 };
-const fontKey = (family, weight) => `${family.replaceAll(" ", "")}-${weight}`;
+// Italic faces (fonts/<Name>-<weight>i.ttf), declared for every page that loads the family. Without them
+// the browser slants the upright face, which also works, but these are the real italics.
+const ITALIC = { "Poppins": [100, 200, 300, 400, 500, 600, 700, 800, 900] };
+// Shadow's own monospace (JetBrains Mono, OFL), first in every monospace stack the shell's CSS uses
+// for UI text: a system monospace font has no Coptic letters to draw them with.
+export const MONO = "Shadow Mono";
+const MONO_FILE = "JetBrainsMono", MONO_WEIGHTS = [400, 700];
+const fontKey = (family, weight, italic = false) => `${family.replaceAll(" ", "")}-${weight}${italic ? "i" : ""}`;
+const fontFile = (family, weight, italic) => fontKey(family === MONO ? MONO_FILE : family, weight, italic);
 
 /** family -> upright weights, for every Google Fonts family the page (and its CSS) loads that we have. */
 export function pageFonts(text) {
@@ -155,48 +166,22 @@ export function cipherFont(font, table) {
 // code, SVG) taken whole, a tag, or a run of text.
 const htmlToken = /<!--[\s\S]*?-->|<(script|style|textarea|title|select|svg|math|code|pre|kbd|samp|noscript)\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/\1\s*>|<(?:[^>"']|"[^"]*"|'[^']*')*>|[^<]+|</y;
 
-// JSON with every non-ASCII character escaped, so it survives in any page encoding.
-const ascii = (value) => JSON.stringify(value).replace(/[^\x20-\x7e]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
-
 /**
- * The in-page half. Keeps text in ciphered fonts swapped (including text added later, via
- * MutationObserver) and swaps back text in fonts we don't cipher (monospace, icons, italics).
- */
-const client = (encode, decode, families) => `(()=>{
-const E=${ascii(encode)},D=${ascii(decode)},F=new Set(${ascii(families)});
-const G=/^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|emoji|math|fangsong|-apple-system)$|symbols|icons|awesome/;
-const S=/^(SCRIPT|STYLE|TEXTAREA|TITLE|OPTION|SELECT|NOSCRIPT|CODE|PRE|KBD|SAMP)$/;
-let m=new Map;
-const mode=e=>{let r=m.get(e);if(r!==undefined)return r;r=0;
-if(!S.test(e.nodeName)&&!e.isContentEditable){const c=getComputedStyle(e);r=-1;
-if(c.fontStyle==="normal")for(const n of c.fontFamily.split(",")){const k=n.trim().replace(/^["']|["']$/g,"").toLowerCase();if(F.has(k)){r=1;break}if(G.test(k))break}}
-m.set(e,r);return r};
-const swap=(t,r)=>r>0?t.replace(/[A-Za-z0-9]/g,c=>E[c]):t.replace(/[\\u2c80-\\u2ce3]/g,c=>D[c]||c);
-const text=n=>{const p=n.parentElement,r=p&&mode(p);if(!r)return;const t=n.data,v=swap(t,r);if(v!==t)n.data=v};
-const hint=e=>{if(e.nodeName==="INPUT"&&e.hasAttribute("placeholder")&&mode(e)>0){const t=e.getAttribute("placeholder"),v=swap(t,1);if(v!==t)e.setAttribute("placeholder",v)}};
-const walk=n=>{if(n.nodeType===3)return text(n);if(n.nodeType!==1)return;hint(n);const w=document.createTreeWalker(n,5);while(w.nextNode()){const x=w.currentNode;x.nodeType===3?text(x):hint(x)}};
-new MutationObserver(rs=>{m=new Map;for(const r of rs)r.type==="characterData"?text(r.target):r.type==="attributes"?hint(r.target):r.addedNodes.forEach(walk)})
-.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["placeholder"]});
-document.addEventListener("DOMContentLoaded",()=>{m=new Map;walk(document.body)});
-})()`;
-
-/**
- * Takes `table` from cipherTable. Returns the ciphered fonts (key -> TTF), the client script, and a
- * function that swaps a page's text and adds both, given each font's URL and the page's CSS.
+ * Takes `table` from cipherTable. Returns the ciphered fonts (key -> TTF), encoders, and a function
+ * that swaps a page's text and declares the fonts, given each font's URL and the page's CSS.
  */
 export function createFontCipher(table) {
   const fonts = new Map();
-  for (const [family, weights] of Object.entries(FONTS))
-    for (const w of weights) {
-      const key = fontKey(family, w);
-      fonts.set(key, cipherFont(readFileSync(new URL(`./fonts/${key}.ttf`, import.meta.url)), table));
-    }
-  const decode = {};
-  for (const [real, shown] of Object.entries(table)) {
-    decode[shown] = real;
-    if (DIGITS.includes(real)) decode[shown.toUpperCase()] = real;
-  }
+  const load = (family, weights, italic = false) => {
+    for (const w of weights)
+      fonts.set(fontKey(family, w, italic), cipherFont(readFileSync(new URL(`./fonts/${fontFile(family, w, italic)}.ttf`, import.meta.url)), table));
+  };
+  for (const [family, weights] of Object.entries(FONTS)) load(family, weights);
+  for (const [family, weights] of Object.entries(ITALIC)) load(family, weights, true);
+  load(MONO, MONO_WEIGHTS);
   const encode = (text) => text.replace(/&#?\w+;|[A-Za-z0-9]/g, (m) => table[m] ?? m); // entities stay as they are
+  /** Plain text (no entities): what obfuscation.mjs puts in place of a marked UI string. */
+  const encodeText = (text) => text.replace(/[A-Za-z0-9]/g, (c) => table[c]);
 
   const render = (html, fontUrl, css = "") => {
     const loaded = pageFonts(html + css);
@@ -205,8 +190,11 @@ export function createFontCipher(table) {
     htmlToken.lastIndex = 0;
     for (let m; (m = htmlToken.exec(html)); ) out += m[0][0] === "<" ? m[0] : encode(m[0]);
     // Declared after the page's Google Fonts with the same names and weights, so these win.
-    const faces = [...loaded].flatMap(([family, weights]) => weights.map((w) =>
-      `@font-face{font-family:"${family}";src:url(${fontUrl(fontKey(family, w))}) format("truetype");font-weight:${w};font-display:block}`)).join("");
+    // Italics and Shadow Mono only download if something on the page is drawn in them.
+    const face = (family, w, italic = false) =>
+      `@font-face{font-family:"${family}";src:url(${fontUrl(fontKey(family, w, italic))}) format("truetype");font-weight:${w};${italic ? "font-style:italic;" : ""}font-display:block}`;
+    const faces = [...loaded].flatMap(([family, weights]) => [...weights.map((w) => face(family, w)), ...(ITALIC[family] ?? []).map((w) => face(family, w, true))])
+      .concat(MONO_WEIGHTS.map((w) => face(MONO, w))).join("");
     // Google Fonts stylesheets whose every family is drawn from these fonts: a render-blocking
     // request for faces the page never uses (and the preconnects for it, once none are left).
     out = out.replace(/<link\b[^>]*href=["']https:\/\/fonts\.googleapis\.com\/css2?\?([^"']*)["'][^>]*>\s*/gi, (tag, query) => {
@@ -220,8 +208,8 @@ export function createFontCipher(table) {
     const preloads = [...loaded].flatMap(([family, weights]) => weights.map((w) =>
       `<link rel="preload" as="font" type="font/ttf" crossorigin href="${fontUrl(fontKey(family, w))}">`)).join("");
     if (/<head\b[^>]*>/i.test(out)) out = out.replace(/<head\b[^>]*>/i, (tag) => tag + preloads);
-    const head = `<style>${faces}</style><script>${client(table, decode, [...loaded.keys()].map((f) => f.toLowerCase()))}</script>`;
+    const head = `<style>${faces}</style>`;
     return /<\/head>/i.test(out) ? out.replace(/<\/head>/i, () => head + "</head>") : head + out;
   };
-  return { fonts, encode, render };
+  return { fonts, encode, encodeText, render };
 }
