@@ -71,11 +71,11 @@ export const PATCHES = {
   ],
 };
 
-// Experiment (SHADOW_PX_NOWRAP=1): don't wrap computed property reads (obj[key]) in scripts that run
+// Experiment (on by default on slop-test; SHADOW_PX_NOWRAP=0 turns it off): don't wrap computed property reads (obj[key]) in scripts that run
 // in HUMAN's frames (base on a px-cloud / px-cdn / perimeterx host). Their captcha's bytecode VM
 // does every property read that way and crashes under the wrapper ("reading 'pti'"). Costs: those
 // scripts see the real location/parent/top through computed reads.
-if (process.env.SHADOW_PX_NOWRAP === "1")
+if (process.env.SHADOW_PX_NOWRAP !== "0")
   PATCHES["/scramjet/scramjet.js"].push([
     "for(let e of(0,s.BR)(r.config.flags))p[e]=(0,n.U5)(e,r);",
     "for(let e of(0,s.BR)(r.config.flags))p[e]=(0,n.U5)(e,r);try{/(^|\\.)(px-cloud|px-cdn|perimeterx|pxchk)\\.net$/i.test(new URL(a.base.href).hostname)&&(p.disableComputedWrap=!0)}catch{}",
