@@ -215,6 +215,11 @@ export function createFontCipher(table) {
     });
     if (!/fonts\.googleapis\.com\/css/i.test(out))
       out = out.replace(/<link\b[^>]*rel=["']preconnect["'][^>]*href=["']https:\/\/fonts\.(?:googleapis|gstatic)\.com["'][^>]*>\s*/gi, "");
+    // Text is hidden until these load (font-display: block), and the browser would only find them
+    // after styling the page: fetch them right away instead.
+    const preloads = [...loaded].flatMap(([family, weights]) => weights.map((w) =>
+      `<link rel="preload" as="font" type="font/ttf" crossorigin href="${fontUrl(fontKey(family, w))}">`)).join("");
+    if (/<head\b[^>]*>/i.test(out)) out = out.replace(/<head\b[^>]*>/i, (tag) => tag + preloads);
     const head = `<style>${faces}</style><script>${client(table, decode, [...loaded.keys()].map((f) => f.toLowerCase()))}</script>`;
     return /<\/head>/i.test(out) ? out.replace(/<\/head>/i, () => head + "</head>") : head + out;
   };
