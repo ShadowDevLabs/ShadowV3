@@ -195,6 +195,38 @@ fetch("/v1/api/account/enabled", { cache: "no-store" })
   .catch(() => {});
 
 const isInternal = (url) => url.startsWith("shadow://");
+// Address-bar autocomplete for shadow:// (most useful first; the bar shows five).
+const SHADOW_PAGES = [
+  { name: "books", aliases: ["games", "arcade"] },
+  { name: "ai", aliases: ["chat"] },
+  { name: "settings" },
+  { name: "invidious", aliases: ["in", "youtube", "yt", "video"] },
+  { name: "login", aliases: ["account", "accounts"] },
+  { name: "store", aliases: ["extensions", "webstore"] },
+  { name: "history" },
+  { name: "downloads" },
+  { name: "home" },
+  { name: "new", aliases: ["newtab"] },
+  { name: "credits" },
+  { name: "privacy" },
+];
+// shadow:// names that are real pages (public/pages) or handled in load().
+const SHADOW_PAGE_FILES = new Set([...SHADOW_PAGES.map((p) => p.name), "chat", "games", "roblox", "extensions", "in", "youtube", "account", "accounts"]);
+// Shadow's own Invidious (/in/) when it can play videos right now, else a public instance.
+const PUBLIC_INVIDIOUS = "https://invidious.tiekoetter.com";
+let invidiousHealth = null;
+async function invidiousBase() {
+  if (!invidiousHealth || Date.now() - invidiousHealth.at > 5 * 60_000) {
+    invidiousHealth = {
+      at: Date.now(),
+      ok: fetch("/v1/api/invidious/health", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : {}))
+        .then((d) => d.ok === true)
+        .catch(() => false),
+    };
+  }
+  return (await invidiousHealth.ok) ? "/in" : PUBLIC_INVIDIOUS;
+}
 // Shadow pages and blob: downloads load directly, never through the proxy.
 const isLocalPath = (url) => /^\/[^/\\]/.test(url) || url.startsWith(`blob:${location.origin}/`);
 // Pages that talk to the extension runtime, so they need the proxy booted first.
@@ -712,15 +744,32 @@ class Tab {
     let url = self.resolveInput(src, this.searchEngine);
     // shadow://account and shadow://accounts are other names for the account page.
     if (/^shadow:\/\/accounts?\/?$/i.test(url)) url = "shadow://login";
+    // A partial shadow:// name that matches one page ("shadow://sett", "shadow://yt") goes there.
+    const partial = /^shadow:\/\/([a-z-]+)\/?$/i.exec(url)?.[1]?.toLowerCase();
+    if (partial && !SHADOW_PAGE_FILES.has(partial)) {
+      const hits = SHADOW_PAGES.filter((p) => [p.name, ...(p.aliases ?? [])].some((n) => n.startsWith(partial)));
+      if (hits.length === 1) url = "shadow://" + hits[0].name;
+    }
     // shadow://games/<name>: the game's embed page, or the games library if there's no such game.
     if (url.startsWith(GAMES_PREFIX)) url = (await resolveGameUrl(url)) ?? "shadow://books";
     // An extension can replace the new tab page (manifest chrome_url_overrides.newtab), as in Chrome.
     if (url === "shadow://new") url = (await this.newTabOverride()) ?? url;
     if (/^https?:/i.test(url) && !this.isExtensionUrl(url)) {
       const broken = await this.checkSite(url);
-      if (broken && (await this.brokenDisclaimer(broken))) {
-        url = self.resolveInput(broken, this.searchEngine);
+      if (broken && (await this.brokenDisclaimer(broken === "shadow://invidious" ? "Invidious (YouTube without the YouTube site)" : broken))) {
+        // YouTube -> Invidious keeps the path, so a watch link opens the same video there.
+        if (broken === "shadow://invidious") {
+          const u = new URL(url);
+          url = "shadow://invidious" + (u.pathname === "/" ? "" : u.pathname) + u.search;
+        } else url = self.resolveInput(broken, this.searchEngine);
       }
+    }
+    // shadow://invidious (shadow://in): Shadow's Invidious when it's working, else a public one.
+    const invidious = /^shadow:\/\/(?:invidious|in|youtube)(\/.*|\?.*)?$/i.exec(url);
+    if (invidious) {
+      let rest = invidious[1] ?? "/";
+      if (rest.startsWith("?")) rest = "/" + rest;
+      url = (await invidiousBase()) + rest;
     }
 
     // The tab went away while the broken-site prompt was up.
@@ -1691,6 +1740,8 @@ class Tab {
       }
     }
     if (loc.origin !== location.origin || loc.protocol === "blob:") return tab.url;
+    // Shadow's Invidious shows as shadow://in/..., wherever in it the user has gone.
+    if (loc.pathname === "/in" || loc.pathname.startsWith("/in/")) return "shadow://in" + loc.pathname.slice(3) + loc.search + loc.hash;
     // Local pages that aren't shadow:// pages (the arcade, embeds) keep their path.
     if (isLocalPath(tab.url ?? "") && !tab.url.startsWith("blob:") && loc.pathname.startsWith(tab.url.split(/[?#]/)[0].replace(/[^/]*$/, ""))) return tab.url;
     if (loc.pathname === "/v1/api/account/start") return "shadow://login";
@@ -1802,16 +1853,25 @@ class Tab {
 
   async displaySearchSuggestions(value = searchInput.value) {
     const container = document.getElementById("suggestions");
-    if (!this.searchSuggestions || !value || value.startsWith("shadow://")) {
+    // Typing shadow:// (or the start of it) lists Shadow's own pages instead of web suggestions.
+    const lower = (value ?? "").trim().toLowerCase();
+    const shadowQuery = lower.startsWith("shadow:") ? lower.replace(/^shadow:\/{0,2}/, "") : lower.length >= 4 && "shadow://".startsWith(lower) ? "" : null;
+    if (!value || (shadowQuery === null && !this.searchSuggestions)) {
       container.classList.add("hidden");
       return;
     }
     const token = (this.suggestToken = (this.suggestToken ?? 0) + 1);
     let suggestions = [];
-    try {
-      suggestions = (await this.getSuggestions(value)) ?? [];
-    } catch {
-      return;
+    if (shadowQuery !== null) {
+      const starts = SHADOW_PAGES.filter((p) => [p.name, ...(p.aliases ?? [])].some((n) => n.startsWith(shadowQuery)));
+      const contains = SHADOW_PAGES.filter((p) => !starts.includes(p) && p.name.includes(shadowQuery));
+      suggestions = [...starts, ...contains].map((p) => "shadow://" + p.name);
+    } else {
+      try {
+        suggestions = (await this.getSuggestions(value)) ?? [];
+      } catch {
+        return;
+      }
     }
     // A newer keystroke already asked for suggestions; drop this stale answer.
     if (token !== this.suggestToken || document.activeElement !== searchInput) return;

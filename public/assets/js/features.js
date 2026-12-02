@@ -27,13 +27,58 @@ function buildPalette() {
   paletteEl = document.createElement("div");
   paletteEl.id = "cmd-palette";
   paletteEl.innerHTML =
-    '<div class="cmd-box"><input id="cmd-input" placeholder="Type a command, tab, or URL…" autocomplete="off" spellcheck="false"><div id="cmd-list"></div></div>';
+    '<div class="cmd-box"><input id="cmd-input" placeholder="Type a command, tab, or URL…" autocomplete="off" spellcheck="false">' +
+    '<div class="cmd-scroll"><div id="cmd-list"></div>' +
+    '<div class="cmd-edge cmd-edge-up" aria-hidden="true"><svg viewBox="0 -960 960 960"><path d="M480-528 296-344l-56-56 240-240 240 240-56 56-184-184Z"/></svg></div>' +
+    '<div class="cmd-edge cmd-edge-down" aria-hidden="true"><svg viewBox="0 -960 960 960"><path d="M480-344 240-584l56-56 184 184 184-184 56 56-240 240Z"/></svg></div></div></div>';
   document.body.appendChild(paletteEl);
   paletteInput = paletteEl.querySelector("#cmd-input");
   paletteList = paletteEl.querySelector("#cmd-list");
+  edgeScroll(paletteEl.querySelector(".cmd-scroll"));
   paletteEl.addEventListener("mousedown", (e) => { if (e.target === paletteEl) closePalette(); });
   paletteInput.addEventListener("input", renderPalette);
   paletteInput.addEventListener("keydown", paletteKey);
+}
+
+// Hover the strip at the top or bottom of the list to scroll it, slowly. The arrows show only when
+// there's more that way, and brighten while scrolling.
+const EDGE_SPEED = 260; // px per second
+function edgeScroll(box) {
+  const up = box.querySelector(".cmd-edge-up");
+  const down = box.querySelector(".cmd-edge-down");
+  let dir = 0, last = 0, frame = 0;
+  const update = () => {
+    const max = paletteList.scrollHeight - paletteList.clientHeight;
+    up.classList.toggle("on", paletteList.scrollTop > 1);
+    down.classList.toggle("on", paletteList.scrollTop < max - 1);
+  };
+  const step = (now) => {
+    if (!dir) return;
+    const dt = last ? Math.min(now - last, 50) : 16;
+    last = now;
+    paletteList.scrollTop += dir * EDGE_SPEED * dt / 1000;
+    update();
+    frame = requestAnimationFrame(step);
+  };
+  const start = (d, el) => () => {
+    if (!el.classList.contains("on")) return;
+    dir = d;
+    last = 0;
+    el.classList.add("scrolling");
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(step);
+  };
+  const stop = (el) => () => {
+    dir = 0;
+    el.classList.remove("scrolling");
+    cancelAnimationFrame(frame);
+  };
+  up.addEventListener("pointerenter", start(-1, up));
+  down.addEventListener("pointerenter", start(1, down));
+  up.addEventListener("pointerleave", stop(up));
+  down.addEventListener("pointerleave", stop(down));
+  paletteList.addEventListener("scroll", update, { passive: true });
+  paletteList.updateEdges = update;
 }
 
 function actionsFor(tabs) {
@@ -140,17 +185,24 @@ function renderPalette() {
     if (it.kind) add("span", "cmd-kind", it.kind);
     if (it.hint) add("span", "cmd-hint", it.hint);
     row.addEventListener("mousedown", (e) => { e.preventDefault(); runPalette(i); });
-    row.addEventListener("mousemove", () => setActive(i));
+    // Only real pointer movement highlights a row, and hovering never scrolls the list: the
+    // mousemove Chrome fires when content scrolls under a still pointer used to run it away.
+    row.addEventListener("pointermove", (e) => {
+      if (e.movementX === 0 && e.movementY === 0) return;
+      if (i !== paletteActive) setActive(i, { scroll: false });
+    });
     paletteList.appendChild(row);
   });
+  paletteList.scrollTop = 0;
+  requestAnimationFrame(() => paletteList.updateEdges?.());
 }
 
-function setActive(i) {
+function setActive(i, { scroll = true } = {}) {
   paletteActive = i;
   [...paletteList.children].forEach((el, n) => el.classList.toggle("active", n === i));
   // The list only: scrollIntoView() would scroll the shell behind the palette too.
   const row = paletteList.children[i];
-  if (row) {
+  if (row && scroll) {
     if (row.offsetTop < paletteList.scrollTop) paletteList.scrollTop = row.offsetTop;
     else if (row.offsetTop + row.offsetHeight > paletteList.scrollTop + paletteList.clientHeight) paletteList.scrollTop = row.offsetTop + row.offsetHeight - paletteList.clientHeight;
   }

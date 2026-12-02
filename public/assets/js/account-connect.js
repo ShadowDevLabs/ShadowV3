@@ -90,5 +90,5 @@ async function connect() {
   toast(`Signed in as ${me.name || "your Shadow account"}. Your settings, theme and bookmarks are synced here.`, { title: "Shadow account", timeout: 6000 });
 }
 
-if (document.readyState === "complete") setTimeout(connect, 1200);
+if (document.readyState === "complete") setTimeout(connect, 600);
 else addEventListener("load", () => setTimeout(connect, 1200), { once: true });

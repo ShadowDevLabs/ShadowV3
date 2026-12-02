@@ -679,7 +679,32 @@ body.immersive #iframes-container > iframe { border: 0 !important; border-radius
   font-family: inherit;
   outline: none;
 }
+.cmd-scroll { position: relative; display: flex; flex-direction: column; min-height: 0; }
 #cmd-list { overflow-y: auto; padding: 6px; }
+/* Hover strips: shorter than a row, so the rows under them stay easy to reach. */
+.cmd-edge {
+  position: absolute;
+  left: 0;
+  right: 12px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity var(--dur) var(--ease), visibility 0s linear var(--dur);
+}
+.cmd-edge-up { top: 0; background: linear-gradient(var(--primary), transparent); }
+.cmd-edge-down { bottom: 0; background: linear-gradient(transparent, var(--primary)); }
+.cmd-edge.on { opacity: 0.55; visibility: visible; pointer-events: auto; transition-delay: 0s; }
+.cmd-edge.scrolling { opacity: 1; }
+.cmd-edge svg { width: 16px; height: 16px; fill: var(--text-muted); transition: fill var(--dur) var(--ease); }
+.cmd-edge.scrolling svg { fill: var(--accent-light, var(--accent)); }
+.cmd-edge-down.scrolling svg { animation: cmd-nudge-down 0.9s var(--ease) infinite; }
+.cmd-edge-up.scrolling svg { animation: cmd-nudge-up 0.9s var(--ease) infinite; }
+@keyframes cmd-nudge-down { 50% { transform: translateY(2px); } }
+@keyframes cmd-nudge-up { 50% { transform: translateY(-2px); } }
+@media (prefers-reduced-motion: reduce) { .cmd-edge svg { animation: none !important; } }
 /* A slim inset thumb that clears the box's rounded corners; accent while hovered or dragged. */
 #cmd-list::-webkit-scrollbar { width: 12px; }
 #cmd-list::-webkit-scrollbar-track { background: transparent; margin: 8px 0; }
