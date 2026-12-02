@@ -100,6 +100,20 @@ PATCHES["/scramjet/scramjet.js"].push([
   "let l=(0,p.y2)(e.prototype),c=(0,p.y2)(e),u={},U=(()=>{let s=Function.prototype.toString.call(e);if(s.includes(\"super[\"))return null;let n=new Set;for(let m of s.matchAll(/super\\.([\\w$]+)/g))n.add(m[1]);return n})(),K=D=>{if(!U)return D;let F={};for(let k of U)k in D&&(F[k]=D[k]);return F};(0,p.$T)(u,K(this.nativeStore.get(o))),(0,p.Cu)(e.prototype,u);let h={},d=U?(()=>{let F={};for(let k of U){let q=(0,p.R7)(a,k);q&&(F[k]=q)}return F})():(0,p.y2)(a),f=this.slots.get(a);",
 ]);
 
+// A page that fails to load (site down, dropped connection, the tab's proxy gone) got the browser's own
+// error page ("might be temporarily down or moved permanently"), or a line of plain text. Page loads get
+// Shadow's error page instead (proxyErrorPage in sw.js); everything else still gets a network error.
+PATCHES["/controller/controller.sw.js"] = [
+  [
+    'if(!r)return new Response("Proxy controller for this page is gone; reload the proxy page.",{status:503,headers:{"content-type":"text/plain"}});',
+    'if(!r)return self.proxyErrorPage?.(e.request,Error("The proxy for this tab stopped. Reload the page."))??new Response("Proxy controller for this page is gone; reload the proxy page.",{status:503,headers:{"content-type":"text/plain"}});',
+  ],
+  [
+    'catch(e){return console.error("Service Worker error:",e),Response.error()}',
+    'catch(t){return console.error("Service Worker error:",t),self.proxyErrorPage?.(e.request,t)??Response.error()}',
+  ],
+];
+
 /** `text` (a runtime file served at `url`) with its patches applied. */
 export function patchRuntime(url, text) {
   for (const [from, to] of PATCHES[url] ?? []) {
