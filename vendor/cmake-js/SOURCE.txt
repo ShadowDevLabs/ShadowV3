@@ -1,0 +1,11 @@
+cmake-js 8.0.0 (npm), patched for Shadow.
+
+cmake-js is only used by @fails-components/webtransport-transport-http3-quiche when no prebuilt
+binary fits and it builds from source. 8.0.0 is the latest cmake-js and depends on tar ^7, which has
+high-severity extraction advisories fixed only in tar 8.0.2+ (npm audit can't fix it). Changes:
+
+- package.json: "tar": "^8.1.0", version 8.0.0+shadow.1 (build metadata, so it still satisfies ^8.0.0)
+- lib/downloader.js: downloadTgz uses tar 8's API (extract({ input }) reading a web stream, which
+  gunzips itself) instead of piping into the tar 7 extract stream, which tar 8 no longer returns.
+
+Drop this (and the override in package.json) once cmake-js depends on tar 8.
