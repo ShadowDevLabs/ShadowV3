@@ -241,6 +241,136 @@ async function proxiedRequest(event) {
   return response;
 }
 
+// ---------------------------------------------------------------- proxy error page
+// A proxied page that fails to load (the site is down, the connection to Shadow's server dropped, the
+// tab's proxy is gone) used to show the browser's own "might be temporarily down" page. Frames get
+// this instead: what went wrong in plain words, the error itself behind a toggle, Try again, and a
+// button that copies the details (plus the shell's own debug log) for a bug report. Called from the
+// Scramjet controller's fetch handler (runtime-patches.mjs); anything but a page load gets the
+// network error it always did.
+const ERROR_KINDS = [
+  [/proxy for this tab stopped/i, "This tab's proxy stopped", "Shadow was reloaded or closed in another window while this page was open. Reloading the page starts it again."],
+  [/dns|resolv|lookup|ENOTFOUND|not known|no such host/i, "Couldn't find {host}", "The address may be misspelled, or the site may no longer exist."],
+  [/timed? ?out|timeout/i, "{host} took too long to respond", "The site may be overloaded or down. Try again in a moment."],
+  [/certificate|tls|ssl|handshake/i, "Couldn't make a secure connection to {host}", "The site's security certificate couldn't be verified."],
+  [/refused|unreachable|private address|EHOSTUNREACH|ECONNREFUSED/i, "{host} refused to connect", "The site may be down, or it may not accept connections through a proxy."],
+  [/websocket|wisp|transport|socket/i, "Lost the connection to Shadow's server", "Your connection to Shadow dropped. Try again; if it keeps happening, your network may be blocking it."],
+  // What Wisp reports for most failures (unknown host, refused, closed early): it doesn't say which.
+  [/./, "Couldn't reach {host}", "The site may be down, the address may be wrong, or it may not allow proxies. Check the address and try again."],
+];
+
+function proxyErrorPage(request, error) {
+  if (request.mode !== "navigate") return undefined;
+  const message = String(error?.message ?? error ?? "Unknown error").replace(/^Error: /, "");
+  // The site's address is encoded in the URL; the page reads it from the shell below.
+  const page = { host: "this site" };
+  const [, title, hint] = ERROR_KINDS.find(([test]) => test.test(message));
+  const debug = {
+    error: message,
+    // The stack is the worker's RPC plumbing unless the error started in the worker itself.
+    stack: error?.stack && !/\.recieve \(/.test(error.stack) ? String(error.stack).split("\n").slice(0, 8).join("\n") : undefined,
+    request: { url: request.url, destination: request.destination, method: request.method },
+    worker: STATIC_CACHE,
+    time: new Date().toISOString(),
+  };
+  const esc = (text) => String(text).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const json = JSON.stringify(debug).replace(/</g, "\\u003c");
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title.replace("{host}", "this site"))}</title>
+<style>
+:root{--bg:#080c17;--text:#e0f2fe;--accent:#3b82f6;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{background:var(--bg);color:var(--text);font:15px/1.55 Poppins,system-ui,-apple-system,"Segoe UI",sans-serif;display:grid;place-items:center;min-height:100vh;padding:32px 20px}
+main{width:min(560px,100%);animation:in .32s cubic-bezier(.16,1,.3,1) both}
+@keyframes in{from{opacity:0;transform:translateY(8px)}}
+[data-icon]{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent);margin-bottom:18px}
+h1{font-size:22px;line-height:1.3;margin:0 0 8px;font-weight:600;letter-spacing:-.01em;overflow-wrap:anywhere}
+p{margin:0 0 22px;color:color-mix(in srgb,var(--text) 62%,transparent)}
+[data-row]{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:22px}
+button{font:inherit;font-size:14px;font-weight:500;border-radius:10px;padding:9px 16px;cursor:pointer;border:1px solid color-mix(in srgb,var(--text) 14%,transparent);background:color-mix(in srgb,var(--text) 5%,transparent);color:var(--text);transition:background .15s}
+button:hover{background:color-mix(in srgb,var(--text) 10%,transparent)}
+button[data-primary]{background:var(--accent);border-color:transparent;color:#fff}
+button[data-primary]:hover{background:color-mix(in srgb,var(--accent) 85%,#fff)}
+details{border:1px solid color-mix(in srgb,var(--text) 10%,transparent);border-radius:12px;background:color-mix(in srgb,var(--text) 3%,transparent)}
+summary{cursor:pointer;padding:11px 14px;font-size:13.5px;color:color-mix(in srgb,var(--text) 70%,transparent);user-select:none;list-style:none;display:flex;align-items:center;gap:8px}
+summary::-webkit-details-marker{display:none}
+summary::before{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);transition:transform .15s}
+details[open] summary::before{transform:rotate(45deg)}
+pre{margin:0;padding:0 14px 14px;font:12.5px/1.6 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;color:color-mix(in srgb,var(--text) 80%,transparent);max-height:280px;overflow:auto}
+</style></head><body><main>
+<div data-icon aria-hidden="true"><svg width="24" height="24" viewBox="0 -960 960 960" fill="currentColor"><path d="M480-280q17 0 28.5-11.5T520-320q0-17-11.5-28.5T480-360q-17 0-28.5 11.5T440-320q0 17 11.5 28.5T480-280Zm-40-160h80v-240h-80v240Zm40 360q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Z"/></svg></div>
+<h1>${esc(title.replace("{host}", page.host))}</h1>
+<p>${esc(hint)}</p>
+<div data-row><button data-retry data-primary type="button">Try again</button><button data-copy type="button">Copy debug info</button></div>
+<details><summary>Error details</summary><pre></pre></details>
+</main><script>
+(() => {
+  const debug = ${json};
+  const title = ${JSON.stringify(title).replace(/</g, "\\u003c")};
+  let shell;
+  try { shell = top.document; } catch {}
+  // The real address, theme colours and the shell's own error log, when Shadow is the top window.
+  try {
+    const decoded = top.tabs?.currentUrl?.(top.tabs.tabsArr[top.tabs.activeTabIndex]);
+    if (decoded && /^https?:/.test(decoded) && top.tabs.tabsArr[top.tabs.activeTabIndex]?.iframe?.contentWindow === window) {
+      debug.page = decoded;
+      const host = new URL(decoded).host;
+      document.querySelector("h1").textContent = title.replace("{host}", host);
+      document.title = title.replace("{host}", host);
+    }
+  } catch {}
+  try {
+    const css = getComputedStyle(shell.documentElement);
+    const set = (name, value) => value && document.documentElement.style.setProperty(name, value.trim());
+    set("--accent", css.getPropertyValue("--accent"));
+    set("--text", css.getPropertyValue("--text"));
+    set("--bg", css.getPropertyValue("--secondary") || css.getPropertyValue("--primary"));
+  } catch {}
+  debug.browser = navigator.userAgent;
+  debug.online = navigator.onLine;
+  const lines = [
+    "Shadow proxy error",
+    "Page: " + (debug.page || "(unknown)"),
+    "Error: " + debug.error,
+    ...(debug.stack && debug.stack !== debug.error ? ["Stack: " + debug.stack.replace(/\\n/g, "\\n  ")] : []),
+    "Request: " + debug.request.method + " " + debug.request.destination + " " + debug.request.url,
+    "Online: " + debug.online,
+    "Worker: " + debug.worker,
+    "Time: " + debug.time,
+    "Browser: " + debug.browser,
+  ];
+  document.querySelector("pre").textContent = lines.slice(1).join("\\n");
+  document.querySelector("[data-retry]").onclick = () => location.reload();
+  const copy = document.querySelector("[data-copy]");
+  copy.onclick = async () => {
+    let text = lines.join("\\n");
+    try { if (top.dewasper) text += "\\n\\n" + top.dewasper.dump(20); } catch {}
+    let done = false;
+    for (const clip of [navigator.clipboard, (() => { try { return top.navigator.clipboard; } catch {} })()]) {
+      if (done || !clip) continue;
+      try { await clip.writeText(text); done = true; } catch {}
+    }
+    if (!done) {
+      const area = document.createElement("textarea");
+      area.value = text; area.style.cssText = "position:fixed;opacity:0";
+      document.body.append(area); area.select();
+      try { done = document.execCommand("copy"); } catch {}
+      area.remove();
+    }
+    copy.textContent = done ? "Copied" : "Couldn't copy";
+    setTimeout(() => (copy.textContent = "Copy debug info"), 1800);
+  };
+})();
+</script></body></html>`;
+  return new Response(html, {
+    status: 502,
+    statusText: "Proxy Error",
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-shadow-error": "1" },
+  });
+}
+self.proxyErrorPage = proxyErrorPage;
+
 const FAVICON_CACHE = "shadow-favicons-v1";
 async function faviconRequest(event) {
   const cache = await caches.open(FAVICON_CACHE);
