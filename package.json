@@ -50,7 +50,8 @@
   "overrides": {
     "@x8r/sapphire": {
       "@mercuryworkshop/scramjet-controller": "$@mercuryworkshop/scramjet-controller"
-    }
+    },
+    "cmake-js": "file:vendor/cmake-js/cmake-js-8.0.0-shadow.1.tgz"
   },
   "allowScripts": {
     "@fails-components/webtransport-transport-http3-quiche@1.6.12": true,
