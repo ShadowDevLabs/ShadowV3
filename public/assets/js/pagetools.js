@@ -150,7 +150,7 @@ const READER_CSS = `
 .page.sans { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 h1, h2, h3, h4 { line-height: 1.25; margin: 1.6em 0 0.5em; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
 .reader-title { font-size: 2em; margin-top: 0; }
-.reader-source { color: var(--muted); font: 14px system-ui, sans-serif; margin-bottom: 2.5em; }
+.reader-source { color: var(--muted); font: 14px Poppins, system-ui, sans-serif; margin-bottom: 2.5em; }
 a { color: var(--link); text-underline-offset: 2px; }
 img { max-width: 100%; height: auto; border-radius: 6px; display: block; margin: 1.2em auto; }
 figure { margin: 1.5em 0; } figcaption { color: var(--muted); font-size: 0.8em; text-align: center; }

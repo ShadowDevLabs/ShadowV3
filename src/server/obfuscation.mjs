@@ -4,7 +4,8 @@
 //   1. DOM renaming: ids/classes get random names; CSS/JS is minified onto random paths.
 //   2. Cloak (SHADOW_CLOAK): title, meta, favicon and language mimic another site.
 //   3. Proxy URLs: /v1/api/config hands out a per-deploy codec key and prefix (see tabs.js).
-//   4. Font cipher (fontcipher.mjs): text is stored as Coptic letters that seeded fonts draw as real ones.
+//   4. Font cipher (fontcipher.mjs, uistrings.mjs): page text and the UI strings in its scripts are stored as
+//      Coptic letters that seeded fonts draw as real ones, all at build time.
 //
 // SHADOW_DOMAINS gives each domain its own seed. SHADOW_OBFUSCATE=off disables it all. This is evasion, not security.
 import crypto from "node:crypto";
@@ -14,6 +15,7 @@ import { gunzipSync, gzip, gzipSync } from "node:zlib";
 import { transformSync } from "esbuild";
 import { cipherTable, createFontCipher } from "./fontcipher.mjs";
 import { patchRuntime } from "./runtime-patches.mjs";
+import { markHtmlScripts, markUiStrings, marked } from "./uistrings.mjs";
 
 // Placeholders: replace with the sites you want the shell to pass as.
 export const CLOAK_PRESETS = {
@@ -214,7 +216,9 @@ function rewriteJs(src, swap, keep) {
     const value = src.slice(start, end);
     const before = src.slice(Math.max(0, start - 81), start - 1);
     let next = value;
-    if (listContext.test(before) || aliasCall?.test(before) || idComparison.test(before) || classNameTail.test(before)) next = swapList(value, swap);
+    // A comparison inside a className tail (`k==="class"?e.className=v:k==="dataset"?…`) isn't part of it.
+    const tail = classNameTail.test(before) && !/[!=]==?\s*$/.test(before);
+    if (listContext.test(before) || aliasCall?.test(before) || idComparison.test(before) || tail) next = swapList(value, swap);
     else if (selectorContext.test(before)) next = swapSelector(value, swap);
     else if (cssRule.test(value)) next = rewriteMarkupAttrs(rewriteCss(value, swap), swap); // a stylesheet, maybe inside markup
     else if (/^\s*[.#][A-Za-z_-]/.test(value) && !value.includes("/")) next = swapSelector(value, weak);
@@ -308,6 +312,12 @@ export function buildUiRewrite(sources, seed, reserved = new Set(), names = disc
 // Quoted references to the shell's CSS/JS get swapped for their random paths.
 const assetReference = /(["'`])((?!\/\/)[\w./%-]+\.(?:css|m?js)(?:\?[^"'\s`#]*)?(?:#[^"'\s`]*)?)\1/g;
 
+/**
+ * A marked UI string (uistrings.mjs) as this seed's Coptic. It sits in JS source, so escapes
+ * esbuild wrote into it (\u2026, \n) stay as they are.
+ */
+const cipherRun = (cipher, run) => run.replace(/\\(?:u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[\s\S])|[^\\]+/g, (m) => (m[0] === "\\" ? m : cipher.encodeText(m)));
+
 /** Minifies CSS/JS and the inline scripts, styles and comments in HTML. */
 export function minifyAsset(path, text) {
   const minify = (code, loader) => {
@@ -363,7 +373,14 @@ const replaceOnce = (text, from, to) => {
 function prepareShell(publicPath, runtime) {
   const sources = new Map();
   readUiSources(publicPath, "", sources);
-  for (const [path, text] of sources) if (path !== "/sw.js" && !path.endsWith(".json")) sources.set(path, minifyAsset(path, text));
+  for (const [path, text] of sources) {
+    if (path === "/sw.js" || path.endsWith(".json")) continue;
+    if (/[\uE002\uE003]/.test(text)) throw new Error(`[obfuscation] ${path} contains U+E002/U+E003, which mark UI strings`);
+    // UI strings are marked before minifying, while helper names (toast, h, ...) are still readable.
+    const withMarks = path.endsWith(".html") ? markHtmlScripts(text) : /\.m?js$/.test(path) ? markUiStrings(text) : text;
+    // esbuild writes the marks as \uE002 escapes (it keeps output ASCII): back to the characters.
+    sources.set(path, minifyAsset(path, withMarks).replace(/\\u[eE]00([23])/g, (m, n) => (n === "2" ? "\uE002" : "\uE003")));
+  }
   return {
     sources,
     names: discoverNames(sources),
@@ -436,7 +453,8 @@ function referenceSite(seed, shell, reserved) {
     .map((m) => sources.get(new URL(m[1], new URL(path, "http://shadow.invalid")).pathname) ?? "").join("\n");
   for (const [path, source] of sources) {
     if (path.endsWith(".json")) continue;
-    const body = path === "/sw.js" ? minifyAsset(path, render(path, swSource)) : render(path, source); // the rest was minified once
+    const body = (path === "/sw.js" ? minifyAsset(path, render(path, swSource)) : render(path, source)) // the rest was minified once
+      .replace(marked, (m, run) => cipherRun(cipher, run));
     if (path.endsWith(".html")) add(path, cipher.render(body, fontUrl, linkedCss(path, source)), "public, max-age=0, must-revalidate");
     else if (path === "/sw.js") {
       add(assetPath(path), body, "no-cache", true);
@@ -536,7 +554,7 @@ function compileShell(shell) {
     const url = new URL(reference, new URL(path, "http://shadow.invalid"));
     if (!sources.has(url.pathname)) return original;
     return `${quote}${slot(`a${url.pathname}`)}${url.search}${url.hash}${quote}`;
-  });
+  }).replace(marked, (m, run) => slot(`c${run}`));
   // The page's own stylesheets, for the Google Fonts they @import (font cipher).
   const linkedCss = (path, html) => [...html.matchAll(/href=["']([^"']+\.css)["']/g)]
     .map((m) => sources.get(new URL(m[1], new URL(path, "http://shadow.invalid")).pathname) ?? "").join("\n");
@@ -671,6 +689,7 @@ function buildSite(seed, shell, reserved) {
       case "d": v = domNames.get(rest); break;
       case "a": v = assetPath(rest); break;
       case "g": v = derive(seed, `tag${rest}`).subarray(0, 16).toString("hex"); break;
+      case "c": v = cipherRun(cipher, rest); break;
       case "!":
         if (rest === "t") v = word(derive(seed, "scramtag"), 8);
         else if (rest === "w") v = wispPath;
