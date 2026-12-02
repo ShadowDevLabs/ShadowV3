@@ -104,7 +104,17 @@ export function watchResources(win, _client, page) {
  * copy(JSON.stringify(tabs.humanLog)) to export. Run once in native Chrome devtools with the same
  * filter to diff the two. */
 export const humanLog = [];
-const BOT = /px-cloud|perimeterx|pxchk|PXbf8|\/px\/|captcha|arkose|funcaptcha|challenge|hcaptcha/i;
+const BOT = /px-cloud|px-cdn|perimeterx|pxchk|PXbf8|\/px\/|captcha|arkose|funcaptcha|challenge|hcaptcha|rotating-client|auth\.roblox\.com\/v\d\/login|account-security-service|hba-service/i;
+// Login bodies carry the password: never log it (or other secrets) in the clear.
+const SECRET = /pass(word)?|secret|token|otp|code|cvalue/i;
+const redact = (text) => {
+  if (typeof text !== "string" || !text) return text;
+  try {
+    const json = JSON.parse(text);
+    if (json && typeof json === "object") return JSON.stringify(json, (k, v) => (k && SECRET.test(k) && typeof v === "string" ? `<redacted ${v.length}>` : v));
+  } catch {}
+  return text.replace(/((?:^|&)[^=&]*(?:pass|secret|token|otp)[^=&]*=)[^&]*/gi, "$1<redacted>");
+};
 export function watchHuman(win, client, page = "") {
   const note = (kind, data) => {
     const e = { t: Math.round(performance.now()), page, kind, ...data };
@@ -126,7 +136,7 @@ export function watchHuman(win, client, page = "") {
     } catch {}
     return out;
   };
-  const bodyText = (b) => (typeof b === "string" ? b : b instanceof win.URLSearchParams ? String(b) : b == null ? "" : `[${b.constructor?.name}]`);
+  const bodyText = (b) => redact(typeof b === "string" ? b : b instanceof win.URLSearchParams ? String(b) : b == null ? "" : `[${b.constructor?.name}]`);
   if (!client?.Proxy) return;
   client.Proxy("fetch", {
     apply(ctx) {
@@ -136,7 +146,7 @@ export function watchHuman(win, client, page = "") {
       const body = bodyText(init?.body);
       note("fetch", { url, method: init?.method ?? "GET", body, decoded: decode(body) });
       const p = ctx.call();
-      Promise.resolve(p).then((r) => r.clone().text().then((text) => note("fetch response", { url, status: r.status, text: text.slice(0, 4000) }))).catch((e) => note("fetch error", { url, error: String(e) }));
+      Promise.resolve(p).then((r) => r.clone().text().then((text) => note("fetch response", { url, status: r.status, challenge: { id: r.headers.get("rblx-challenge-id"), type: r.headers.get("rblx-challenge-type"), metadata: r.headers.get("rblx-challenge-metadata") }, text: redact(text).slice(0, 4000) }))).catch((e) => note("fetch error", { url, error: String(e) }));
       ctx.return(p);
     },
   });
@@ -162,13 +172,21 @@ export function watchHuman(win, client, page = "") {
       const finish = (event) => {
         listeners.abort();
         delete info.listeners;
-        note("xhr response", { url: info.url, status: x.status, how: event.type, ms: Math.round(performance.now() - start), timeout: x.timeout, withCredentials: x.withCredentials, readyState: x.readyState });
+        let challenge;
+        try {
+          challenge = { id: x.getResponseHeader("rblx-challenge-id"), type: x.getResponseHeader("rblx-challenge-type"), metadata: x.getResponseHeader("rblx-challenge-metadata") };
+        } catch {}
+        let text;
+        try {
+          text = (x.responseType === "" || x.responseType === "text") ? redact(x.responseText).slice(0, 4000) : `[${x.responseType}]`;
+        } catch {}
+        note("xhr response", { url: info.url, status: x.status, how: event.type, ms: Math.round(performance.now() - start), timeout: x.timeout, withCredentials: x.withCredentials, readyState: x.readyState, challenge, text });
       };
       for (const type of ["load", "error", "timeout", "abort"]) {
         x.addEventListener(type, finish, { signal: listeners.signal });
       }
       try {
-        note("xhr", { method: info.method, url: info.url });
+        note("xhr", { method: info.method, url: info.url, body: bodyText(ctx.args[0]) });
         ctx.return(ctx.call());
       } catch (error) {
         listeners.abort();
