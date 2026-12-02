@@ -20,6 +20,7 @@ import { rateLimit } from "./src/server/ratelimit.js";
 import { loadSignupGuard } from "./src/server/accounts/signup-guard.mjs";
 import { dusqRouter } from "./src/server/dusq.mjs";
 import { faviconRoute } from "./src/server/favicons.mjs";
+import { installEgress } from "./src/server/egress.mjs";
 import { AI_MODELS, aiClient, aiKeyPool, aiLimiter, checkAiMessages, hasImages } from "./src/server/ai.mjs";
 import { patchRuntime, PATCHES as RUNTIME_PATCHES } from "./src/server/runtime-patches.mjs";
 import { readFileSync } from "node:fs";
@@ -651,6 +652,8 @@ app.use((req, res) => {
 
 // Block port 25 so the server's IP doesn't get blacklisted for spam. Everything else stays open.
 wisp.options.port_blacklist = [25];
+// SHADOW_EGRESS_PROXY: Roblox/HUMAN (or SHADOW_EGRESS_HOSTS) leave through an upstream proxy (egress.mjs).
+await installEgress().catch((error) => console.error("[egress] not installed:", error.message));
 // One address family for every connection a page makes. On dual-stack hosts "verbatim" lets one
 // request leave over IPv6 and the next over IPv4, and sites that tie a flow to the client IP
 // (Discord's QR login ticket, Roblox's HUMAN check) reject the second leg. SHADOW_DNS_ORDER=verbatim
