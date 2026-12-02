@@ -152,6 +152,12 @@ button {
   animation: settle 0.3s var(--ease) both;
 }
 
+/* Only General is shown until the sidebar picks another page (showContent sets an inline display).
+   Without this every page was laid out once on load, before onload hid the other four. */
+#content > div:not(#general-content) {
+  display: none;
+}
+
 /* The accent underline under each page's title. */
 .content-title::after {
   content: "";
