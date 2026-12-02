@@ -791,10 +791,67 @@ input[type="color"]::-moz-color-swatch {
   }
 }
 
-.shadow-account-entry:not([hidden]) {
-  display:flex; align-items:center; justify-content:space-between; gap:1rem;
-  padding:1rem 1.25rem; margin:1rem 0; color:var(--text); text-decoration:none;
-  font-weight:600; border:1px solid var(--line); border-radius:var(--r-lg);
-  background:linear-gradient(110deg,color-mix(in srgb,var(--primary) 80%,#8472cb),var(--primary));
+/* Shadow Account card, top of General. */
+.account-card:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  max-width: 760px;
+  margin: 0 0 28px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background:
+    radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 60%),
+    color-mix(in srgb, var(--primary) 70%, transparent);
 }
-.shadow-account-entry:hover { border-color:currentColor; }
+.account-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
+  color: var(--accent-light);
+  font-size: 18px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+.account-avatar svg {
+  width: 24px;
+  height: 24px;
+  fill: currentColor;
+}
+.account-text {
+  flex: 1;
+  min-width: 0;
+}
+.account-name {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+.account-sub {
+  margin-top: 2px;
+  font-size: 13px;
+  color: color-mix(in srgb, var(--text) 65%, transparent);
+  line-height: 1.45;
+}
+.account-card.signed-in .account-button {
+  background: transparent;
+}
+@media (max-width: 560px) {
+  .account-card:not([hidden]) {
+    flex-wrap: wrap;
+  }
+  .account-button {
+    width: 100%;
+  }
+}
+
+.menu-item[hidden],
+.account-card[hidden] {
+  display: none !important;
+}

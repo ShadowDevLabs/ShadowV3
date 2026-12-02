@@ -710,6 +710,8 @@ class Tab {
     }
 
     let url = self.resolveInput(src, this.searchEngine);
+    // shadow://account and shadow://accounts are other names for the account page.
+    if (/^shadow:\/\/accounts?\/?$/i.test(url)) url = "shadow://login";
     // shadow://games/<name>: the game's embed page, or the games library if there's no such game.
     if (url.startsWith(GAMES_PREFIX)) url = (await resolveGameUrl(url)) ?? "shadow://books";
     // An extension can replace the new tab page (manifest chrome_url_overrides.newtab), as in Chrome.

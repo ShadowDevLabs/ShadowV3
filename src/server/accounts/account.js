@@ -126,6 +126,7 @@ function display(status) {
         : [make("span", "none", "Standard access")]),
     );
   }
+  showGames(status);
   el("discord-status").textContent = status.linked
     ? "Connected · roles sync automatically"
     : status.discordEnabled
@@ -199,6 +200,41 @@ const make = (tag, cls, text) => {
   if (text != null) node.textContent = text;
   return node;
 };
+const playtime = (seconds) => {
+  const m = Math.round(seconds / 60);
+  return m < 60 ? m + " min" : (m / 60).toFixed(m < 600 ? 1 : 0).replace(/\.0$/, "") + " hr";
+};
+/** Most-played games and favourites, from what the games library and game tabs report. */
+function showGames(status) {
+  const top = status.topGames || [];
+  const favorites = status.favorites || [];
+  el("games").hidden = !top.length && !favorites.length;
+  if (el("games").hidden) return;
+  const best = top[0];
+  el("topGame").replaceChildren(
+    ...(best
+      ? [
+          make("span", "top-label", "Top game"),
+          make("strong", null, best.label || best.game),
+          make("span", "top-stat", playtime(best.seconds) + " · " + best.plays + (best.plays === 1 ? " play" : " plays")),
+        ]
+      : []),
+  );
+  el("gameList").replaceChildren(
+    ...top.slice(1).map((g) => {
+      const li = make("li");
+      li.append(make("span", null, g.label || g.game), make("span", "top-stat", playtime(g.seconds)));
+      return li;
+    }),
+  );
+  const totals = status.gameTotals || {};
+  el("gameMeta").textContent = [
+    totals.games ? totals.games + (totals.games === 1 ? " game played" : " games played") : "",
+    favorites.length ? favorites.length + (favorites.length === 1 ? " favorite" : " favorites") : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 const svg = (d, cls) => {
   const ns = "http://www.w3.org/2000/svg";
   const s = document.createElementNS(ns, "svg");

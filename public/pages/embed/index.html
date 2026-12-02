@@ -103,6 +103,7 @@ function getTabContext() {
 }
 
 function applyGameMeta(gameLabel, iconUrl) {
+  if (gameLabel) window.gameLabel = gameLabel;
   const safeIconUrl = sanitizeIconUrl(iconUrl || '');
   if (safeIconUrl) faviconEl.href = safeIconUrl;
 
@@ -152,6 +153,32 @@ if (!url) {
         applyGameMeta(finalLabel, finalIcon || null);
       })
       .catch(() => {});
+  }
+}
+</script>
+<script type="module">
+// Play tracking for Shadow accounts: an open, then a minute at a time while the game is on screen.
+// The server ignores it when nobody's signed in; signed-out players get a "track your top games" nudge.
+import { getAccount, reportPlay } from "/assets/js/shadow-account.js";
+const BASE = "/books/files/k12learning/";
+let path = "";
+try { path = new URL(document.getElementById("game").src).pathname; } catch {}
+if (path.startsWith(BASE)) {
+  const game = decodeURIComponent(path.slice(BASE.length));
+  const label = () => (window.gameLabel || "").slice(0, 120);
+  const account = await getAccount();
+  if (account.signedIn) {
+    setTimeout(() => reportPlay(game, label(), 0), 4000);
+    let active = 0;
+    setInterval(() => {
+      // A background Shadow tab's frame is still "visible" to the page, but it isn't rendered.
+      let shown = document.visibilityState === "visible";
+      try { const f = window.frameElement; if (f) shown &&= f.checkVisibility ? f.checkVisibility({ visibilityProperty: true }) : f.getClientRects().length > 0; } catch {}
+      if (!shown) return;
+      if (++active % 4 === 0) reportPlay(game, label(), 60);
+    }, 15000);
+  } else if (account.enabled) {
+    setTimeout(() => { try { window.top.shadowPrompts?.accountNudge("played", label()); } catch {} }, 90_000);
   }
 }
 </script>

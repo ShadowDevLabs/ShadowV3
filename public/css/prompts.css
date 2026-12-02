@@ -1,0 +1,443 @@
+/* Shell prompts (shell-prompts.js): the top-right account banner, the what's-new screen and the
+   Dusq interest survey. Same glass and motion as the shell's dialogs (features.css). */
+
+/* ---- top-right banner ---------------------------------------------------------------- */
+.shadow-banner {
+  position: fixed;
+  right: 16px;
+  z-index: 10050;
+  width: min(340px, calc(100vw - 32px));
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 12px;
+  align-items: start;
+  padding: 14px 14px 14px 16px;
+  box-sizing: border-box;
+  color: var(--text);
+  background:
+    radial-gradient(140% 120% at 100% 0%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 60%),
+    color-mix(in srgb, var(--primary) 92%, transparent);
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45), inset 0 1px 0 color-mix(in srgb, var(--text) 8%, transparent);
+  backdrop-filter: blur(18px) saturate(1.2);
+  font-size: 13.5px;
+  animation: shadow-banner-in var(--dur-slow, 420ms) var(--ease-spring, cubic-bezier(0.2, 1.3, 0.4, 1)) both;
+}
+.shadow-banner.closing {
+  animation: shadow-banner-out var(--dur-fast, 160ms) var(--ease-in, ease-in) both;
+}
+@keyframes shadow-banner-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px) scale(0.97);
+  }
+}
+@keyframes shadow-banner-out {
+  to {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+.shadow-banner .badge {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.shadow-banner .badge svg {
+  width: 20px;
+  height: 20px;
+  fill: var(--accent-light, var(--accent));
+}
+.shadow-banner strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  margin: 1px 0 3px;
+}
+.shadow-banner p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.shadow-banner .actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.shadow-banner .close {
+  width: 26px;
+  height: 26px;
+  margin: -4px -4px 0 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.shadow-banner .close:hover {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text);
+}
+.shadow-banner .close svg {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+}
+
+/* Buttons shared by the banner and the sheets. */
+.sp-btn {
+  height: 34px;
+  padding: 0 15px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--text);
+  font: 500 13.5px var(--font);
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s, transform 0.15s;
+}
+.sp-btn:hover {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.sp-btn:active {
+  transform: scale(0.97);
+}
+.sp-btn.primary {
+  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.sp-btn.primary:hover {
+  background: color-mix(in srgb, var(--accent) 42%, transparent);
+  border-color: var(--accent);
+}
+.sp-btn:focus-visible,
+.sp-chip:focus-visible,
+.sp-choice:focus-visible {
+  outline: none;
+  box-shadow: var(--ring, 0 0 0 2px var(--accent));
+}
+
+/* ---- sheets: what's new, Dusq ------------------------------------------------------------ */
+.sp-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 10060;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px 6vh;
+  background: rgba(3, 5, 12, 0.6);
+  backdrop-filter: blur(6px) saturate(1.2);
+  animation: shadow-backdrop-in var(--dur, 260ms) var(--ease-out, ease-out) both;
+}
+.sp-wrap.closing {
+  animation: shadow-backdrop-out var(--dur, 260ms) var(--ease-in, ease-in) both;
+}
+.sp-sheet {
+  position: relative;
+  width: min(100%, 480px);
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  padding: 26px;
+  box-sizing: border-box;
+  color: var(--text);
+  background:
+    radial-gradient(120% 70% at 50% 0%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%),
+    var(--primary);
+  border: 1px solid var(--line-strong);
+  border-radius: 20px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55), inset 0 1px 0 color-mix(in srgb, var(--text) 8%, transparent);
+  font-size: 14px;
+  animation: shadow-dialog-in var(--dur-slow, 420ms) var(--ease-spring, cubic-bezier(0.2, 1.3, 0.4, 1)) both;
+}
+.sp-wrap.closing .sp-sheet {
+  animation: shadow-dialog-out var(--dur-fast, 160ms) var(--ease-in, ease-in) both;
+}
+.sp-sheet .close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.sp-sheet .close:hover {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text);
+}
+.sp-sheet .close svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+.sp-kicker {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent-light, var(--accent));
+}
+.sp-sheet h2 {
+  margin: 6px 0 6px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+.sp-sheet > p,
+.sp-step > p {
+  margin: 0 0 16px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.sp-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  margin-top: 20px;
+}
+.sp-footer .spacer {
+  flex: 1;
+}
+
+/* What's new: feature rows. */
+.sp-features {
+  display: grid;
+  gap: 10px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.sp-features li {
+  display: grid;
+  grid-template-columns: 40px 1fr;
+  gap: 12px;
+  align-items: start;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+  animation: sp-row-in 420ms var(--ease-out, ease-out) both;
+}
+.sp-features li:nth-child(2) { animation-delay: 60ms; }
+.sp-features li:nth-child(3) { animation-delay: 120ms; }
+.sp-features li:nth-child(4) { animation-delay: 180ms; }
+.sp-features li:nth-child(5) { animation-delay: 240ms; }
+@keyframes sp-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.sp-features .icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.sp-features .icon svg {
+  width: 22px;
+  height: 22px;
+  fill: var(--accent-light, var(--accent));
+}
+.sp-features strong {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+.sp-features span {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.sp-features .soon {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  vertical-align: 2px;
+  color: var(--accent-light, var(--accent));
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+/* Dusq survey: one question per step, sliding. */
+.sp-dots {
+  display: flex;
+  gap: 6px;
+  margin: 4px 40px 18px 0;
+}
+.sp-dots i {
+  height: 4px;
+  flex: 1;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+  transition: background-color 0.3s;
+}
+.sp-dots i.on {
+  background: var(--accent);
+}
+.sp-step {
+  animation: sp-step-in 360ms var(--ease-out, ease-out) both;
+}
+.sp-step.back {
+  animation-name: sp-step-back;
+}
+@keyframes sp-step-in {
+  from {
+    opacity: 0;
+    transform: translateX(22px);
+  }
+}
+@keyframes sp-step-back {
+  from {
+    opacity: 0;
+    transform: translateX(-22px);
+  }
+}
+.sp-choices {
+  display: grid;
+  gap: 8px;
+}
+.sp-choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 13px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+  color: var(--text);
+  font: 500 14.5px var(--font);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s, transform 0.15s;
+}
+.sp-choice:hover {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.sp-choice:active {
+  transform: scale(0.985);
+}
+.sp-choice.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+.sp-choice .emoji {
+  font-size: 20px;
+  line-height: 1;
+}
+.sp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sp-chip {
+  padding: 8px 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font: 500 13px var(--font);
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s, transform 0.15s;
+}
+.sp-chip:hover {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+}
+.sp-chip:active {
+  transform: scale(0.96);
+}
+.sp-chip.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.sp-label {
+  display: block;
+  margin: 18px 0 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.sp-reveal {
+  animation: sp-row-in 320ms var(--ease-out, ease-out) both;
+}
+.sp-input {
+  width: 100%;
+  height: 42px;
+  margin-top: 10px;
+  padding: 0 14px;
+  box-sizing: border-box;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  color: var(--text);
+  font: 14px var(--font);
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.sp-input:focus {
+  border-color: var(--accent);
+  box-shadow: var(--ring, 0 0 0 2px var(--accent));
+}
+.sp-thanks {
+  padding: 18px 0 6px;
+  text-align: center;
+  animation: sp-row-in 360ms var(--ease-out, ease-out) both;
+}
+.sp-thanks .check {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 12px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  animation: shadow-icon-in 420ms var(--ease-spring, ease-out) both;
+}
+.sp-thanks .check svg {
+  width: 28px;
+  height: 28px;
+  fill: var(--accent-light, var(--accent));
+}
+.sp-thanks h2 {
+  margin: 0 0 4px;
+}
+.sp-thanks p {
+  margin: 0;
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shadow-banner,
+  .sp-wrap,
+  .sp-sheet,
+  .sp-step,
+  .sp-features li,
+  .sp-reveal,
+  .sp-thanks {
+    animation: none !important;
+  }
+}

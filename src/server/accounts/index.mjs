@@ -93,6 +93,12 @@ export function accounts(
   // Each account's sync code (public/assets/js/sync.js): signed-in members sync through it.
   if (!sql("PRAGMA table_info(users)").all().some((c) => c.name === "sync"))
     db.exec("ALTER TABLE users ADD COLUMN sync TEXT");
+  // What members play and favourite (the games library and the embed page report these).
+  db.exec(`CREATE TABLE IF NOT EXISTS game_plays(uid INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, game TEXT NOT NULL,
+      label TEXT NOT NULL DEFAULT '', plays INTEGER NOT NULL DEFAULT 0, seconds INTEGER NOT NULL DEFAULT 0, last INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(uid, game));
+    CREATE TABLE IF NOT EXISTS game_favorites(uid INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, game TEXT NOT NULL,
+      label TEXT NOT NULL DEFAULT '', added INTEGER NOT NULL, PRIMARY KEY(uid, game));`);
   const rules = permissionStore(db, roles);
   const now = Date.now;
   function issue(kind, uid, site, binding, ttl, parent = null) {
@@ -186,6 +192,23 @@ export function accounts(
       premium: discord && !!user.premium,
       booster: discord && !!user.boost,
       discordEnabled: discord,
+    };
+  }
+  const favoritesOf = (uid) =>
+    sql("SELECT game, label FROM game_favorites WHERE uid=? ORDER BY added DESC").all(uid).map((r) => ({ ...r }));
+  /** Most-played games (by time, then opens) and favourites, for the account page and the shell. */
+  function gameStats(uid) {
+    const games = sql(
+      "SELECT game, label, plays, seconds, last FROM game_plays WHERE uid=? ORDER BY seconds DESC, plays DESC LIMIT 5",
+    )
+      .all(uid)
+      .map((r) => ({ ...r }));
+    const totals = sql("SELECT COUNT(*) games, COALESCE(SUM(plays),0) plays, COALESCE(SUM(seconds),0) seconds FROM game_plays WHERE uid=?").get(uid);
+    return {
+      topGame: games[0] || null,
+      topGames: games,
+      gameTotals: { ...totals },
+      favorites: favoritesOf(uid),
     };
   }
   const auth = express.Router();
@@ -319,6 +342,7 @@ export function accounts(
     res.json({
       ...(await member(req.login.uid)),
       name: sql("SELECT name FROM users WHERE id=?").get(req.login.uid)?.name,
+      ...gameStats(req.login.uid),
     }),
   );
   const isAdmin = (req) =>
@@ -620,6 +644,68 @@ export function accounts(
       member: !!status,
     });
   });
+  // The signed-in member on this mirror, for the shell's own account surfaces (home page card,
+  // settings, prompts). Same-origin only; signed-out answers {signedIn:false}.
+  const sameOrigin = (req) => {
+    const site = req.get("sec-fetch-site");
+    return !site || site === "same-origin";
+  };
+  const shellLogin = (req) => read(req.cookies[shellCookie], "mirror", req.accountOrigin);
+  shell.get("/me", async (req, res) => {
+    if (!sameOrigin(req)) return res.sendStatus(403);
+    const login = shellLogin(req);
+    if (!login) return res.json({ signedIn: false });
+    const status = await member(login.uid);
+    res.json({
+      signedIn: true,
+      name: sql("SELECT name FROM users WHERE id=?").get(login.uid)?.name,
+      linked: status.linked,
+      premium: status.premium,
+      ...gameStats(login.uid),
+    });
+  });
+  const gameJson = express.json({ limit: "64kb" });
+  const gameKey = (v) => (typeof v === "string" && /^[\w./%~+-]{1,200}$/.test(v) && !v.includes("..") ? v : null);
+  const gameLabel = (v) => (typeof v === "string" ? v.slice(0, 80) : "");
+  const signedIn = (req, res, next) => {
+    if (!sameOrigin(req) || !req.is("application/json")) return res.sendStatus(403);
+    req.member = shellLogin(req);
+    if (!req.member) return res.status(401).json({ error: "Not signed in." });
+    next();
+  };
+  // A game opened (seconds 0 counts a play) or still being played (seconds since the last report).
+  shell.post("/games/played", gameJson, signedIn, (req, res) => {
+    const game = gameKey(req.body?.game);
+    const seconds = Math.min(Math.max(0, Math.floor(Number(req.body?.seconds) || 0)), 120);
+    if (!game) return res.status(400).json({ error: "Invalid game." });
+    limit("play:" + req.member.uid, 600);
+    sql(`INSERT INTO game_plays(uid, game, label, plays, seconds, last) VALUES(?,?,?,?,?,?)
+      ON CONFLICT(uid, game) DO UPDATE SET plays=plays+excluded.plays, seconds=seconds+excluded.seconds, last=excluded.last,
+      label=CASE WHEN excluded.label<>'' THEN excluded.label ELSE label END`).run(
+      req.member.uid, game, gameLabel(req.body.label), seconds ? 0 : 1, seconds, now(),
+    );
+    res.sendStatus(204);
+  });
+  shell.get("/games/favorites", (req, res) => {
+    if (!sameOrigin(req)) return res.sendStatus(403);
+    const login = shellLogin(req);
+    if (!login) return res.status(401).json({ error: "Not signed in." });
+    res.json({ favorites: favoritesOf(login.uid) });
+  });
+  // {game, label, on}: add or remove one. {merge: [{game, label}]}: add these (a device's local list).
+  shell.post("/games/favorites", gameJson, signedIn, (req, res) => {
+    const add = sql("INSERT OR IGNORE INTO game_favorites(uid, game, label, added) VALUES(?,?,?,?)");
+    const items = Array.isArray(req.body?.merge) ? req.body.merge.slice(0, 500) : [req.body];
+    for (const item of items) {
+      const game = gameKey(item?.game);
+      if (!game) continue;
+      if (Array.isArray(req.body?.merge) || item.on !== false) add.run(req.member.uid, game, gameLabel(item.label), now());
+      else sql("DELETE FROM game_favorites WHERE uid=? AND game=?").run(req.member.uid, game);
+    }
+    if (sql("SELECT COUNT(*) n FROM game_favorites WHERE uid=?").get(req.member.uid).n > 1000)
+      sql("DELETE FROM game_favorites WHERE uid=? AND game NOT IN (SELECT game FROM game_favorites WHERE uid=? ORDER BY added DESC LIMIT 1000)").run(req.member.uid, req.member.uid);
+    res.json({ favorites: favoritesOf(req.member.uid) });
+  });
   shell.use((_req, res) => res.sendStatus(404));
   function errors(err, _req, res, _next) {
     res.status(err.publicStatus || (err.status === 413 ? 413 : 500)).json({
@@ -635,6 +721,11 @@ export function accounts(
     allowed,
     /** The signed-in member's id on this site, if any. */
     userId: (req) => memberSession(req)?.uid,
+    /** Whether the signed-in member is a Shadow administrator (SHADOW_ADMIN_DISCORD_IDS). */
+    async isAdmin(req) {
+      const uid = memberSession(req)?.uid;
+      return !!uid && !!(await member(uid).catch(() => null))?.admin;
+    },
     publicRoblox: () => guest().roblox,
     close() {
       clearInterval(timer);
