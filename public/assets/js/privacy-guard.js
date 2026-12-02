@@ -210,3 +210,59 @@ export function watchHuman(win, client, page = "") {
     } catch {}
   });
 }
+
+
+/**
+ * Bot checks (HUMAN on Roblox) report their own script errors with the failing script's URL. Under
+ * the proxy that URL is Shadow's (host, prefix, encoded path) and gives the proxy away. Rewrite
+ * proxied URLs in what's sent to those hosts back to the real ones. `unrewrite(url)` -> real URL.
+ */
+const REPORT_HOSTS = /(^|\.)(px-cloud\.net|px-cdn\.net|perimeterx\.net|pxchk\.net|px-client\.net|humansecurity\.com)$/i;
+export function scrubBotReports(win, client, unrewrite) {
+  if (!client?.Proxy || typeof unrewrite !== "function") return;
+  const origin = location.origin;
+  const escaped = origin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // A proxied URL as it appears in text: possibly JSON- or URL-encoded.
+  const PROXIED = new RegExp(escaped + "/[^\\s\"'<>)]+", "g");
+  const scrub = (text) => {
+    if (typeof text !== "string" || !text.includes(origin.slice(8))) return text;
+    let out = text.replace(PROXIED, (u) => {
+      try {
+        return unrewrite(u) || u;
+      } catch {
+        return u;
+      }
+    });
+    // Any mention left (encoded, or not a full URL) becomes the page's own host.
+    return out.split(origin).join("https://" + (win.location?.host ?? ""));
+  };
+  const toBot = (url) => {
+    try {
+      return REPORT_HOSTS.test(new URL(String(url), win.location.href).hostname);
+    } catch {
+      return false;
+    }
+  };
+  const urls = new WeakMap();
+  client.Proxy("XMLHttpRequest.prototype.open", {
+    apply(ctx) {
+      urls.set(ctx.this, String(ctx.args[1]));
+    },
+  });
+  client.Proxy("XMLHttpRequest.prototype.send", {
+    apply(ctx) {
+      if (typeof ctx.args[0] === "string" && toBot(urls.get(ctx.this))) ctx.args[0] = scrub(ctx.args[0]);
+    },
+  });
+  client.Proxy("fetch", {
+    apply(ctx) {
+      const [input, init] = ctx.args;
+      if (typeof init?.body === "string" && toBot(input?.url ?? input)) ctx.args[1] = { ...init, body: scrub(init.body) };
+    },
+  });
+  client.Proxy("Navigator.prototype.sendBeacon", {
+    apply(ctx) {
+      if (typeof ctx.args[1] === "string" && toBot(ctx.args[0])) ctx.args[1] = scrub(ctx.args[1]);
+    },
+  });
+}
