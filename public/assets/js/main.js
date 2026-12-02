@@ -9,22 +9,23 @@ const contextMenu = document.getElementById("shortcut-context-menu");
 const shortcutForm = document.getElementById("shortcut-form");
 const $ = (id) => document.getElementById(id);
 
-// Shadow's own destinations, first on every new tab page.
+// Shadow's own destinations: a row of pills under the search box, apart from the speed dial.
 const builtinShortcuts = [
-  { name: "Roblox", url: "shadow://roblox", icon: "https://www.google.com/s2/favicons?domain=www.roblox.com&sz=64" },
   { name: "Games", url: "shadow://books", icon: "/assets/imgs/icons/shortcuts/games.svg" },
   { name: "AI", url: "shadow://ai", icon: "/assets/imgs/icons/shortcuts/ai.svg" },
+  { name: "Roblox", url: "shadow://roblox", icon: "https://www.google.com/s2/favicons?domain=www.roblox.com&sz=64", soon: true },
 ];
+const builtinUrls = new Set(builtinShortcuts.map((s) => s.url));
+// One row out of the box (five sites and the Add button).
 const defaultShortcuts = [
-  ...builtinShortcuts,
   { name: "Google", url: "https://www.google.com" },
   { name: "TikTok", url: "https://www.tiktok.com" },
   { name: "Discord", url: "https://discord.com/app" },
   { name: "Spotify", url: "https://open.spotify.com" },
-  { name: "Animetsu", url: "https://animetsu.site" },
-  { name: "Instagram", url: "https://www.instagram.com" },
   { name: "Invidious", url: "https://invidious.tiekoetter.com" },
 ];
+// The previous default speed dial: anyone who still has exactly it gets the shorter one.
+const previousDefaults = ["https://www.google.com", "https://www.tiktok.com", "https://discord.com/app", "https://open.spotify.com", "https://animetsu.site", "https://www.instagram.com", "https://invidious.tiekoetter.com"];
 // The previous defaults stopped working; anyone who still has exactly those gets the new set.
 const retiredDefaults = new Set([
   "https://astra.pxi-fusion.com/embed/shadow/roblox",
@@ -85,7 +86,7 @@ function render() {
     img.draggable = false;
     img.addEventListener("error", () => (img.src = "assets/imgs/icons/logo.png"), { once: true });
     const label = document.createElement("p");
-    label.textContent = shortcut.url === "shadow://roblox" ? `${shortcut.name} (coming soon)` : shortcut.name;
+    label.textContent = shortcut.name;
     el.append(img, label);
 
     el.addEventListener("click", (e) => {
@@ -125,35 +126,60 @@ function render() {
   addShortcutButton.style.display = shortcuts.length >= maxShortcuts ? "none" : "";
 }
 
+function renderQuickLinks() {
+  const row = document.querySelector(".quick-links");
+  if (!row) return;
+  row.replaceChildren(
+    ...builtinShortcuts.map((shortcut) => {
+      const el = document.createElement("a");
+      el.className = "quick-link";
+      el.href = "#";
+      el.title = shortcut.soon ? `${shortcut.name} (coming soon)` : shortcut.name;
+      const img = document.createElement("img");
+      img.src = shortcut.icon;
+      img.alt = "";
+      const label = document.createElement("span");
+      label.textContent = shortcut.name;
+      el.append(img, label);
+      if (shortcut.soon) {
+        const soon = document.createElement("span");
+        soon.className = "quick-soon";
+        soon.textContent = "Soon";
+        el.append(soon);
+      }
+      el.addEventListener("click", (e) => {
+        e.preventDefault();
+        open(shortcut.url, e);
+      });
+      el.addEventListener("pointerenter", () => {
+        try {
+          parent.tabs?.prewarm?.(shortcut.url);
+        } catch {}
+      }, { once: true });
+      return el;
+    }),
+  );
+}
+
 async function loadShortcuts() {
+  renderQuickLinks();
   const stored = await settings.get("shortcuts");
   const valid = Array.isArray(stored) ? stored.filter((s) => s && s.url) : [];
   if (valid.length && !valid.every((s) => retiredDefaults.has(s.url))) {
-    let renamed = false;
-    for (const shortcut of valid) {
-      if (shortcut.url === "shadow://books" && /^g@m[e3][$s]$/i.test(shortcut.name)) {
-        shortcut.name = "Games";
-        renamed = true;
-      }
-    }
     shortcuts = valid;
-    // Once per profile: put Shadow's own shortcuts in front of an existing speed dial. Deleting one
-    // afterwards sticks.
-    if (!(await settings.get("shortcuts-builtins-v1"))) {
-      const have = new Set(shortcuts.map((s) => s.url));
-      // Only as many as fit: never push the user's own shortcuts off the end.
-      const room = Math.max(0, maxShortcuts - shortcuts.length);
-      const missing = builtinShortcuts.filter((s) => !have.has(s.url)).slice(0, room);
-      shortcuts = [...missing.map((s) => ({ ...s })), ...shortcuts];
+    // Once per profile: Shadow's own shortcuts moved to the pills, so they leave the speed dial, and
+    // an untouched old default speed dial becomes the new one-row set.
+    if (!(await settings.get("shortcuts-builtins-v2"))) {
+      shortcuts = shortcuts.filter((s) => !builtinUrls.has(s.url));
+      if (shortcuts.length === previousDefaults.length && shortcuts.every((s, i) => s.url === previousDefaults[i]))
+        shortcuts = defaultShortcuts.map((s) => ({ ...s }));
       await save();
-      await settings.set("shortcuts-builtins-v1", true);
-    } else if (renamed) {
-      await save();
+      await settings.set("shortcuts-builtins-v2", true);
     }
   } else {
     shortcuts = defaultShortcuts.map((s) => ({ ...s }));
     await save();
-    await settings.set("shortcuts-builtins-v1", true);
+    await settings.set("shortcuts-builtins-v2", true);
   }
   render();
 }
