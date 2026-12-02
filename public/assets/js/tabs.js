@@ -100,7 +100,7 @@ tabStrip?.addEventListener(
 const DEFAULT_ICON = "/assets/imgs/icons/logo.png";
 // A site whose icon can't be loaded gets a plain globe, not Shadow's logo.
 const GLOBE_ICON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#9aa0a6" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 2.5 15.4 0 18M12 3c-2.5 2.6-2.5 15.4 0 18"/></svg>')}`;
-const googleFavicon = (host) => `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=32`;
+const googleFavicon = (host) => `/v1/api/favicon?host=${encodeURIComponent(host)}&sz=32`;
 const MAX_CLOSED_TABS = 25;
 // Recently closed tabs survive a reload of the shell (but not the browser tab closing).
 const CLOSED_TABS_KEY = "shadow-closed-tabs";
@@ -1579,7 +1579,7 @@ class Tab {
       this.updateHistory(
         url,
         this.titleFor(tab),
-        `https://www.google.com/s2/favicons?domain=${encodeURIComponent(hostnameOf(url))}&sz=24`,
+        `/v1/api/favicon?host=${encodeURIComponent(hostnameOf(url))}&sz=24`,
       );
     }
     this.saveTabs();

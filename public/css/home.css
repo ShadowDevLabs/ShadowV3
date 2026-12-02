@@ -53,7 +53,7 @@ body {
   width: 72px;
   height: 72px;
   filter: drop-shadow(0 0 18px color-mix(in srgb, var(--accent) 55%, transparent));
-  animation: rise 0.8s var(--ease) both;
+  animation: rise 0.36s var(--ease) both;
 }
 
 /* Same treatment as the new tab's title. The side padding gives the gradient room: it only paints
@@ -71,7 +71,7 @@ h1 {
   color: transparent;
   filter: drop-shadow(0 0 32px color-mix(in srgb, var(--accent) 45%, transparent));
   cursor: pointer;
-  animation: rise 0.8s var(--ease) 0.08s both;
+  animation: rise 0.36s var(--ease) 0.03s both;
 }
 
 /* The Discord invite, as a glass chip like the new tab's search bar. */
@@ -91,7 +91,7 @@ h1 {
   -webkit-backdrop-filter: blur(20px);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3), inset 0 1px 0 var(--line);
   transition: border-color 0.2s var(--ease), box-shadow 0.2s var(--ease);
-  animation: rise 0.8s var(--ease) 0.16s both;
+  animation: rise 0.36s var(--ease) 0.06s both;
 }
 
 .chip svg {
@@ -120,7 +120,7 @@ h1 {
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3), inset 0 1px 0 var(--line);
-  animation: rise 0.8s var(--ease) 0.24s both;
+  animation: rise 0.36s var(--ease) 0.09s both;
 }
 .account .avatar {
   flex: none;

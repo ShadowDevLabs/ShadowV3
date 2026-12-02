@@ -13,7 +13,7 @@ const $ = (id) => document.getElementById(id);
 const builtinShortcuts = [
   { name: "Games", url: "shadow://books", icon: "/assets/imgs/icons/shortcuts/games.svg" },
   { name: "AI", url: "shadow://ai", icon: "/assets/imgs/icons/shortcuts/ai.svg" },
-  { name: "Roblox", url: "shadow://roblox", icon: "https://www.google.com/s2/favicons?domain=www.roblox.com&sz=64", soon: true },
+  { name: "Roblox", url: "shadow://roblox", icon: "/v1/api/favicon?host=roblox.com&sz=64", soon: true },
 ];
 const builtinUrls = new Set(builtinShortcuts.map((s) => s.url));
 // One row out of the box (five sites and the Add button).
@@ -45,7 +45,7 @@ function iconFor(shortcut) {
   try {
     host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(shortcut.url) ? shortcut.url : `https://${shortcut.url}`).hostname;
   } catch {}
-  return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64`;
+  return `/v1/api/favicon?host=${encodeURIComponent(host)}&sz=64`;
 }
 
 const save = () => settings.set("shortcuts", shortcuts);

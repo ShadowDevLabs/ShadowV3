@@ -241,6 +241,23 @@ async function proxiedRequest(event) {
   return response;
 }
 
+const FAVICON_CACHE = "shadow-favicons-v1";
+async function faviconRequest(event) {
+  const cache = await caches.open(FAVICON_CACHE);
+  const hit = await cache.match(event.request);
+  const refresh = () =>
+    fetch(event.request).then((response) => {
+      if (response.ok) cache.put(event.request, response.clone()).catch(() => {});
+      return response;
+    });
+  if (hit) {
+    const age = Date.now() - new Date(hit.headers.get("date") || 0).getTime();
+    if (age > 7 * 86_400_000) event.waitUntil(refresh().catch(() => {}));
+    return hit;
+  }
+  return refresh();
+}
+
 self.addEventListener("fetch", (event) => {
   if ($sapphireRouter.shouldRoute(event)) {
     event.respondWith($sapphireRouter.route(event));
@@ -255,6 +272,11 @@ self.addEventListener("fetch", (event) => {
   try {
     url = new URL(event.request.url);
   } catch {
+    return;
+  }
+  // Site icons for the tab strip, new tab and history: cache first, refreshed after a week.
+  if (url.origin === self.location.origin && url.pathname === "/v1/api/favicon" && event.request.method === "GET") {
+    event.respondWith(faviconRequest(event));
     return;
   }
   // Account-gated content must reach the server on every visit, including offline reloads.
