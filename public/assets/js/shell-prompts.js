@@ -262,14 +262,6 @@ function deviceInfo() {
   };
 }
 
-function surveyId() {
-  if (!state.dusqId) {
-    state.dusqId = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(36).padStart(2, "0")).join("").slice(0, 20);
-    save();
-  }
-  return state.dusqId;
-}
-
 /** A grid of option chips (equal columns). `selected` is a Set (many) or {get, set} (one). */
 function chips(items, selected, { columns = 3, onChange } = {}) {
   const single = !(selected instanceof Set);
@@ -298,15 +290,19 @@ function chips(items, selected, { columns = 3, onChange } = {}) {
 }
 
 export async function showDusq() {
+  const status = await fetch("/v1/api/dusq/status", { cache: "no-store" })
+    .then((r) => r.ok ? r.json() : null).catch(() => null);
+  if (!status?.accountId || status.complete || state.dusqAccount === status.accountId || busy()) return false;
   await styles();
   const a = { use: null, games: new Set(), other: "", price: null, payment: new Set(), contact: "" };
   let sent = false;
-  const send = (partial) => {
-    if (sent || !a.use) return;
-    sent = true;
+  let saving = false;
+  const send = async (partial) => {
+    if (sent || saving || !a.use) return false;
+    saving = true;
     const games = [...a.games].filter((g) => g !== "Something else");
     const body = JSON.stringify({
-      id: surveyId(),
+      accountId: status.accountId,
       use: a.use,
       partial,
       games,
@@ -316,21 +312,30 @@ export async function showDusq() {
       contact: a.contact,
       device: deviceInfo(),
     });
-    fetch("/v1/api/dusq", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true }).catch(() => {});
+    try {
+      const r = await fetch("/v1/api/dusq", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true });
+      sent = r.ok;
+    } catch {} finally { saving = false; }
+    return sent;
   };
 
   sheet(
     ({ show, close, relabel }) => {
       const COUNT = 4;
       const step = (n, direction = 1) => pages[n](direction);
+      const finishSurvey = async () => {
+        if (saving || sent) return;
+        if (await send(false)) return step(4);
+        show(h("div", {}, h("h2", {}, "Answer couldn’t be saved"), h("p", {}, "Check that you’re still signed into the same Shadow account."),
+          h("button", { class: "sp-btn primary", type: "button", onclick: finishSurvey }, "Try again")));
+      };
       const pages = [
         // 0. Would you use it? Picking an answer moves on.
         (direction) => {
           const pick = (value) => () => {
             a.use = value;
             if (value === "no") {
-              send(false);
-              setTimeout(() => step(4), reduced ? 0 : 140);
+              finishSurvey();
             } else setTimeout(() => step(1), reduced ? 0 : 140);
           };
           const answers = h(
@@ -342,7 +347,7 @@ export async function showDusq() {
               return b;
             }),
           );
-          show(h("div", {}, h("div", { class: "sp-kicker" }, "Coming soon from Shadow"), h("h2", {}, "Play real Android games in your browser"), h("p", {}, "No install, no phone needed. Would you use it?"), answers), {
+          show(h("div", {}, h("div", { class: "sp-kicker" }, "Coming soon from Shadow"), h("h2", {}, "Play real Android games in your browser"), h("p", {}, "No install, no phone needed. Would you use it?"), h("p", {}, "Your answer is linked to your Shadow account and the games and hours you’ve played here."), answers), {
             direction,
             nav: { count: COUNT, at: 0 },
           });
@@ -391,8 +396,7 @@ export async function showDusq() {
           const input = h("input", { class: "sp-input", type: "text", maxLength: 120, autocomplete: "email", placeholder: "Email or Discord username", value: a.contact, "data-autofocus": "" });
           const finish = () => {
             a.contact = input.value.trim();
-            send(false);
-            step(4);
+            finishSurvey();
           };
           input.onkeydown = (e) => e.key === "Enter" && finish();
           input.oninput = () => relabel(input.value.trim() ? "Finish" : "Skip");
@@ -422,11 +426,14 @@ export async function showDusq() {
     {
       label: "Dusq survey",
       // Closed partway: keep what they did answer.
-      onClose: () => send(true),
+      onClose: async () => {
+        if (a.use && !sent && !(await send(true))) return;
+        state.dusqAccount = status.accountId;
+        save();
+      },
     },
   );
-  state.dusq = Date.now();
-  save();
+  return true;
 }
 
 // ------------------------------------------------------------------ account banner
@@ -508,11 +515,13 @@ async function run() {
     session.shown = "sheet";
     saveSession();
     return showWhatsNew();
-  } else if (!state.dusq && state.launches >= 3) {
+  } else if (state.launches >= 3) {
     if (!(await whenFree())) return;
-    session.shown = "sheet";
-    saveSession();
-    return showDusq();
+    if (await showDusq()) {
+      session.shown = "sheet";
+      saveSession();
+      return;
+    }
   }
   if (session.shown === "sheet" || state.launches < 2) return;
   if (Date.now() - state.banner.last < 22 * 3600_000) return;

@@ -110,6 +110,8 @@ WAVEAI_KEYS=wave-key-one, wave-key-two
 CSRF_SECRET=your_persistent_random_secret
 ```
 
+At startup the account service loads optional registration middleware from a sibling `shadow-ops/signup/index.mjs` checkout or `/usr/local/lib/shadow-ops/signup/index.mjs`. Set `SHADOW_SIGNUP_MODULE` to select another installed copy. Deploy the private checkout on each account server to enable signup checks. Without an installed copy Shadow logs a warning and uses its existing registration limits.
+
 Generate the CSRF secret once with `openssl rand -hex 32` and copy the result into the environment. All workers should use the same secret. A running installation with `DISCORD_PREMIUM_ROLE_IDS` imports those IDs into the initial **No ads** rule. Subsequent edits are made in the admin panel. Changes to the environment require restarting the service.
 
 ### 4. Route HTTPS through Caddy
