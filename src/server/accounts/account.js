@@ -513,7 +513,8 @@ el("credentials").onsubmit = (event) => {
       };
       if (register) {
         el("message").textContent = "Checking signup…";
-        const challenge = await post("/signup-challenge", { name: data.name });
+        const profile = await import("/signup-profile.js").then((m) => m.collectProfile()).catch(() => undefined);
+        const challenge = await post("/signup-challenge", { name: data.name, profile });
         if (challenge.enabled) {
           const { complete } = await import("/signup-check.js");
           data.proof = await complete(challenge, el("signupCheck"));

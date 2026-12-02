@@ -237,6 +237,8 @@ export function accounts(
     const unavailable = () => fail(503, "Registration is temporarily unavailable.");
     signup = { challenge: unavailable, verify: unavailable };
   }
+  // Optional private middleware can serve the profile collector before this fallback.
+  auth.get("/signup-profile.js", (_req, res) => res.type("js").send("export function collectProfile() {}"));
   auth.get("/available", async (req, res) => {
     const caller = req.headers.origin;
     res.vary("Origin");
@@ -264,7 +266,7 @@ export function accounts(
         return res.sendStatus(403);
       framed(res, site);
     }
-    if (signup?.pagePolicy) res.set("Content-Security-Policy", signup.pagePolicy(res.get("Content-Security-Policy")));
+    if (signup?.pagePolicy) res.set("Content-Security-Policy", signup.pagePolicy(res.get("Content-Security-Policy"), req.accountOrigin));
     res.sendFile(asset("account.html"));
   });
   auth.get("/brand.png", (_req, res) =>
@@ -291,8 +293,9 @@ export function accounts(
       req.is("application/json")
         ? next()
         : res.sendStatus(403),
-    express.json({ limit: "4kb" }),
   );
+  auth.post("/register", express.json({ limit: "12kb" })); // may include a managed CAPTCHA token
+  auth.use(express.json({ limit: "4kb" }));
   auth.post("/signup-challenge", (req, res) => signup ? signup.challenge(req, res) : res.json({ enabled: false }));
   let hashing = 0;
   auth.post(["/register", "/login"], async (req, res) => {
