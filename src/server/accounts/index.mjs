@@ -316,6 +316,9 @@ export function accounts(
       fail(400, "Use a password of at least 8 characters.");
     limit("ip:" + req.ip, 30);
     limit("name:" + name.toLowerCase(), 15);
+    // A taken name is refused before the signup check is spent (its proof works once).
+    if (registering && sql("SELECT 1 FROM users WHERE name=?").get(name.toLowerCase()))
+      fail(409, "That username is unavailable.");
     if (registering && signup) await signup.verify(req);
     if (hashing >= 2) fail(429, "Sign-in is busy. Try again shortly.");
     let user = sql("SELECT id,salt,hash FROM users WHERE name=?").get(
