@@ -1,5 +1,6 @@
 import { SettingsManager } from "../assets/js/settings_manager.js";
 import { gameEmbedUrl, gameSlug, pathKey } from "../assets/js/game-urls.js";
+import { accountFavorites, getAccount, mergeAccountFavorites, setAccountFavorite } from "../assets/js/shadow-account.js";
 
 const BASE_PATH = '/books/files/k12learning/';
 const FAV_KEY = 'arcade_favorites';
@@ -125,6 +126,7 @@ function buildCard(game) {
       favBtn.innerHTML = HEART_FILLED;
     }
     await saveFavorites();
+    syncFavorite(game, favorites.has(game.label));
     if (activeFilter === 'favorites') applyFilters();
   });
   a.appendChild(favBtn);
@@ -259,6 +261,37 @@ function debounce(fn, ms) {
   return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
 }
 
+// Favorites are kept locally by name (arcade_favorites) and, when signed in to a Shadow account,
+// on the account by game path, so they follow the player to other mirrors.
+let account = null;
+const gameKeyOf = (game) => (/^[a-z]+:|^\//i.test(game.url) ? '' : game.url);
+
+function syncFavorite(game, on) {
+  const key = gameKeyOf(game);
+  if (!key || !account?.enabled) return;
+  if (account.signedIn) setAccountFavorite(key, game.label, on);
+  else if (on) try { window.top.shadowPrompts?.accountNudge('favorite', game.label); } catch {}
+}
+
+async function syncAccountFavorites() {
+  account = await getAccount();
+  if (!account.signedIn) return;
+  const byKey = new Map(allGames.map(g => [gameKeyOf(g), g]));
+  const remote = (await accountFavorites()) ?? [];
+  const remoteKeys = new Set(remote.map(f => f.game));
+  const missing = allGames.filter(g => favorites.has(g.label) && gameKeyOf(g) && !remoteKeys.has(gameKeyOf(g)));
+  if (missing.length) await mergeAccountFavorites(missing.map(g => ({ game: gameKeyOf(g), label: g.label })));
+  let added = false;
+  for (const f of remote) {
+    const g = byKey.get(f.game);
+    if (g && !favorites.has(g.label)) { favorites.add(g.label); added = true; }
+  }
+  if (added) {
+    await saveFavorites();
+    applyFilters();
+  }
+}
+
 async function init() {
   await loadFavorites();
   try {
@@ -274,6 +307,7 @@ async function init() {
       debounce(e => { searchQuery = e.target.value; applyFilters(); }, 150));
     window.addEventListener('online', applyFilters);
     window.addEventListener('offline', applyFilters);
+    syncAccountFavorites().catch(() => {});
   } catch {
     document.getElementById('loading').innerHTML =
       '<div class="empty"><strong>ERROR</strong>Could not load the game list</div>';

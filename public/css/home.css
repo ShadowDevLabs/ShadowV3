@@ -105,6 +105,81 @@ h1 {
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3), var(--ring);
 }
 
+/* Shadow Account: an invite when signed out, welcome back + top game when signed in. */
+.account:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: min(460px, calc(100vw - 32px));
+  margin-top: 18px;
+  padding: 14px 16px;
+  text-align: left;
+  background: color-mix(in srgb, var(--primary) 55%, transparent);
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3), inset 0 1px 0 var(--line);
+  animation: rise 0.8s var(--ease) 0.24s both;
+}
+.account .avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
+  color: var(--accent-light);
+  font-weight: 600;
+  font-size: 17px;
+  text-transform: uppercase;
+}
+.account .avatar svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+}
+.account .text {
+  flex: 1;
+  min-width: 0;
+}
+.account strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+}
+.account span {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--text) 65%, transparent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.account button {
+  flex: none;
+  height: 36px;
+  padding: 0 16px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--text);
+  font: 500 13.5px var(--font);
+  cursor: pointer;
+  transition: background-color 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+.account button:hover {
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
+  border-color: var(--accent);
+}
+.account button + button {
+  margin-left: -6px;
+  background: transparent;
+}
+
 @keyframes rise {
   from {
     opacity: 0;
@@ -113,7 +188,7 @@ h1 {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hero img, h1, .chip {
+  .hero img, h1, .chip, .account {
     animation: none;
   }
 }

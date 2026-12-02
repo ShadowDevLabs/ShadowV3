@@ -324,3 +324,32 @@ export function startInvidious({ dataDir, manage = true }) {
   watch(`http://127.0.0.1:${port}`, `http://127.0.0.1:${companionPort}`);
   return handle;
 }
+
+/**
+ * GET handler: {ok} — whether Invidious can actually fetch a video right now, not just serve its
+ * pages (when YouTube rate-limits the server, pages load but every video fails with a 429). The
+ * new tab page asks this before pointing its Invidious shortcut at /in/. Cached for 5 minutes.
+ */
+export function invidiousHealth({ upstream }) {
+  let cached = null;
+  let pending = null;
+  async function check() {
+    const base = upstream?.();
+    if (!base) return false;
+    try {
+      const r = await fetch(base + "/api/v1/videos/jNQXAC9IVRw?fields=title", { signal: AbortSignal.timeout(8000) });
+      if (!r.ok) return false;
+      const data = await r.json();
+      return typeof data?.title === "string" && data.title.length > 0;
+    } catch {
+      return false;
+    }
+  }
+  return async (req, res) => {
+    if (!cached || Date.now() - cached.at > 5 * 60_000) {
+      pending ??= check().then((ok) => { cached = { ok, at: Date.now() }; pending = null; });
+      await pending;
+    }
+    res.set("Cache-Control", "no-store").json({ ok: cached.ok });
+  };
+}

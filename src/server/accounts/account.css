@@ -373,6 +373,60 @@ button:disabled {
   background: var(--faint);
   box-shadow: none;
 }
+.games h2 {
+  margin-bottom: 10px;
+}
+.top-game {
+  display: grid;
+  gap: 2px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: calc(var(--r) - 4px);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  animation: rise var(--dur) var(--ease-out) both;
+}
+.top-game:empty {
+  display: none;
+}
+.top-game strong {
+  font-size: 17px;
+  color: var(--text);
+}
+.top-label {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent-light);
+}
+.top-stat {
+  font-size: 12px;
+  color: var(--muted);
+}
+.game-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.game-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 2px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+  color: var(--text);
+}
+.game-list li:last-child {
+  border-bottom: 0;
+}
+.game-meta {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--faint);
+}
+.game-meta:empty {
+  display: none;
+}
 .discord {
   display: flex;
   align-items: center;

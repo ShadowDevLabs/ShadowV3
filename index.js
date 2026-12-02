@@ -17,6 +17,7 @@ import { build, isBuilt } from "./scripts/build.mjs";
 import { domainMatcher, installObfuscation } from "./src/server/obfuscation.mjs";
 import { syncRouter } from "./src/server/sync.js";
 import { rateLimit } from "./src/server/ratelimit.js";
+import { dusqRouter } from "./src/server/dusq.mjs";
 import { AI_MODELS, aiClient, aiKeyPool, aiLimiter, checkAiMessages, hasImages } from "./src/server/ai.mjs";
 import { patchRuntime, PATCHES as RUNTIME_PATCHES } from "./src/server/runtime-patches.mjs";
 import { readFileSync } from "node:fs";
@@ -27,7 +28,7 @@ import { createWebTransportRelay } from "./src/server/webtransport-relay.mjs";
 import { startH3Relay } from "./src/server/h3-relay.mjs";
 // import { relayTickets } from "./src/server/relay-ticket.mjs";
 import { storeListing, storeIcon } from "./src/server/webstore.mjs";
-import { invidiousProxy, startInvidious } from "./src/server/invidious.mjs";
+import { invidiousHealth, invidiousProxy, startInvidious } from "./src/server/invidious.mjs";
 import cluster from "node:cluster";
 import { subresourceFallback } from "./src/server/subresource-fallback.mjs";
 import { Readable } from "node:stream";
@@ -122,6 +123,7 @@ const invidious = startInvidious({
   manage: !cluster.isWorker || cluster.worker.id === 1,
 });
 if (invidious.enabled) app.use("/in", invidiousProxy(invidious));
+app.get("/v1/api/invidious/health", invidious.enabled ? invidiousHealth(invidious) : (req, res) => res.json({ ok: false }));
 
 app.use((req, res, next) => {
   if (req.method === 'POST') {
@@ -327,6 +329,11 @@ app.get("/v1/api/version", (req, res) => {
 
 // Encrypted settings/bookmarks/tabs sync between a user's devices (src/server/sync.js).
 app.use("/v1/api/sync", syncRouter());
+// Dusq interest survey answers and their admin view (src/server/dusq.mjs).
+app.use("/v1/api/dusq", dusqRouter({
+  file: join(dirname(fileURLToPath(import.meta.url)), "data", "dusq-interest.jsonl"),
+  isAdmin: (req) => accountService?.isAdmin(req) ?? false,
+}));
 
 // Asked for by every page load; the file behind it is read at most once a minute.
 let brokenSitesCache = null;

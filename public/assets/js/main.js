@@ -49,7 +49,19 @@ function iconFor(shortcut) {
 
 const save = () => settings.set("shortcuts", shortcuts);
 
-function open(url, event) {
+// Shadow runs its own Invidious at /in/. The Invidious shortcut goes there whenever it can actually
+// play videos (YouTube sometimes rate-limits the server), and to the public instance otherwise.
+const PUBLIC_INVIDIOUS = /^https?:\/\/invidious\.tiekoetter\.com/i;
+let invidiousOk = null;
+const invidiousHealthy = () =>
+  (invidiousOk ??= fetch("/v1/api/invidious/health", { cache: "no-store" })
+    .then((r) => (r.ok ? r.json() : { ok: false }))
+    .then((d) => d.ok === true)
+    .catch(() => false));
+invidiousHealthy();
+
+async function open(url, event) {
+  if (PUBLIC_INVIDIOUS.test(url) && (await invidiousHealthy())) url = "/in" + (url.replace(PUBLIC_INVIDIOUS, "") || "/");
   try {
     if (event?.shiftKey || event?.ctrlKey || event?.metaKey) parent.createTab(url);
     else parent.load(url);
