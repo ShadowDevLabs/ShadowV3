@@ -14,7 +14,7 @@ test("egress host matching covers subdomains only", () => {
 
 test("parseEgress reads the proxy URL and default hosts", () => {
   assert.equal(parseEgress({ SHADOW_EGRESS_PROXY: "off" }), null);
-  assert.equal(parseEgress({}).port, 1055);
+  assert.equal(parseEgress({}), null);
   const c = parseEgress({ SHADOW_EGRESS_PROXY: "socks5://u%40x:p@1.2.3.4:9050" });
   assert.equal(c.kind, "socks5");
   assert.equal(c.user, "u@x");
@@ -133,3 +133,52 @@ test("falls back to a direct connection while the proxy is unreachable", async (
     echo.close();
   }
 });
+
+test("chains through a first-hop proxy (SHADOW_EGRESS_VIA)", async () => {
+  const echo = await echoServer();
+  const home = await socksServer(true); // the home box's SOCKS server
+  const ts = await forwardingSocks(); // stands in for tailscaled's SOCKS5: connects anywhere
+  try {
+    const cfg = parseEgress({
+      SHADOW_EGRESS_PROXY: `socks5://u:p@127.0.0.1:${home.address().port}`,
+      SHADOW_EGRESS_VIA: `socks5://127.0.0.1:${ts.address().port}`,
+    });
+    assert.equal(await roundTrip(cfg, echo.address().port), "hello");
+    // Home box down: unreachable (so Shadow goes direct), not a hard failure.
+    home.close();
+    await assert.rejects(tunnel(cfg, "localhost", echo.address().port), (e) => e.unreachable === true);
+  } finally {
+    echo.close();
+    ts.close();
+  }
+});
+
+// SOCKS5 without auth that connects to whatever IPv4/host:port it's asked (like tailscaled's).
+function forwardingSocks() {
+  const s = net.createServer((c) => {
+    let stage = 0, buf = Buffer.alloc(0);
+    c.on("data", function onData(d) {
+      buf = Buffer.concat([buf, d]);
+      if (stage === 0 && buf.length >= 3) {
+        buf = buf.subarray(2 + buf[1]);
+        c.write(Buffer.from([5, 0]));
+        stage = 1;
+      }
+      if (stage === 1 && buf.length >= 10) {
+        let host, port, len;
+        if (buf[3] === 1) { host = [...buf.subarray(4, 8)].join("."); port = buf.readUInt16BE(8); len = 10; }
+        else { const l = buf[4]; host = buf.subarray(5, 5 + l).toString(); port = buf.readUInt16BE(5 + l); len = 7 + l; }
+        buf = buf.subarray(len);
+        stage = 2;
+        c.removeListener("data", onData);
+        const up = net.connect(port, host === "localhost" ? "127.0.0.1" : host);
+        up.on("connect", () => {
+          c.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]));
+          c.pipe(up).pipe(c);
+        });
+        up.on("error", () => c.end(Buffer.from([5, 5, 0, 1, 0, 0, 0, 0, 0, 0])));
+      }
+    });
+  });
+  return new Promise((r) => s.listen(0, "127.0.0.1", () => r(s)));
+}
