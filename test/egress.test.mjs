@@ -13,7 +13,8 @@ test("egress host matching covers subdomains only", () => {
 });
 
 test("parseEgress reads the proxy URL and default hosts", () => {
-  assert.equal(parseEgress({}), null);
+  assert.equal(parseEgress({ SHADOW_EGRESS_PROXY: "off" }), null);
+  assert.equal(parseEgress({}).port, 1055);
   const c = parseEgress({ SHADOW_EGRESS_PROXY: "socks5://u%40x:p@1.2.3.4:9050" });
   assert.equal(c.kind, "socks5");
   assert.equal(c.user, "u@x");
@@ -113,5 +114,22 @@ test("installEgress patches the NodeTCPSocket wisp-js's server uses", async () =
   } finally {
     echo.close();
     socks.close();
+  }
+});
+
+test("falls back to a direct connection while the proxy is unreachable", async () => {
+  const echo = await echoServer();
+  const { installEgress } = await import("../src/server/egress.mjs");
+  try {
+    // Port 1 on loopback: nothing listens there.
+    await installEgress({ SHADOW_EGRESS_PROXY: "socks5://127.0.0.1:1", SHADOW_EGRESS_HOSTS: "localhost" }, {});
+    const { NodeTCPSocket } = await import(new URL("../server/net.mjs", import.meta.resolve("@mercuryworkshop/wisp-js/server")).href);
+    const s = new NodeTCPSocket("localhost", echo.address().port);
+    await s.connect("127.0.0.1");
+    await s.send(Buffer.from("direct"));
+    assert.equal(Buffer.from(await s.recv()).toString(), "direct");
+    await s.close();
+  } finally {
+    echo.close();
   }
 });

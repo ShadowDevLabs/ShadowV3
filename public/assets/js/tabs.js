@@ -367,7 +367,8 @@ class Tab {
     // this.robloxDesktopJoin = (await this.settings.get("roblox-desktop-join")) === true;
     this.webRtcGuard = (await this.settings.get("webrtc-guard")) !== false;
     this.debugLeaks = (await this.settings.get("debug-leaks")) === true;
-    this.debugHuman = (await this.settings.get("debug-human")) === true;
+    // slop-test: on unless switched off (setting "debug-human" = false).
+    this.debugHuman = (await this.settings.get("debug-human")) !== false;
     this.humanLog = humanLog;
     this.probeH3Relay();
     this.userAgent = userAgent || null;
