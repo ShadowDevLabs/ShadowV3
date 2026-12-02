@@ -48,6 +48,7 @@ export function accounts(
   env = process.env,
   discordFetch = fetch,
   lookupDomain = fetch,
+  signupFactory,
 ) {
   const primary = origin(env.SHADOW_ACCOUNT_ORIGIN);
   const { approved, fallback, mirrorForLogin } = accountDomains(
@@ -99,6 +100,9 @@ export function accounts(
       PRIMARY KEY(uid, game));
     CREATE TABLE IF NOT EXISTS game_favorites(uid INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, game TEXT NOT NULL,
       label TEXT NOT NULL DEFAULT '', added INTEGER NOT NULL, PRIMARY KEY(uid, game));`);
+  db.exec(`CREATE TABLE IF NOT EXISTS dusq_answers (
+    uid INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    complete INTEGER NOT NULL, record TEXT NOT NULL)`);
   const rules = permissionStore(db, roles);
   const now = Date.now;
   function issue(kind, uid, site, binding, ttl, parent = null) {
@@ -224,6 +228,15 @@ export function accounts(
     });
     next();
   });
+  let signup;
+  try {
+    signup = signupFactory?.({ db, env, limit, fail });
+    signup?.assets(auth);
+  } catch (err) {
+    console.error("[accounts] Signup middleware unavailable:", err.message);
+    const unavailable = () => fail(503, "Registration is temporarily unavailable.");
+    signup = { challenge: unavailable, verify: unavailable };
+  }
   auth.get("/available", async (req, res) => {
     const caller = req.headers.origin;
     res.vary("Origin");
@@ -251,6 +264,7 @@ export function accounts(
         return res.sendStatus(403);
       framed(res, site);
     }
+    if (signup?.pagePolicy) res.set("Content-Security-Policy", signup.pagePolicy(res.get("Content-Security-Policy")));
     res.sendFile(asset("account.html"));
   });
   auth.get("/brand.png", (_req, res) =>
@@ -279,6 +293,7 @@ export function accounts(
         : res.sendStatus(403),
     express.json({ limit: "4kb" }),
   );
+  auth.post("/signup-challenge", (req, res) => signup ? signup.challenge(req, res) : res.json({ enabled: false }));
   let hashing = 0;
   auth.post(["/register", "/login"], async (req, res) => {
     const { name, password } = req.body;
@@ -298,6 +313,7 @@ export function accounts(
       fail(400, "Use a password of at least 8 characters.");
     limit("ip:" + req.ip, 30);
     limit("name:" + name.toLowerCase(), 15);
+    if (registering && signup) await signup.verify(req);
     if (hashing >= 2) fail(429, "Sign-in is busy. Try again shortly.");
     let user = sql("SELECT id,salt,hash FROM users WHERE name=?").get(
       name.toLowerCase(),
@@ -721,6 +737,26 @@ export function accounts(
     allowed,
     /** The signed-in member's id on this site, if any. */
     userId: (req) => memberSession(req)?.uid,
+    survey: {
+      async status(req) {
+        const uid = memberSession(req)?.uid;
+        if (!uid || !(await approved("https://" + req.headers.host))) return null;
+        return { accountId: uid, complete: !!sql("SELECT complete FROM dusq_answers WHERE uid=?").get(uid)?.complete };
+      },
+      save(uid, answer) {
+        limit("dusq:" + uid, 12);
+        const accountName = sql("SELECT name FROM users WHERE id=?").get(uid).name;
+        const games = sql("SELECT game, label, plays, seconds FROM game_plays WHERE uid=? ORDER BY seconds DESC, game").all(uid);
+        const seconds = games.reduce((sum, game) => sum + game.seconds, 0);
+        const record = { ...answer, accountId: uid, accountName, gamesPlayed: games.length,
+          totalPlays: games.reduce((sum, game) => sum + game.plays, 0), hoursPlayed: seconds / 3600,
+          playHistory: games.map((game) => ({ ...game, hours: game.seconds / 3600 })) };
+        sql(`INSERT INTO dusq_answers(uid,complete,record) VALUES(?,?,?) ON CONFLICT(uid) DO UPDATE
+          SET complete=excluded.complete,record=excluded.record WHERE dusq_answers.complete=0`)
+          .run(uid, Number(!answer.partial), JSON.stringify(record));
+      },
+      rows: () => sql("SELECT record FROM dusq_answers").all().map((r) => JSON.parse(r.record)),
+    },
     /** Whether the signed-in member is a Shadow administrator (SHADOW_ADMIN_DISCORD_IDS). */
     async isAdmin(req) {
       const uid = memberSession(req)?.uid;
