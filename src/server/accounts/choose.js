@@ -9,6 +9,34 @@ import { probe } from "./probe.js";
   const status = document.querySelector("p");
   let frame, activeOrigin, timer, consent;
   const tabs = window.parent.tabs;
+  // The login site can't read this mirror's theme, so hand it over: the theme's name (as saved, so
+  // obfuscated class names don't matter) and the shell's computed colours (covers custom themes).
+  const THEME_VARS = ["--background", "--primary", "--primary-dark", "--secondary", "--accent", "--accent-light",
+    "--accent-glow", "--border", "--text", "--text-muted", "--hover-danger", "--active-tab"];
+  function theme() {
+    const out = { name: "", vars: {} };
+    try {
+      const root = window.parent.document.documentElement;
+      const style = window.parent.getComputedStyle(root);
+      for (const key of THEME_VARS) {
+        const value = style.getPropertyValue(key).trim();
+        if (value) out.vars[key] = value;
+      }
+      out.name = window.parent.localStorage.getItem("theme") || "";
+    } catch {}
+    return out;
+  }
+  {
+    const vars = theme().vars;
+    if (vars["--primary"]) document.body.style.background = vars["--primary"];
+    if (vars["--text"]) document.body.style.color = vars["--text"];
+  }
+  try {
+    new MutationObserver(() => frame && activeOrigin && notify("theme", { theme: theme() })).observe(
+      window.parent.document.documentElement,
+      { attributes: true, attributeFilter: ["class", "style"] },
+    );
+  } catch {}
   const owner = tabs?.tabsArr.find(
     (tab) => tab.iframe.contentWindow === window,
   );
@@ -27,7 +55,7 @@ import { probe } from "./probe.js";
     frame.referrerPolicy = "origin";
     if (site === primary) frame.allow = "storage-access " + primary;
     frame.src =
-      site + "/?" + new URLSearchParams({ mirror: location.origin, tab: "1", central: site === primary ? "1" : "0" });
+      site + "/?" + new URLSearchParams({ mirror: location.origin, tab: "1", central: site === primary ? "1" : "0", theme: JSON.stringify(theme()) });
     document.body.append(frame);
     timer = setTimeout(
       () => (site === primary ? mount(fallback) : unavailable()),
@@ -100,6 +128,7 @@ import { probe } from "./probe.js";
       if (e.data?.type === "account-ready") {
         clearTimeout(timer);
         status.hidden = true;
+        notify("theme", { theme: theme() });
       }
       if (e.data?.type === "discord-open") await authorize(e.data.url);
       if (e.data?.type === "mirror-challenge") {

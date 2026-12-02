@@ -22,6 +22,25 @@ if (!callback) {
 if (callback || params.get("tab") !== "1") history.replaceState(null, "", "/");
 const target = JSON.parse(tabState.getItem("return") || "null");
 const embedded = target?.tab === "1" && window.parent !== window;
+// A mirror's hidden auto sign-in frame (account-connect.js): connect if signed in, else say so.
+const silent = embedded && target?.silent === "1";
+
+// The mirror's theme: its name (a class in themes.css) and its colours, which also cover custom
+// themes. Remembered here so a direct visit keeps the last one.
+function applyTheme(t) {
+  if (!t || typeof t !== "object") return;
+  const root = document.documentElement;
+  if (typeof t.name === "string" && /^[a-z0-9-]{1,40}$/i.test(t.name)) root.className = t.name === "default" ? "" : t.name;
+  for (const [key, value] of Object.entries(t.vars || {}))
+    if (/^--[a-z-]{1,30}$/.test(key) && typeof value === "string" && value.length < 300 && !/url\s*\(|expression|[;{}<>\\@]/i.test(value))
+      root.style.setProperty(key, value);
+  try {
+    localStorage.setItem("shadow-theme", JSON.stringify(t));
+  } catch {}
+}
+try {
+  applyTheme(JSON.parse(target?.theme || localStorage.getItem("shadow-theme") || "null"));
+} catch {}
 const send = (type, extra = {}) =>
   window.parent.postMessage({ type, ...extra }, target.mirror);
 let connecting = false;
@@ -50,6 +69,7 @@ if (embedded) {
     if (e.data?.type === "mirror-connected")
       el("mirror").textContent =
         "Signed in on " + new URL(target.mirror).hostname;
+    if (e.data?.type === "theme") applyTheme(e.data.theme);
     if (e.data?.type === "account-error")
       el("message").textContent = e.data.message;
     if (e.data?.type === "discord-result")
@@ -534,6 +554,21 @@ async function restoreCentralSession() {
 }
 el("resumeSession").onclick = () => run(restoreCentralSession);
 
+// Silent mode can't ask for anything: use the central cookie if the browser already allows it.
+async function silentSignIn() {
+  try {
+    if (document.hasStorageAccess && !(await document.hasStorageAccess())) {
+      const permission = await navigator.permissions?.query({ name: "storage-access" }).catch(() => null);
+      if (permission?.state === "granted") {
+        await document.requestStorageAccess();
+        const status = await post("/status", {}, true);
+        if (status) return display(status);
+      }
+    }
+  } catch {}
+  send("silent-signed-out");
+}
+
 async function offerCentralSession() {
   if (!embedded || target.central !== "1" || !document.requestStorageAccess ||
       !document.hasStorageAccess || await document.hasStorageAccess()) return;
@@ -551,7 +586,7 @@ async function offerCentralSession() {
 }
 run(async () => {
   const status = await post("/status", {}, true);
-  if (!status) return offerCentralSession();
+  if (!status) return silent ? silentSignIn() : offerCentralSession();
   display(status);
   if (callback) {
     if (params.has("error")) throw Error("Discord linking was canceled.");

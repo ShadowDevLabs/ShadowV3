@@ -95,11 +95,20 @@ function closeWith(el, done) {
 }
 
 // ------------------------------------------------------------------ sheets (modals)
+// One sheet, fixed width. Its pages swap inside a stage and the height animates between them.
+// Navigation is a footer row under a divider: a small back arrow, step dots, and a filled next
+// arrow, so it never reads as one of the page's own options.
+const ARROW_BACK = "M400-240 160-480l240-240 56 58-142 142h486v80H314l142 142-56 58Z";
+const ARROW_NEXT = "m560-240-56-58 142-142H160v-80h486L504-662l56-58 240 240-240 240Z";
+
 function sheet(build, { onClose, label } = {}) {
   const previous = document.activeElement;
-  const body = h("div", { class: "sp-sheet", role: "dialog", "aria-modal": "true", "aria-label": label });
+  const body = h("div", { class: "sp-sheet", role: "dialog", "aria-modal": "true", "aria-label": label, tabIndex: -1 });
   const wrap = h("div", { class: "sp-wrap" }, body);
+  let closed = false;
   const close = (reason) => {
+    if (closed) return;
+    closed = true;
     removeEventListener("keydown", onKey, true);
     closeWith(wrap, () => previous?.focus?.());
     onClose?.(reason);
@@ -114,42 +123,122 @@ function sheet(build, { onClose, label } = {}) {
   wrap.addEventListener("pointerdown", (e) => {
     if (e.target === wrap) close("backdrop");
   });
-  body.append(h("button", { class: "close", type: "button", "aria-label": "Close", onclick: () => close("x") }, svgIcon(I.close)));
-  build(body, close);
+
+  const stage = h("div", { class: "sp-stage" });
+  const back = h("button", { class: "sp-nav-btn", type: "button", "aria-label": "Back", title: "Back" }, svgIcon(ARROW_BACK, 18));
+  const next = h("button", { class: "sp-nav-btn", type: "button", "aria-label": "Next", title: "Next" });
+  next.classList.add("sp-nav-next");
+  const dots = h("div", { class: "sp-dots", "aria-hidden": "true" });
+  const nav = h("div", { class: "sp-nav" }, back, dots, next);
+  body.append(h("button", { class: "close", type: "button", "aria-label": "Close", onclick: () => close("x") }, svgIcon(I.close)), stage, nav);
+
+  const relabel = (text) => {
+    next.setAttribute("aria-label", text);
+    next.title = text;
+  };
+  let morphTimer;
+  /** Shows a page. nav: {count, at, back?, next?, nextIcon?, nextLabel?}, or none to hide the footer. */
+  function show(page, { direction = 1, nav: n = null } = {}) {
+    const from = body.isConnected ? body.getBoundingClientRect().height : 0;
+    page.classList.add("sp-step");
+    page.classList.toggle("back", direction < 0);
+    stage.replaceChildren(page);
+    nav.hidden = !n;
+    if (n) {
+      dots.replaceChildren(...Array.from({ length: n.count }, (_, i) => {
+        const dot = h("i");
+        dot.classList.toggle("on", i <= n.at);
+        return dot;
+      }));
+      back.style.visibility = n.back ? "" : "hidden";
+      back.onclick = n.back ?? null;
+      next.style.visibility = n.next ? "" : "hidden";
+      next.onclick = n.next ?? null;
+      next.replaceChildren(svgIcon(n.nextIcon ?? ARROW_NEXT, 18));
+      relabel(n.nextLabel ?? "Next");
+    }
+    // Height: from the old page's to the new one's.
+    if (from && !reduced) {
+      clearTimeout(morphTimer);
+      body.style.transition = "none";
+      body.style.height = "";
+      const to = body.getBoundingClientRect().height;
+      if (Math.abs(to - from) > 2) {
+        body.style.height = from + "px";
+        body.getBoundingClientRect();
+        body.style.transition = "height 360ms var(--ease-out, ease-out)";
+        body.style.height = to + "px";
+        morphTimer = setTimeout(() => {
+          body.style.height = "";
+          body.style.transition = "";
+        }, 380);
+      } else body.style.transition = "";
+    }
+    // Focus stays in the sheet without making its first option look picked.
+    requestAnimationFrame(() => (page.querySelector("[data-autofocus]") ?? body).focus({ preventScroll: true }));
+  }
+
+  build({ show, close, relabel });
   document.body.append(wrap);
-  requestAnimationFrame(() => body.querySelector("[data-autofocus]")?.focus?.() ?? body.querySelector("button:not(.close)")?.focus?.());
   return close;
 }
 
+// ------------------------------------------------------------------ what's new
+const I2 = {
+  split: "M120-120q-33 0-56.5-23.5T40-200v-560q0-33 23.5-56.5T120-840h720q33 0 56.5 23.5T920-760v560q0 33-23.5 56.5T840-120H120Zm400-80h320v-560H520v560Z",
+  groups: "M160-160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h240l80 80h320q33 0 56.5 23.5T880-640v400q0 33-23.5 56.5T800-160H160Z",
+  workspaces: "M480-118 120-398l66-50 294 228 294-228 66 50-360 280Zm0-202L120-600l360-280 360 280-360 280Z",
+};
+
 export async function showWhatsNew() {
   await styles();
+  const account = await getAccount();
   const features = [
-    [I.account, "Shadow Accounts", "Save favorite games, see your most played, sync settings across every Shadow link, and get Discord role perks."],
-    [I.ai, "Shadow AI", "Ask anything, or about what's on your screen, right in a tab."],
-    [I.extension, "Extension store", "Search the Chrome Web Store live and add extensions in a click."],
-    [I.bolt, "Faster everything", "Quicker startup, and games open in their own tabs with clean addresses."],
-    [I.games, "Roblox", "Playable right in Shadow.", true],
+    [I.account, "Shadow Accounts", "Favorites, top games and settings on every Shadow link."],
+    [I2.split, "Split view", "Two tabs side by side."],
+    [I2.groups, "Tab groups", "Name, color and fold away related tabs."],
+    [I2.workspaces, "Workspaces", "Save a set of tabs and bring it back later."],
+    [I.extension, "Extension store", "Search the Chrome Web Store live."],
+    [I.bolt, "Faster", "Quicker startup, and games open in their own tabs."],
   ];
-  sheet(
-    (body, close) => {
-      body.append(
-        h("div", { class: "sp-kicker" }, "What's new"),
-        h("h2", {}, "Shadow just got a lot better"),
-        h(
-          "ul",
-          { class: "sp-features" },
-          features.map(([icon, title, text, soon]) =>
-            h("li", {}, h("div", { class: "icon" }, svgIcon(icon, 22)), h("div", {}, h("strong", {}, title, soon ? h("span", { class: "soon" }, "Coming soon") : null), h("span", {}, text))),
-          ),
+  const tips = [
+    ["Split view", "Right-click a tab, then Open in split view.", ["Alt", "S"]],
+    ["Tab groups", "Right-click a tab, then Add to group.", ["Alt", "G"]],
+    ["Workspaces", "Open the ⋮ menu, then Workspaces, to save your tabs.", null],
+    ["Command palette", "Jump to any tab, bookmark or action.", ["Alt", "K"]],
+  ];
+  const featuresPage = () =>
+    h(
+      "div",
+      {},
+      h("div", { class: "sp-kicker" }, "What's new"),
+      h("h2", {}, "Shadow just got a lot better"),
+      h("ul", { class: "sp-features" }, features.map(([icon, title, text]) => h("li", {}, h("div", { class: "icon" }, svgIcon(icon, 20)), h("strong", {}, title), h("span", {}, text)))),
+      h("p", { class: "sp-soon" }, h("span", { class: "soon" }, "Coming soon"), "Roblox, playable right in Shadow."),
+    );
+  const tipsPage = (close) =>
+    h(
+      "div",
+      {},
+      h("div", { class: "sp-kicker" }, "Quick tips"),
+      h("h2", {}, "Try these"),
+      h(
+        "ul",
+        { class: "sp-tips" },
+        tips.map(([title, text, keys]) =>
+          h("li", {}, h("div", {}, h("strong", {}, title), h("span", {}, text)), keys ? h("div", { class: "sp-keys" }, keys.map((k) => h("kbd", {}, k))) : null),
         ),
-      );
-      const footer = h("div", { class: "sp-footer" });
-      getAccount().then((a) => {
-        if (a.enabled && !a.signedIn)
-          footer.prepend(h("button", { class: "sp-btn", type: "button", onclick: () => { close("account"); openAccount(); } }, "Make an account"));
-      });
-      footer.append(h("button", { class: "sp-btn primary", type: "button", "data-autofocus": "", onclick: () => close("done") }, "Let's go"));
-      body.append(footer);
+      ),
+      account.enabled && !account.signedIn
+        ? h("button", { class: "sp-link", type: "button", onclick: () => { close("account"); openAccount(); } }, "Make a free Shadow account")
+        : null,
+    );
+  sheet(
+    ({ show, close }) => {
+      const one = (direction) => show(featuresPage(), { direction, nav: { count: 2, at: 0, next: () => two(1) } });
+      const two = (direction) =>
+        show(tipsPage(close), { direction, nav: { count: 2, at: 1, back: () => one(-1), next: () => close("done"), nextIcon: I.check, nextLabel: "Let's go" } });
+      one(1);
     },
     { label: "What's new in Shadow" },
   );
@@ -158,7 +247,7 @@ export async function showWhatsNew() {
 }
 
 // ------------------------------------------------------------------ Dusq survey
-const GAMES = ["Roblox", "Brawl Stars", "Clash Royale", "Clash of Clans", "Subway Surfers", "Minecraft", "Free Fire", "Call of Duty Mobile", "PUBG Mobile", "Genshin Impact", "Among Us", "Stumble Guys", "Geometry Dash", "Pokémon GO", "TikTok", "Snapchat", "Instagram"];
+const GAMES = ["Roblox", "Brawl Stars", "Clash Royale", "Clash of Clans", "Subway Surfers", "Minecraft", "Free Fire", "Call of Duty", "PUBG Mobile", "Genshin Impact", "Among Us", "Stumble Guys", "Geometry Dash", "Pokémon GO", "TikTok", "Snapchat", "Instagram", "Something else"];
 const PRICES = [["free", "Free only"], ["2", "$2/mo"], ["5", "$5/mo"], ["10", "$10/mo"], ["15+", "$15+/mo"]];
 const PAYMENTS = ["Card", "PayPal", "Apple / Google Pay", "Cash App", "Gift card", "A parent would pay"];
 
@@ -181,6 +270,33 @@ function surveyId() {
   return state.dusqId;
 }
 
+/** A grid of option chips (equal columns). `selected` is a Set (many) or {get, set} (one). */
+function chips(items, selected, { columns = 3, onChange } = {}) {
+  const single = !(selected instanceof Set);
+  const grid = h("div", { class: "sp-chips", role: single ? "radiogroup" : "group" });
+  grid.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
+  for (const item of items) {
+    const [value, text] = Array.isArray(item) ? item : [item, item];
+    const chip = h("button", { class: "sp-chip", type: "button" }, text);
+    const paint = () => {
+      const on = single ? selected.get() === value : selected.has(value);
+      chip.classList.toggle("on", on);
+      chip.setAttribute(single ? "aria-checked" : "aria-pressed", String(on));
+    };
+    if (single) chip.setAttribute("role", "radio");
+    paint();
+    chip.onclick = () => {
+      if (single) selected.set(value);
+      else selected.has(value) ? selected.delete(value) : selected.add(value);
+      grid.querySelectorAll("button").forEach((b) => b.repaint?.());
+      onChange?.(value);
+    };
+    chip.repaint = paint;
+    grid.append(chip);
+  }
+  return grid;
+}
+
 export async function showDusq() {
   await styles();
   const a = { use: null, games: new Set(), other: "", price: null, payment: new Set(), contact: "" };
@@ -188,11 +304,12 @@ export async function showDusq() {
   const send = (partial) => {
     if (sent || !a.use) return;
     sent = true;
+    const games = [...a.games].filter((g) => g !== "Something else");
     const body = JSON.stringify({
       id: surveyId(),
       use: a.use,
       partial,
-      games: [...a.games],
+      games,
       other: a.other,
       price: a.price,
       payment: [...a.payment],
@@ -203,142 +320,104 @@ export async function showDusq() {
   };
 
   sheet(
-    (body, close) => {
-      const dots = h("div", { class: "sp-dots" }, [0, 1, 2].map(() => h("i")));
-      const stage = h("div");
-      body.append(dots, stage);
-      let step = 0;
-
-      const show = (n, back = false) => {
-        step = n;
-        dots.style.display = n === 0 || n > 3 ? "none" : "";
-        [...dots.children].forEach((d, i) => d.classList.toggle("on", i < n));
-        const el = h("div", { class: "sp-step" });
-        el.classList.toggle("back", back);
-        steps[n](el);
-        stage.replaceChildren(el);
-        requestAnimationFrame(() => (el.querySelector("[data-autofocus]") ?? el.querySelector("button, input"))?.focus?.({ preventScroll: true }));
-      };
-      const footer = (el, { next = "Next", onNext, skip } = {}) => {
-        const f = h("div", { class: "sp-footer" });
-        if (step > 1) f.append(h("button", { class: "sp-btn", type: "button", onclick: () => show(step - 1, true) }, "Back"));
-        f.append(h("span", { class: "spacer" }));
-        const go = h("button", { class: "sp-btn primary", type: "button", onclick: onNext }, next);
-        const sync = () => (go.textContent = skip?.() ? "Skip" : next);
-        sync();
-        f.append(go);
-        el.append(f);
-        return sync;
-      };
-      const chips = (items, selected, { single = false, onChange } = {}) => {
-        const row = h("div", { class: "sp-chips", role: single ? "radiogroup" : "group" });
-        for (const item of items) {
-          const [value, text] = Array.isArray(item) ? item : [item, item];
-          const on = single ? selected() === value : selected.has(value);
-          const chip = h("button", { class: "sp-chip", type: "button", "aria-pressed": String(on) }, text);
-          chip.classList.toggle("on", on);
-          chip.onclick = () => {
-            if (single) {
-              row.querySelectorAll(".sp-chip").forEach((c) => c.classList.remove("on"));
-              chip.classList.add("on");
-            } else {
-              const now = !selected.has(value);
-              now ? selected.add(value) : selected.delete(value);
-              chip.classList.toggle("on", now);
-              chip.setAttribute("aria-pressed", String(now));
-            }
-            onChange?.(value);
+    ({ show, close, relabel }) => {
+      const COUNT = 4;
+      const step = (n, direction = 1) => pages[n](direction);
+      const pages = [
+        // 0. Would you use it? Picking an answer moves on.
+        (direction) => {
+          const pick = (value) => () => {
+            a.use = value;
+            if (value === "no") {
+              send(false);
+              setTimeout(() => step(4), reduced ? 0 : 140);
+            } else setTimeout(() => step(1), reduced ? 0 : 140);
           };
-          row.append(chip);
-        }
-        return row;
-      };
-
-      const steps = [
-        // 0. Would you use it?
-        (el) => {
-          el.append(
-            h("div", { class: "sp-kicker" }, "Coming soon from Shadow"),
-            h("h2", {}, "Play real Android games in your browser"),
-            h("p", {}, "No install, no phone needed. Would you use it?"),
-            h(
-              "div",
-              { class: "sp-choices" },
-              [["yes", "🙌", "Yes, I'd use it"], ["maybe", "🤔", "Maybe"], ["no", "👋", "Not for me"]].map(([value, emoji, text]) =>
-                h("button", {
-                  class: "sp-choice",
-                  type: "button",
-                  onclick: (e) => {
-                    a.use = value;
-                    e.currentTarget.classList.add("on");
-                    if (value === "no") {
-                      send(false);
-                      setTimeout(() => show(4), reduced ? 0 : 160);
-                    } else setTimeout(() => show(1), reduced ? 0 : 160);
-                  },
-                }, h("span", { class: "emoji" }, emoji), text),
-              ),
-            ),
+          const answers = h(
+            "div",
+            { class: "sp-choices" },
+            [["yes", "🙌", "Yes"], ["maybe", "🤔", "Maybe"], ["no", "👋", "Not for me"]].map(([value, emoji, text]) => {
+              const b = h("button", { class: "sp-choice", type: "button", onclick: pick(value) }, h("span", { class: "emoji" }, emoji), h("span", {}, text));
+              b.classList.toggle("on", a.use === value);
+              return b;
+            }),
           );
+          show(h("div", {}, h("div", { class: "sp-kicker" }, "Coming soon from Shadow"), h("h2", {}, "Play real Android games in your browser"), h("p", {}, "No install, no phone needed. Would you use it?"), answers), {
+            direction,
+            nav: { count: COUNT, at: 0 },
+          });
         },
         // 1. Which games and apps?
-        (el) => {
-          el.append(h("h2", {}, "What would you play?"), h("p", {}, "Pick as many as you like."));
-          let sync = () => {};
-          el.append(chips(GAMES, a.games, { onChange: () => sync() }));
-          const other = h("input", { class: "sp-input", type: "text", maxLength: 300, placeholder: "Anything else?", value: a.other });
+        (direction) => {
+          const other = h("input", { class: "sp-input", type: "text", maxLength: 300, placeholder: "Which one?", value: a.other });
+          const otherRow = h("div", { class: "sp-reveal" }, other);
+          const sync = () => {
+            otherRow.hidden = !a.games.has("Something else");
+            relabel(a.games.size || a.other.trim() ? "Next" : "Skip");
+          };
           other.oninput = () => {
             a.other = other.value;
             sync();
           };
-          other.onkeydown = (e) => e.key === "Enter" && show(2);
-          el.append(other);
-          sync = footer(el, { onNext: () => show(2), skip: () => !a.games.size && !a.other.trim() });
+          other.onkeydown = (e) => e.key === "Enter" && step(2);
+          const grid = chips(GAMES, a.games, {
+            onChange: (v) => {
+              sync();
+              if (v === "Something else" && a.games.has(v)) other.focus();
+            },
+          });
+          show(h("div", {}, h("h2", {}, "What would you play?"), h("p", {}, "Pick as many as you like."), grid, otherRow), {
+            direction,
+            nav: { count: COUNT, at: 1, back: () => step(0, -1), next: () => step(2) },
+          });
+          sync();
         },
         // 2. Would you pay, how much, how?
-        (el) => {
-          el.append(h("h2", {}, "Would you pay for it?"), h("p", {}, "No commitment, just helps us price it right."));
-          const reveal = h("div");
-          const showPayment = () => {
-            if (!a.price || a.price === "free") return reveal.replaceChildren();
-            if (reveal.childElementCount) return;
-            reveal.replaceChildren(h("div", { class: "sp-reveal" }, h("span", { class: "sp-label" }, "How would you pay?"), chips(PAYMENTS, a.payment)));
+        (direction) => {
+          const payment = h("div", { class: "sp-reveal" }, h("span", { class: "sp-label" }, "How would you pay?"), chips(PAYMENTS, a.payment));
+          const sync = () => {
+            payment.hidden = !a.price || a.price === "free";
+            relabel(a.price ? "Next" : "Skip");
           };
-          el.append(chips(PRICES, () => a.price, { single: true, onChange: (v) => { a.price = v; showPayment(); sync(); } }), reveal);
-          showPayment();
-          const sync = footer(el, { onNext: () => show(3), skip: () => !a.price });
+          const price = chips(PRICES, { get: () => a.price, set: (v) => (a.price = v) }, { columns: 5, onChange: sync });
+          show(h("div", {}, h("h2", {}, "Would you pay for it?"), h("p", {}, "No commitment, it just helps us price it right."), price, payment), {
+            direction,
+            nav: { count: COUNT, at: 2, back: () => step(1, -1), next: () => step(3) },
+          });
+          sync();
         },
         // 3. Early access?
-        (el) => {
-          el.append(h("h2", {}, "Want early access?"), h("p", {}, "Leave your email or Discord and we'll reach out when it's ready. Totally optional."));
+        (direction) => {
           const input = h("input", { class: "sp-input", type: "text", maxLength: 120, autocomplete: "email", placeholder: "Email or Discord username", value: a.contact, "data-autofocus": "" });
           const finish = () => {
             a.contact = input.value.trim();
             send(false);
-            show(4);
+            step(4);
           };
           input.onkeydown = (e) => e.key === "Enter" && finish();
-          el.append(input);
-          const sync = footer(el, { next: "Finish", onNext: finish, skip: () => !input.value.trim() });
-          input.oninput = sync;
+          input.oninput = () => relabel(input.value.trim() ? "Finish" : "Skip");
+          show(h("div", {}, h("h2", {}, "Want early access?"), h("p", {}, "Leave your email or Discord and we'll reach out when it's ready. Totally optional."), input), {
+            direction,
+            nav: { count: COUNT, at: 3, back: () => step(2, -1), next: finish, nextIcon: I.check, nextLabel: a.contact ? "Finish" : "Skip" },
+          });
         },
         // 4. Thanks
-        (el) => {
+        () => {
           const reach = !!a.contact;
-          el.append(
+          show(
             h(
               "div",
               { class: "sp-thanks" },
               h("div", { class: "check" }, svgIcon(I.check, 28)),
               h("h2", {}, "Thanks!"),
               h("p", {}, reach ? "We'll reach out when it's ready." : a.use === "no" ? "Thanks for telling us." : "That really helps."),
+              h("button", { class: "sp-link", type: "button", onclick: () => close("done") }, "Close"),
             ),
-            h("div", { class: "sp-footer", style: { justifyContent: "center" } }, h("button", { class: "sp-btn primary", type: "button", "data-autofocus": "", onclick: () => close("done") }, "Done")),
           );
-          setTimeout(() => body.isConnected && step === 4 && close("done"), 6000);
+          setTimeout(() => close("done"), 5000);
         },
       ];
-      show(0);
+      step(0);
     },
     {
       label: "Dusq survey",

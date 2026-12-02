@@ -57,17 +57,16 @@
     </div>
   </div>
   <div id="content">
+    <button class="account-chip" id="account-chip" type="button" hidden>
+      <span class="account-avatar" id="account-avatar" aria-hidden="true"></span>
+      <span class="account-text">
+        <span class="account-name" id="account-name">Sign in</span>
+        <span class="account-sub" id="account-sub"></span>
+      </span>
+    </button>
+    <script type="module" src="/settings/account.js"></script>
     <div id="general-content">
       <div class="content-title">General</div>
-      <section class="account-card" id="account-card" hidden>
-        <div class="account-avatar" id="account-avatar" aria-hidden="true"></div>
-        <div class="account-text">
-          <div class="account-name" id="account-name">Shadow Account</div>
-          <div class="account-sub" id="account-sub">Sync your settings, save favorite games and keep your top game across devices.</div>
-        </div>
-        <button class="icon-button account-button" id="account-button" type="button">Sign in</button>
-      </section>
-      <script type="module" src="/settings/account.js"></script>
       <h3 class="settings-group-title">Cloaking</h3>
       <!-- Tabs Cloak -->
       <div class="settings-section">
@@ -500,6 +499,19 @@
     <!-- Sync -->
     <div id="sync-content">
       <div class="content-title">Sync</div>
+      <div class="settings-section" id="syncAccountSection" hidden>
+        <h2 class="section-title">Sync With My Shadow Account</h2>
+        <div class="section-content">
+          <p class="section-text">
+            When you're signed in, your settings, theme, bookmarks, shortcuts and AI chats follow your Shadow account
+            to every mirror. Turn this off to keep this mirror's settings to itself.
+          </p>
+          <div class="switch">
+            <input type="checkbox" class="switch" id="syncAccountSwitch" />
+            <label for="syncAccountSwitch" class="slider"></label>
+          </div>
+        </div>
+      </div>
       <div class="settings-section">
         <h2 class="section-title">Sync Across Devices</h2>
         <div class="section-content">
