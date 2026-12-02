@@ -40,15 +40,15 @@ function buildPalette() {
   paletteInput.addEventListener("keydown", paletteKey);
 }
 
-// Hover the strip at the top or bottom of the list to scroll it. Speed depends on how far into the
-// strip the pointer is: its inner edge creeps, the outer edge flies. The arrows show only when
-// there's more that way, and brighten while scrolling.
-const EDGE_MIN = 90; // px per second at the strip's inner edge
-const EDGE_MAX = 2400; // px per second at the list's very edge
+// Only a visible arrow starts scrolling. Once active, its range extends past the list.
+const EDGE_MIN = 90; // px/s on entry
+const EDGE_MAX = 2400;
+const EDGE_OVERRUN = 112; // px beyond the active strip
 function edgeScroll(box) {
   const up = box.querySelector(".cmd-edge-up");
   const down = box.querySelector(".cmd-edge-down");
   let speed = 0, last = 0, frame = 0, active = null;
+  let entryDepth = 0;
   const update = () => {
     const max = paletteList.scrollHeight - paletteList.clientHeight;
     up.classList.toggle("on", paletteList.scrollTop > 1);
@@ -63,13 +63,6 @@ function edgeScroll(box) {
     update();
     if (speed) frame = requestAnimationFrame(step);
   };
-  // 0 at the strip's inner edge, 1 at the outer edge; eased so the slow end is easy to hold.
-  const aim = (el, dir, e) => {
-    const r = el.getBoundingClientRect();
-    const depth = Math.min(1, Math.max(0, dir > 0 ? (e.clientY - r.top) / r.height : (r.bottom - e.clientY) / r.height));
-    speed = dir * (EDGE_MIN + (EDGE_MAX - EDGE_MIN) * depth ** 2.2);
-    el.style.setProperty("--edge-depth", depth.toFixed(2));
-  };
   function stop() {
     speed = 0;
     active?.classList.remove("scrolling");
@@ -77,19 +70,36 @@ function edgeScroll(box) {
     active = null;
     cancelAnimationFrame(frame);
   }
-  for (const [el, dir] of [[up, -1], [down, 1]]) {
-    el.addEventListener("pointerenter", (e) => {
-      if (!el.classList.contains("on")) return;
-      active = el;
-      el.classList.add("scrolling");
-      aim(el, dir, e);
+  paletteEl.addEventListener("pointermove", (e) => {
+    if (!paletteOpen || !e.isPrimary) return;
+    const edge = e.target.closest(".cmd-edge.on") || active;
+    if (!edge) return;
+    const r = edge.getBoundingClientRect();
+    const dir = edge === down ? 1 : -1;
+    const depth = dir > 0 ? e.clientY - r.top : r.bottom - e.clientY;
+    const limit = r.height + EDGE_OVERRUN;
+    if (e.clientX < r.left || e.clientX >= r.right || depth < 0 || depth > limit) return stop();
+
+    if (edge !== active) {
+      stop();
+      if (depth > r.height) return;
+      active = edge;
+      active.classList.add("scrolling");
+      entryDepth = depth;
       last = 0;
-      cancelAnimationFrame(frame);
       frame = requestAnimationFrame(step);
-    });
-    el.addEventListener("pointermove", (e) => active === el && aim(el, dir, e));
-    el.addEventListener("pointerleave", stop);
-  }
+    }
+    // Enter slowly from either side. Moving back toward the rows lowers the starting point.
+    entryDepth = Math.min(entryDepth, depth);
+    const progress = (depth - entryDepth) / (limit - entryDepth);
+    speed = dir * (EDGE_MIN + (EDGE_MAX - EDGE_MIN) * progress ** 1.25);
+    active.style.setProperty("--edge-depth", progress.toFixed(2));
+  });
+  paletteEl.addEventListener("pointerleave", stop);
+  paletteEl.addEventListener("pointercancel", stop);
+  paletteEl.addEventListener("pointerup", (e) => { if (e.pointerType !== "mouse") stop(); });
+  window.addEventListener("blur", stop);
+  paletteList.stopEdgeScroll = stop;
   paletteList.addEventListener("scroll", update, { passive: true });
   paletteList.updateEdges = update;
 }
@@ -155,6 +165,7 @@ function actionsFor(tabs) {
 }
 
 function renderPalette() {
+  paletteList.stopEdgeScroll();
   const tabs = window.tabs;
   const q = paletteInput.value.trim();
   let items = actionsFor(tabs).map((it) => ({ it, score: q ? fuzzy(q, it.label) : 0 }));
@@ -250,6 +261,7 @@ export function openCommandPalette(tabs) {
 function closePalette() {
   paletteOpen = false;
   if (!paletteEl?.classList.contains("open")) return;
+  paletteList.stopEdgeScroll();
   paletteEl.classList.add("closing");
   clearTimeout(closePalette.timer);
   closePalette.timer = setTimeout(() => paletteEl.classList.remove("open", "closing"), 130);
