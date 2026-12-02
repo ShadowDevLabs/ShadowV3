@@ -20,6 +20,7 @@ import { rateLimit } from "./src/server/ratelimit.js";
 import { loadSignupGuard } from "./src/server/accounts/signup-guard.mjs";
 import { dusqRouter } from "./src/server/dusq.mjs";
 import { installEgress } from "./src/server/egress.mjs";
+import { faviconRoute } from "./src/server/favicons.mjs";
 import { AI_MODELS, aiClient, aiKeyPool, aiLimiter, checkAiMessages, hasImages } from "./src/server/ai.mjs";
 import { patchRuntime, PATCHES as RUNTIME_PATCHES } from "./src/server/runtime-patches.mjs";
 import { readFileSync } from "node:fs";
@@ -331,6 +332,8 @@ app.get("/v1/api/version", (req, res) => {
 
 // Encrypted settings/bookmarks/tabs sync between a user's devices (src/server/sync.js).
 app.use("/v1/api/sync", syncRouter());
+// Site icons for Shadow's own UI, fetched and cached here instead of by each browser (favicons.mjs).
+app.get("/v1/api/favicon", faviconRoute({ dir: join(dirname(fileURLToPath(import.meta.url)), "data", "favicons") }));
 // Dusq interest survey answers and their admin view (src/server/dusq.mjs).
 app.use("/v1/api/dusq", dusqRouter({
   file: join(dirname(fileURLToPath(import.meta.url)), "data", "dusq-interest.jsonl"),
