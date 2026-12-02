@@ -65,7 +65,7 @@ h1 {
   color: transparent;
   margin: 0 0 0.6rem 0;
   letter-spacing: -0.06em;
-  animation: MoveUp 0.8s var(--ease) forwards;
+  animation: MoveUp 0.32s var(--ease) forwards;
   filter: drop-shadow(0 0 32px color-mix(in srgb, var(--accent) 45%, transparent));
 }
 
@@ -84,7 +84,7 @@ h1 {
   position: relative;
   transition: border-color 0.2s var(--ease), box-shadow 0.2s var(--ease);
   margin-bottom: 2rem;
-  animation: MoveUp 0.8s ease 0.2s forwards;
+  animation: MoveUp 0.32s var(--ease) 0.03s forwards;
   animation-fill-mode: both;
 }
 
@@ -156,7 +156,7 @@ h1 {
   gap: 8px 12px;
   justify-content: center;
   width: min(680px, 92vw);
-  animation: MoveUp 0.8s ease 0.4s forwards;
+  animation: MoveUp 0.32s var(--ease) 0.09s forwards;
   animation-fill-mode: both;
 }
 
@@ -167,7 +167,7 @@ h1 {
   justify-content: center;
   gap: 8px;
   margin: -6px 0 26px;
-  animation: MoveUp 0.8s ease 0.3s forwards;
+  animation: MoveUp 0.32s var(--ease) 0.06s forwards;
   animation-fill-mode: both;
 }
 .quick-link {
@@ -467,10 +467,11 @@ svg {
   }
 }
 
+/* Short and close: the page is ready in ~150ms, so the entrance shouldn't hold it back. */
 @keyframes MoveUp {
   from {
-    opacity: 0;
-    transform: translateY(30px);
+    opacity: 0.01;
+    transform: translateY(10px);
   }
 
   to {

@@ -656,7 +656,7 @@ export function hostnameOf(url) {
 
 export const faviconFor = (url, size = 32) => {
   const host = hostnameOf(url);
-  return host ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=${size}` : "/assets/imgs/icons/logo.png";
+  return host ? `/v1/api/favicon?host=${encodeURIComponent(host)}&sz=${[16, 24, 32, 48, 64].find((s) => s >= size) ?? 64}` : "/assets/imgs/icons/logo.png";
 };
 
 // Internal pages (iframes) and classic scripts use the shell's dialogs and toasts, which cover the
