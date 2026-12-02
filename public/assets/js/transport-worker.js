@@ -57,12 +57,15 @@ async function attempt(data, url) {
 async function request(data) {
   const url = new URL(data.url);
   const replayable = !(data.body && typeof data.body.getReader === "function");
-  try {
-    return await attempt(data, url);
-  } catch (error) {
-    if (!replayable || !CONNECTION_FAILURE.test(String(error?.message ?? error))) throw error;
-    resetClient(data.wisp);
-    return attempt(data, url);
+  // Up to two retries on a new socket: the first can land while the server is still coming back.
+  for (let tries = 0; ; tries++) {
+    try {
+      return await attempt(data, url);
+    } catch (error) {
+      if (!replayable || tries >= 2 || !CONNECTION_FAILURE.test(String(error?.message ?? error))) throw error;
+      resetClient(data.wisp);
+      if (tries) await new Promise((r) => setTimeout(r, 1000));
+    }
   }
 }
 
