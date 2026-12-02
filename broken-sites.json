@@ -1,3 +1,7 @@
 {
-    "https://now.gg": "https://nowgg.fun/apps/a/19900/b.html"
+    "https://now.gg": "https://nowgg.fun/apps/a/19900/b.html",
+    "https://youtube.com": "shadow://invidious",
+    "https://www.youtube.com": "shadow://invidious",
+    "https://m.youtube.com": "shadow://invidious",
+    "https://youtu.be": "shadow://invidious"
 }

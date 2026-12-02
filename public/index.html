@@ -213,8 +213,15 @@
   <script src="/assets/js/options.js"></script>
   <script src="/assets/js/themes.js" type="module"></script>
   <script src="/assets/js/tabs.js" type="module"></script>
-  <script src="/assets/js/shell-prompts.js" type="module"></script>
-  <script src="/assets/js/account-connect.js" type="module"></script>
+  <script>
+    // Prompts and account auto sign-in aren't needed to start browsing: load them once the shell is idle.
+    addEventListener("load", function () {
+      (window.requestIdleCallback || setTimeout)(function () {
+        import("/assets/js/shell-prompts.js");
+        import("/assets/js/account-connect.js");
+      }, { timeout: 3000 });
+    }, { once: true });
+  </script>
   <script src="/assets/js/bookmarks.js" type="module"></script>
   <script src="/assets/js/sync.js" type="module"></script>
   <script src="/assets/js/pwa.js" type="module"></script>
