@@ -218,6 +218,7 @@
     addEventListener("load", function () {
       (window.requestIdleCallback || setTimeout)(function () {
         import("/assets/js/shell-prompts.js");
+        import("/assets/js/themes.js").then(function (m) { setTimeout(function () { m.testBlur(); }, 6000); });
         import("/assets/js/account-connect.js");
       }, { timeout: 3000 });
     }, { once: true });

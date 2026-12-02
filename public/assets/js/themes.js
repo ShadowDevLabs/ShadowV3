@@ -211,3 +211,90 @@ export async function applyCustomTheme() {
   await settings.set("custom", JSON.stringify(genTheme(colors), null, 2));
   changeTheme("custom");
 }
+
+// ---------------------------------------------------------------- background blur
+// Settings → Themes → Background blur: "auto" (default), "on" or "off". Blur behind menus,
+// dialogs and the palette is the slowest thing to draw on machines without GPU compositing
+// (most school Chromebooks): a keypress there took 150-280 ms to reach the screen. "auto" runs a
+// short frame-rate test once a week and turns blur off where it can't keep up. Stored in
+// localStorage so every page can apply it before it draws; the storage event updates open pages.
+const BLUR = "shadow-blur", BLUR_AUTO = "shadow-blur-auto";
+const readBlur = () => {
+  try {
+    return { pref: localStorage.getItem(BLUR) || "auto", auto: localStorage.getItem(BLUR_AUTO) || "" };
+  } catch {
+    return { pref: "auto", auto: "" };
+  }
+};
+export function applyBlur() {
+  const { pref, auto } = readBlur();
+  const off = pref === "off" || (pref === "auto" && auto.startsWith("low"));
+  if (off) document.documentElement.dataset.blur = "off";
+  else delete document.documentElement.dataset.blur;
+}
+export function setBlurPreference(value) {
+  try {
+    localStorage.setItem(BLUR, ["auto", "on", "off"].includes(value) ? value : "auto");
+  } catch {}
+  applyBlur();
+}
+export const blurPreference = () => readBlur().pref;
+/** "low", "ok" or "" (not tested yet), from the last automatic test. */
+export const blurTestResult = () => readBlur().auto.split(":")[0];
+applyBlur();
+addEventListener("storage", (e) => (e.key === BLUR || e.key === BLUR_AUTO) && applyBlur());
+
+/** Median frame interval (ms) over `frames` animation frames while `el` is moved each frame. */
+function frameTime(el, frames) {
+  return new Promise((resolve) => {
+    const gaps = [];
+    let last = 0, n = 0;
+    const tick = (t) => {
+      if (last) gaps.push(t - last);
+      last = t;
+      el.style.transform = `translateX(${n % 2}px)`;
+      if (++n <= frames) requestAnimationFrame(tick);
+      else resolve(gaps.sort((a, b) => a - b)[gaps.length >> 1]);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+function softwareGpu() {
+  try {
+    const gl = document.createElement("canvas").getContext("webgl");
+    const info = gl?.getExtension("WEBGL_debug_renderer_info");
+    const renderer = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "";
+    gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    return /swiftshader|llvmpipe|software|basic render|microsoft basic/i.test(renderer);
+  } catch {
+    return false;
+  }
+}
+/** The shell's weekly test, run in the background once the shell is idle. */
+export async function testBlur({ force = false } = {}) {
+  const { pref, auto } = readBlur();
+  const at = Number(auto.split(":")[1] || 0);
+  if (!force && (pref !== "auto" || Date.now() - at < 7 * 86_400_000)) return;
+  const save = (verdict) => {
+    try {
+      localStorage.setItem(BLUR_AUTO, `${verdict}:${Date.now()}`);
+    } catch {}
+    applyBlur();
+  };
+  if (softwareGpu()) return save("low");
+  if (document.hidden) return;
+  // A nearly invisible full-window layer, first plain, then blurring what's behind it.
+  const probe = document.createElement("div");
+  probe.setAttribute("aria-hidden", "true");
+  probe.style.cssText = "position:fixed;inset:0;z-index:2147483646;pointer-events:none;opacity:.02;background:transparent;contain:strict";
+  document.body.append(probe);
+  try {
+    const plain = await frameTime(probe, 20);
+    probe.style.backdropFilter = probe.style.webkitBackdropFilter = "blur(16px) saturate(1.2)";
+    const blurred = await frameTime(probe, 40);
+    if (document.hidden || plain > 24) return; // busy or throttled: try again another time
+    save(blurred > 24 || blurred > plain * 1.6 ? "low" : "ok");
+  } finally {
+    probe.remove();
+  }
+}

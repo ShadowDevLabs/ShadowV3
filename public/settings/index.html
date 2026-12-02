@@ -292,6 +292,20 @@
     <div id="themes-content">
       <div class="content-title">Themes</div>
       <div class="settings-section">
+        <h2 class="section-title">Background Blur</h2>
+        <div class="section-content">
+          <p class="section-text">
+            The frosted blur behind menus and popups. It's the slowest thing to draw on low-end computers, so
+            Auto tests this one and turns blur off if it can't keep up. <span id="blurStatus"></span>
+          </p>
+          <select id="blurDropdown" class="input-field" aria-label="Background blur">
+            <option value="auto">Auto</option>
+            <option value="on">On</option>
+            <option value="off">Off</option>
+          </select>
+        </div>
+      </div>
+      <div class="settings-section">
         <h2 class="section-title">Pre-Made Themes</h2>
         <div class="section-content">
           <p class="section-text">Pick a theme. This also clears any custom theme you made.</p>
@@ -553,7 +567,21 @@
     <script type="module">
       import { SettingsManager } from "/assets/js/settings_manager.js"
       import { checkWispUrl } from "/assets/js/wispchecker.js"
-      import { changeTheme as _changeTheme, applyCustomTheme as _applyCustomTheme, fillCustomPickers } from "/assets/js/themes.js"
+      import { changeTheme as _changeTheme, applyCustomTheme as _applyCustomTheme, fillCustomPickers, blurPreference, setBlurPreference, blurTestResult } from "/assets/js/themes.js"
+      {
+        const blur = document.getElementById("blurDropdown");
+        const status = document.getElementById("blurStatus");
+        const show = () => {
+          const result = blurTestResult();
+          status.textContent = blur.value !== "auto" ? "" : result === "low" ? "Auto: off on this computer." : result === "ok" ? "Auto: on for this computer." : "";
+        };
+        blur.value = blurPreference();
+        show();
+        blur.addEventListener("change", () => {
+          setBlurPreference(blur.value);
+          show();
+        });
+      }
       import { HistoryHelper } from "/assets/js/history_helper.js"
 
       window.changeTheme = _changeTheme;
