@@ -2,7 +2,10 @@
 // residential or mobile exit) instead of this server's own IP. Bot checks such as HUMAN's on
 // Roblox's sign-in score the IP a request comes from, and a datacenter IP fails them.
 //
-//   SHADOW_EGRESS_PROXY  socks5://user:pass@host:port  or  http://user:pass@host:port (CONNECT)
+//   SHADOW_EGRESS_PROXY  socks5://user:pass@host:port  or  http://user:pass@host:port (CONNECT).
+//                        Default: socks5://127.0.0.1:1055 (tailscaled's SOCKS5 server, see
+//                        scripts/egress/). "off" disables. While the proxy isn't reachable at
+//                        all, connections go out directly (logged), so a missing exit isn't an outage.
 //   SHADOW_EGRESS_HOSTS  comma-separated domains (subdomains included). Default: Roblox and HUMAN.
 //
 // Only wisp TCP streams are routed (that's every page request through Epoxy/libcurl). The upstream
@@ -17,9 +20,11 @@ export const DEFAULT_EGRESS_HOSTS = [
   "px-cloud.net", "px-cdn.net", "perimeterx.net", "pxchk.net", "px-client.net", "humansecurity.com",
 ];
 
+export const DEFAULT_EGRESS_PROXY = "socks5://127.0.0.1:1055";
+
 export function parseEgress(env = process.env) {
-  const raw = (env.SHADOW_EGRESS_PROXY || "").trim();
-  if (!raw) return null;
+  const raw = (env.SHADOW_EGRESS_PROXY ?? DEFAULT_EGRESS_PROXY).trim();
+  if (!raw || raw === "off") return null;
   const url = new URL(raw);
   const kind = url.protocol.replace(/:$/, "");
   if (!["socks5", "socks5h", "http", "https"].includes(kind)) throw new Error(`SHADOW_EGRESS_PROXY: unsupported scheme ${kind}`);
@@ -47,10 +52,14 @@ export function tunnel(cfg, host, port, { timeout = 15000 } = {}) {
     socket.setNoDelay(true);
     let buf = Buffer.alloc(0);
     let stage = 0;
+    let reached = false;
     const fail = (err) => {
       clearTimeout(timer);
       socket.destroy();
-      reject(err instanceof Error ? err : new Error(err));
+      const error = err instanceof Error ? err : new Error(err);
+      // Couldn't reach the proxy itself (vs. the proxy refusing or failing the target).
+      error.unreachable = !reached;
+      reject(error);
     };
     const timer = setTimeout(() => fail("egress proxy timed out"), timeout);
     const done = (rest) => {
@@ -121,7 +130,10 @@ export function tunnel(cfg, host, port, { timeout = 15000 } = {}) {
         socket.write(`CONNECT ${host}:${port} HTTP/1.1\r\nHost: ${host}:${port}\r\n${auth}\r\n`);
       }
     };
-    socket.once(cfg.kind === "https" ? "secureConnect" : "connect", start);
+    socket.once(cfg.kind === "https" ? "secureConnect" : "connect", () => {
+      reached = true;
+      start();
+    });
   });
 }
 
@@ -135,9 +147,20 @@ export async function installEgress(env = process.env, log = console) {
   // The server entry is src/entrypoints/server.mjs; its sockets live in src/server/net.mjs.
   const { NodeTCPSocket } = await import(new URL("../server/net.mjs", import.meta.resolve("@mercuryworkshop/wisp-js/server")).href);
   const original = NodeTCPSocket.prototype.connect;
+  let lastDirect = 0;
   NodeTCPSocket.prototype.connect = async function (ipOverride = null) {
     if (!matchesHost(this.hostname, cfg.hosts)) return original.call(this, ipOverride);
-    const socket = await tunnel(cfg, this.hostname, this.port);
+    let socket;
+    try {
+      socket = await tunnel(cfg, this.hostname, this.port, { timeout: 8000 });
+    } catch (error) {
+      if (!error.unreachable) throw error;
+      if (Date.now() - lastDirect > 60_000) {
+        lastDirect = Date.now();
+        log.warn?.(`[egress] ${cfg.host}:${cfg.port} unreachable (${error.message}); ${this.hostname} goes out directly`);
+      }
+      return original.call(this, ipOverride);
+    }
     this.socket = socket;
     this.connected = true;
     socket.on("data", (data) => this.data_queue.put(data));
