@@ -2,7 +2,7 @@ import { threadedTransport } from "/assets/js/transport-thread.js";
 // import { RobloxBridge, wasmJoinId } from "/assets/js/roblox.js";
 import { directFetch } from "/assets/js/direct-cdn.js";
 import { gameDisplayUrl, resolveGameUrl, GAMES_PREFIX } from "/assets/js/game-urls.js";
-import { guardWebRtc, watchResources, noteLeak, leaks, watchHuman, humanLog } from "/assets/js/privacy-guard.js";
+import { guardWebRtc, watchResources, noteLeak, leaks, watchHuman, humanLog, scrubBotReports } from "/assets/js/privacy-guard.js";
 import { installWebTransport, wtWorkerPreamble } from "/assets/js/webtransport-shim.js";
 // import { hookRobloxSite, fixPlayLaunch } from "/assets/js/roblox-site.js";
 // import { isJoinRequest, nativeJoinFor, robloxRequest, watchWebJoin } from "/assets/js/roblox-join.js";
@@ -1309,6 +1309,11 @@ class Tab {
       } catch (e) {
         console.warn("[shadow] WebRTC guard failed", e);
       }
+    }
+    try {
+      scrubBotReports(win, client, (u) => $scramjet.unrewriteUrl(u, tab.frame?.context));
+    } catch (e) {
+      console.warn("[shadow] bot report scrub failed", e);
     }
     if (this.debugLeaks) watchResources(win, client, page);
     if (this.debugHuman) watchHuman(win, client, page); // dev: what bot checks send (privacy-guard.js)
