@@ -686,7 +686,7 @@ body.immersive #iframes-container > iframe { border: 0 !important; border-radius
   position: absolute;
   left: 0;
   right: 12px;
-  height: 20px;
+  height: 30px;
   display: grid;
   place-items: center;
   opacity: 0;
@@ -700,8 +700,10 @@ body.immersive #iframes-container > iframe { border: 0 !important; border-radius
 .cmd-edge.scrolling { opacity: 1; }
 .cmd-edge svg { width: 16px; height: 16px; fill: var(--text-muted); transition: fill var(--dur) var(--ease); }
 .cmd-edge.scrolling svg { fill: var(--accent-light, var(--accent)); }
-.cmd-edge-down.scrolling svg { animation: cmd-nudge-down 0.9s var(--ease) infinite; }
-.cmd-edge-up.scrolling svg { animation: cmd-nudge-up 0.9s var(--ease) infinite; }
+/* The arrow nudges faster the faster it scrolls. */
+.cmd-edge.scrolling svg { animation-duration: calc(0.9s - var(--edge-depth, 0) * 0.65s); }
+.cmd-edge-down.scrolling svg { animation-name: cmd-nudge-down; animation-timing-function: var(--ease); animation-iteration-count: infinite; }
+.cmd-edge-up.scrolling svg { animation-name: cmd-nudge-up; animation-timing-function: var(--ease); animation-iteration-count: infinite; }
 @keyframes cmd-nudge-down { 50% { transform: translateY(2px); } }
 @keyframes cmd-nudge-up { 50% { transform: translateY(-2px); } }
 @media (prefers-reduced-motion: reduce) { .cmd-edge svg { animation: none !important; } }

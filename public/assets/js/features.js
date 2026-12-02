@@ -40,43 +40,56 @@ function buildPalette() {
   paletteInput.addEventListener("keydown", paletteKey);
 }
 
-// Hover the strip at the top or bottom of the list to scroll it, slowly. The arrows show only when
+// Hover the strip at the top or bottom of the list to scroll it. Speed depends on how far into the
+// strip the pointer is: its inner edge creeps, the outer edge flies. The arrows show only when
 // there's more that way, and brighten while scrolling.
-const EDGE_SPEED = 260; // px per second
+const EDGE_MIN = 90; // px per second at the strip's inner edge
+const EDGE_MAX = 2400; // px per second at the list's very edge
 function edgeScroll(box) {
   const up = box.querySelector(".cmd-edge-up");
   const down = box.querySelector(".cmd-edge-down");
-  let dir = 0, last = 0, frame = 0;
+  let speed = 0, last = 0, frame = 0, active = null;
   const update = () => {
     const max = paletteList.scrollHeight - paletteList.clientHeight;
     up.classList.toggle("on", paletteList.scrollTop > 1);
     down.classList.toggle("on", paletteList.scrollTop < max - 1);
+    if (active && !active.classList.contains("on")) stop();
   };
   const step = (now) => {
-    if (!dir) return;
+    if (!speed) return;
     const dt = last ? Math.min(now - last, 50) : 16;
     last = now;
-    paletteList.scrollTop += dir * EDGE_SPEED * dt / 1000;
+    paletteList.scrollTop += speed * dt / 1000;
     update();
-    frame = requestAnimationFrame(step);
+    if (speed) frame = requestAnimationFrame(step);
   };
-  const start = (d, el) => () => {
-    if (!el.classList.contains("on")) return;
-    dir = d;
-    last = 0;
-    el.classList.add("scrolling");
+  // 0 at the strip's inner edge, 1 at the outer edge; eased so the slow end is easy to hold.
+  const aim = (el, dir, e) => {
+    const r = el.getBoundingClientRect();
+    const depth = Math.min(1, Math.max(0, dir > 0 ? (e.clientY - r.top) / r.height : (r.bottom - e.clientY) / r.height));
+    speed = dir * (EDGE_MIN + (EDGE_MAX - EDGE_MIN) * depth ** 2.2);
+    el.style.setProperty("--edge-depth", depth.toFixed(2));
+  };
+  function stop() {
+    speed = 0;
+    active?.classList.remove("scrolling");
+    active?.style.removeProperty("--edge-depth");
+    active = null;
     cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(step);
-  };
-  const stop = (el) => () => {
-    dir = 0;
-    el.classList.remove("scrolling");
-    cancelAnimationFrame(frame);
-  };
-  up.addEventListener("pointerenter", start(-1, up));
-  down.addEventListener("pointerenter", start(1, down));
-  up.addEventListener("pointerleave", stop(up));
-  down.addEventListener("pointerleave", stop(down));
+  }
+  for (const [el, dir] of [[up, -1], [down, 1]]) {
+    el.addEventListener("pointerenter", (e) => {
+      if (!el.classList.contains("on")) return;
+      active = el;
+      el.classList.add("scrolling");
+      aim(el, dir, e);
+      last = 0;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(step);
+    });
+    el.addEventListener("pointermove", (e) => active === el && aim(el, dir, e));
+    el.addEventListener("pointerleave", stop);
+  }
   paletteList.addEventListener("scroll", update, { passive: true });
   paletteList.updateEdges = update;
 }
