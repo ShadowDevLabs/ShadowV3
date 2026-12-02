@@ -140,11 +140,14 @@ class ShadowSync {
   async checkAccount() {
     if (this.mode === "code" || !crypto.subtle) return;
     let code = "", account = "";
-    try {
-      const res = await fetch("/v1/api/account/sync-code", { cache: "no-store" });
-      if (res.ok) ({ code, account } = await res.json());
-    } catch {
-      return; // offline: leave things as they are
+    // Settings → Sync → "Sync with my Shadow account" (on unless switched off).
+    if ((await settings.get("sync-with-account")) !== false) {
+      try {
+        const res = await fetch("/v1/api/account/sync-code", { cache: "no-store" });
+        if (res.ok) ({ code, account } = await res.json());
+      } catch {
+        return; // offline: leave things as they are
+      }
     }
     if (!code) {
       if (this.mode === "account") {

@@ -133,7 +133,7 @@
   align-items: center;
   justify-content: center;
   padding: 24px 16px 6vh;
-  background: rgba(3, 5, 12, 0.6);
+  background: color-mix(in srgb, var(--primary-dark, #000) 55%, rgba(0, 0, 0, 0.35));
   backdrop-filter: blur(6px) saturate(1.2);
   animation: shadow-backdrop-in var(--dur, 260ms) var(--ease-out, ease-out) both;
 }
@@ -142,10 +142,11 @@
 }
 .sp-sheet {
   position: relative;
-  width: min(100%, 480px);
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 520px);
   max-height: calc(100vh - 48px);
-  overflow: auto;
-  padding: 26px;
+  overflow: hidden;
   box-sizing: border-box;
   color: var(--text);
   background:
@@ -157,11 +158,21 @@
   font-size: 14px;
   animation: shadow-dialog-in var(--dur-slow, 420ms) var(--ease-spring, cubic-bezier(0.2, 1.3, 0.4, 1)) both;
 }
+.sp-sheet:focus {
+  outline: none;
+}
 .sp-wrap.closing .sp-sheet {
   animation: shadow-dialog-out var(--dur-fast, 160ms) var(--ease-in, ease-in) both;
 }
+.sp-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 26px 26px 22px;
+}
 .sp-sheet .close {
   position: absolute;
+  z-index: 1;
   top: 14px;
   right: 14px;
   width: 30px;
@@ -175,7 +186,7 @@
   cursor: pointer;
 }
 .sp-sheet .close:hover {
-  background: color-mix(in srgb, var(--text) 10%, transparent);
+  background: var(--surface-hover);
   color: var(--text);
 }
 .sp-sheet .close svg {
@@ -191,32 +202,113 @@
   color: var(--accent-light, var(--accent));
 }
 .sp-sheet h2 {
-  margin: 6px 0 6px;
+  margin: 6px 40px 6px 0;
   font-size: 22px;
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.2;
 }
-.sp-sheet > p,
-.sp-step > p {
-  margin: 0 0 16px;
+.sp-step > p,
+.sp-step > div > p:not(.sp-soon) {
+  margin: 0 0 18px;
   color: var(--muted);
   line-height: 1.5;
 }
-.sp-footer {
+
+/* Footer: back, dots, next. Divided from the page so it never reads as an option. */
+.sp-nav {
+  flex: none;
   display: flex;
-  justify-content: flex-end;
   align-items: center;
-  gap: 10px;
-  margin-top: 20px;
+  gap: 12px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--text) 2%, transparent);
 }
-.sp-footer .spacer {
+.sp-nav[hidden] {
+  display: none;
+}
+.sp-nav-btn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+.sp-nav-btn svg {
+  fill: currentColor;
+}
+.sp-nav-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.sp-nav-btn:active {
+  transform: scale(0.92);
+}
+.sp-nav-btn.sp-nav-next {
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.sp-nav-btn.sp-nav-next:hover {
+  background: color-mix(in srgb, var(--accent) 85%, var(--text));
+  color: var(--on-accent, #fff);
+}
+.sp-dots {
   flex: 1;
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+.sp-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 18%, transparent);
+  transition: width 0.3s var(--ease-out, ease-out), background-color 0.3s;
+}
+.sp-dots i.on {
+  background: var(--accent);
+}
+.sp-dots i.on:last-of-type,
+.sp-dots i.on:has(+ i:not(.on)) {
+  width: 18px;
 }
 
-/* What's new: feature rows. */
+.sp-btn:focus-visible,
+.sp-nav-btn:focus-visible,
+.sp-chip:focus-visible,
+.sp-choice:focus-visible,
+.sp-link:focus-visible {
+  outline: none;
+  box-shadow: var(--ring, 0 0 0 2px var(--accent));
+}
+.sp-link {
+  display: inline-block;
+  margin-top: 16px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-light, var(--accent));
+  font: 500 13.5px var(--font);
+  cursor: pointer;
+  border-radius: 4px;
+}
+.sp-link:hover {
+  text-decoration: underline;
+}
+
+/* What's new: features in a 2-column grid. */
 .sp-features {
   display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   margin: 18px 0 0;
   padding: 0;
@@ -224,19 +316,20 @@
 }
 .sp-features li {
   display: grid;
-  grid-template-columns: 40px 1fr;
-  gap: 12px;
-  align-items: start;
+  grid-template-columns: 34px 1fr;
+  grid-template-rows: auto 1fr;
+  column-gap: 10px;
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: color-mix(in srgb, var(--text) 3%, transparent);
+  background: var(--surface);
   animation: sp-row-in 420ms var(--ease-out, ease-out) both;
 }
-.sp-features li:nth-child(2) { animation-delay: 60ms; }
-.sp-features li:nth-child(3) { animation-delay: 120ms; }
-.sp-features li:nth-child(4) { animation-delay: 180ms; }
-.sp-features li:nth-child(5) { animation-delay: 240ms; }
+.sp-features li:nth-child(2) { animation-delay: 40ms; }
+.sp-features li:nth-child(3) { animation-delay: 80ms; }
+.sp-features li:nth-child(4) { animation-delay: 120ms; }
+.sp-features li:nth-child(5) { animation-delay: 160ms; }
+.sp-features li:nth-child(6) { animation-delay: 200ms; }
 @keyframes sp-row-in {
   from {
     opacity: 0;
@@ -244,59 +337,100 @@
   }
 }
 .sp-features .icon {
+  grid-row: span 2;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
   background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 .sp-features .icon svg {
-  width: 22px;
-  height: 22px;
   fill: var(--accent-light, var(--accent));
 }
 .sp-features strong {
-  display: block;
-  font-size: 14.5px;
+  font-size: 13.5px;
   font-weight: 600;
-  margin-bottom: 2px;
+  line-height: 1.3;
 }
 .sp-features span {
   color: var(--muted);
-  font-size: 13px;
-  line-height: 1.45;
+  font-size: 12.5px;
+  line-height: 1.4;
 }
-.sp-features .soon {
+.sp-soon {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.soon {
   display: inline-block;
-  margin-left: 6px;
-  padding: 1px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  vertical-align: 2px;
   color: var(--accent-light, var(--accent));
   background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
-/* Dusq survey: one question per step, sliding. */
-.sp-dots {
+/* What's new, page 2: tips with their shortcuts. */
+.sp-tips {
+  display: grid;
+  gap: 8px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.sp-tips li {
   display: flex;
-  gap: 6px;
-  margin: 4px 40px 18px 0;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  animation: sp-row-in 380ms var(--ease-out, ease-out) both;
 }
-.sp-dots i {
-  height: 4px;
+.sp-tips li:nth-child(2) { animation-delay: 50ms; }
+.sp-tips li:nth-child(3) { animation-delay: 100ms; }
+.sp-tips li:nth-child(4) { animation-delay: 150ms; }
+.sp-tips li > div:first-child {
   flex: 1;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--text) 12%, transparent);
-  transition: background-color 0.3s;
+  min-width: 0;
 }
-.sp-dots i.on {
-  background: var(--accent);
+.sp-tips strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
 }
+.sp-tips span {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.sp-keys {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+.sp-keys kbd {
+  min-width: 22px;
+  padding: 3px 7px;
+  box-sizing: border-box;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  background: var(--surface-strong);
+  color: var(--text);
+  font: 600 11.5px var(--font);
+  text-align: center;
+}
+
+/* Dusq survey. */
 .sp-step {
   animation: sp-step-in 360ms var(--ease-out, ease-out) both;
 }
@@ -317,55 +451,63 @@
 }
 .sp-choices {
   display: grid;
-  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
 }
 .sp-choice {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 13px 14px;
+  justify-content: center;
+  gap: 8px;
+  min-height: 96px;
+  padding: 14px 8px;
   border: 1px solid var(--line-strong);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--text) 3%, transparent);
+  border-radius: 16px;
+  background: var(--surface);
   color: var(--text);
-  font: 500 14.5px var(--font);
-  text-align: left;
+  font: 500 14px var(--font);
   cursor: pointer;
   transition: border-color 0.15s, background-color 0.15s, transform 0.15s;
 }
 .sp-choice:hover {
   border-color: color-mix(in srgb, var(--accent) 60%, transparent);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
+  transform: translateY(-2px);
 }
 .sp-choice:active {
-  transform: scale(0.985);
+  transform: scale(0.97);
 }
 .sp-choice.on {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 20%, transparent);
 }
 .sp-choice .emoji {
-  font-size: 20px;
+  font-size: 26px;
   line-height: 1;
 }
 .sp-chips {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
   gap: 8px;
 }
 .sp-chip {
-  padding: 8px 13px;
+  min-width: 0;
+  height: 38px;
+  padding: 0 10px;
   border: 1px solid var(--line-strong);
-  border-radius: 999px;
-  background: transparent;
+  border-radius: 12px;
+  background: var(--surface);
   color: var(--text);
   font: 500 13px var(--font);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
-  transition: border-color 0.15s, background-color 0.15s, transform 0.15s;
+  transition: border-color 0.15s, background-color 0.15s, color 0.15s, transform 0.15s;
 }
 .sp-chip:hover {
   border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  background: var(--surface-hover);
 }
 .sp-chip:active {
   transform: scale(0.96);
@@ -373,6 +515,7 @@
 .sp-chip.on {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--text);
 }
 .sp-label {
   display: block;
@@ -384,28 +527,35 @@
 .sp-reveal {
   animation: sp-row-in 320ms var(--ease-out, ease-out) both;
 }
+.sp-reveal[hidden] {
+  display: none;
+}
 .sp-input {
+  display: block;
   width: 100%;
-  height: 42px;
+  height: 40px;
   margin-top: 10px;
   padding: 0 14px;
   box-sizing: border-box;
   border: 1px solid var(--line-strong);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--text) 4%, transparent);
+  background: var(--surface);
   color: var(--text);
-  font: 14px var(--font);
+  font: 13.5px var(--font);
   outline: none;
+  appearance: none;
   transition: border-color 0.15s, box-shadow 0.15s;
+}
+.sp-input::placeholder {
+  color: var(--faint, var(--muted));
 }
 .sp-input:focus {
   border-color: var(--accent);
   box-shadow: var(--ring, 0 0 0 2px var(--accent));
 }
 .sp-thanks {
-  padding: 18px 0 6px;
+  padding: 18px 0 4px;
   text-align: center;
-  animation: sp-row-in 360ms var(--ease-out, ease-out) both;
 }
 .sp-thanks .check {
   display: grid;
@@ -418,8 +568,6 @@
   animation: shadow-icon-in 420ms var(--ease-spring, ease-out) both;
 }
 .sp-thanks .check svg {
-  width: 28px;
-  height: 28px;
   fill: var(--accent-light, var(--accent));
 }
 .sp-thanks h2 {
@@ -430,14 +578,27 @@
   color: var(--muted);
 }
 
+@media (max-width: 520px) {
+  .sp-stage {
+    padding: 22px 18px 18px;
+  }
+  .sp-features {
+    grid-template-columns: 1fr;
+  }
+  .sp-chips {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .shadow-banner,
   .sp-wrap,
   .sp-sheet,
   .sp-step,
   .sp-features li,
+  .sp-tips li,
   .sp-reveal,
-  .sp-thanks {
+  .sp-thanks .check {
     animation: none !important;
   }
 }
