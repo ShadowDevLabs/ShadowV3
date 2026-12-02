@@ -33,17 +33,36 @@ function curlFor(wisp) {
   }
   return curl.ready;
 }
-async function request(data) {
-  const url = new URL(data.url);
-  const replayable = !(data.body && typeof data.body.getReader === "function");
-  if (viaCurl.has(url.host) && replayable) return (await curlFor(data.wisp)).request(url, data.method, data.body, data.headers);
+// The wisp WebSocket under every request can be dropped while the tab sits idle (proxies and
+// Cloudflare close quiet sockets after a minute or two). Epoxy doesn't reconnect by itself, so every
+// later request failed and the user saw "page might be temporarily down" until they reloaded. On a
+// failure that isn't the site's own answer, the client is rebuilt on a new socket and the request
+// retried once.
+const CONNECTION_FAILURE = /websocket|wisp|closed|close frame|connection (reset|refused|aborted)|broken pipe|not connected|mux|stream (was )?closed|channel|timed? ?out|unexpected eof|transport|failed to fetch|network/i;
+function resetClient(wisp) {
+  if (active?.wisp === wisp) active = null;
+  if (curl?.wisp === wisp) curl = null;
+}
+async function attempt(data, url) {
+  if (viaCurl.has(url.host)) return (await curlFor(data.wisp)).request(url, data.method, data.body, data.headers);
   try {
     return await (await clientFor(data.wisp)).request(url, data.method, data.body, data.headers);
   } catch (error) {
-    if (!replayable || !H2_FAILURE.test(String(error?.message ?? error))) throw error;
+    if (!H2_FAILURE.test(String(error?.message ?? error))) throw error;
     const value = await (await curlFor(data.wisp)).request(url, data.method, data.body, data.headers);
     viaCurl.add(url.host);
     return value;
+  }
+}
+async function request(data) {
+  const url = new URL(data.url);
+  const replayable = !(data.body && typeof data.body.getReader === "function");
+  try {
+    return await attempt(data, url);
+  } catch (error) {
+    if (!replayable || !CONNECTION_FAILURE.test(String(error?.message ?? error))) throw error;
+    resetClient(data.wisp);
+    return attempt(data, url);
   }
 }
 
@@ -55,7 +74,11 @@ self.onmessage = async ({ data, ports: [port] }) => {
       port.close();
       return;
     }
-    const client = await clientFor(data.wisp);
+    let client = await clientFor(data.wisp);
+    if (data.op === "connect" && client.closed) {
+      resetClient(data.wisp);
+      client = await clientFor(data.wisp);
+    }
     if (data.op === "init") {
       // Also check transferable response streams before selecting this backend.
       const value = new ReadableStream({ start(controller) { controller.close(); } });
