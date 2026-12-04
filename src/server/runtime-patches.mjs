@@ -37,6 +37,18 @@ export const PATCHES = {
     ["setWasm(Uint8Array.from(atob(self.WASM), (c) => c.charCodeAt(0)));", `setWasm(${fastBase64("self.WASM")});`],
   ],
   "/scramjet/scramjet.js": [
+    // A Document getter borrowed from another window still reads its receiver.
+    // Decode the native URL passed to the getter, including its own query and fragment.
+    [
+      'let H=t=>(0,s.Yl)(t,e.context.prefix.href)?e.url.href:',
+      'let H=t=>(0,s.Yl)(t,e.context.prefix.href)?e.unrewriteUrl(t):',
+    ],
+    // A parent can call its Document.prototype.write on a child document. Use the
+    // target document's rewrite context and keep its incremental writer across calls.
+    [
+      'function W(t){let r=e.box.writeRewriters.get(t);return r||(r=new n.Kq(e.context,e.meta,{loadScripts:!1,inline:!0,source:e.url.href,apisource:"Document.prototype.write"}),e.box.writeRewriters.set(t,r)),r}',
+      'function W(t){let r=e.box.writeRewriters.get(t);if(r)return r;const owner=e.box.documents.get(t)??e;r=new n.Kq(owner.context,owner.meta,{loadScripts:!1,inline:!0,source:owner.url.href,apisource:"Document.prototype.write"});e.box.writeRewriters.set(t,r);return r}',
+    ],
     // Location's URL fields are emulated upstream, but ancestorOrigins is still
     // a TODO. Expose the virtual frame ancestry without the embedder's origin.
     [
