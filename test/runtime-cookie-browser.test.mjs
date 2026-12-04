@@ -74,6 +74,7 @@ function documents(origin, otherOrigin) {
       Document.prototype.write.call(resourceDoc,'<scr'+'ipt src="frame-resource.js"></scr'+'ipt>');
       resourceDoc.close();
       await loaded;
+      console.log('FRAME_DEBUG '+JSON.stringify({url:resourceDoc.URL,href:resourceFrame.contentWindow.location.href,base:resourceDoc.baseURI,html:resourceDoc.documentElement.outerHTML,timing:resourceFrame.contentWindow.performance.getEntriesByType('resource').map(r=>r.name)}));
       result.writtenScriptLoaded=resourceDoc.documentElement.getAttribute('data-frame-resource')==='loaded';
       history.replaceState(null,'','/account/page');
       resourceFrame.remove();
@@ -209,7 +210,7 @@ test("cookies and ancestor origins match Chromium across frames and sandboxes", 
             await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;
             if(!navigator.serviceWorker.controller)await new Promise(r=>navigator.serviceWorker.addEventListener('controllerchange',r,{once:true}));
             const payloads=${scriptJSON(payloads)};
-            const transport={init:async()=>{},request:async url=>{const r=payloads[url.pathname];if(!r)return {status:404,statusText:'Not Found',headers:[],body:null};return {status:200,statusText:'OK',headers:[['content-type',r.type||'text/html'],...(r.headers||[])],body:new Blob([r.body]).stream()}},connect:()=>{throw Error('Unexpected WebSocket')}};
+            const transport={init:async()=>{},request:async url=>{console.log('FRAME_FETCH '+url.href);const r=payloads[url.pathname];if(!r)return {status:404,statusText:'Not Found',headers:[],body:null};return {status:200,statusText:'OK',headers:[['content-type',r.type||'text/html'],...(r.headers||[])],body:new Blob([r.body]).stream()}},connect:()=>{throw Error('Unexpected WebSocket')}};
             const controller=new $scramjetController.Controller({serviceworker:navigator.serviceWorker.controller,transport});await controller.wait();controller.createFrame(document.getElementById('guest')).go('https://fixture.test/account/page');
           })().catch(e=>console.log('COOKIE_ERROR '+e.stack));
         </script>`);
@@ -244,6 +245,7 @@ test("cookies and ancestor origins match Chromium across frames and sandboxes", 
       listener = message => {
         if (message.sessionId !== sessionId || message.method !== "Runtime.consoleAPICalled") return;
         const text = message.params.args[0]?.value;
+        if (typeof text==='string' && /^FRAME_/.test(text)) console.log(text.slice(0,5500));
         if (text?.startsWith("COOKIE_RESULT ")) resolve(JSON.parse(text.slice(14)));
         else if (text?.startsWith("COOKIE_ERROR ")) reject(new Error(text));
       };
