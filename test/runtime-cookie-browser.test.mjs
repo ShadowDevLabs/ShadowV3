@@ -49,6 +49,22 @@ function documents(origin, otherOrigin) {
           proto.item.call(list,0)===(expected[0]??null) && proto.contains.call(list,origin)===expected.includes(origin) &&
           list.item(-1)===null && list.item(4294967296)===(expected[0]??null);
       };
+      const written=document.createElement('iframe');
+      document.body.appendChild(written);
+      const childDoc=written.contentDocument;
+      childDoc.open();
+      childDoc.write('<p id="written-child">child</p>');
+      childDoc.close();
+      const openedUrl=location.href;
+      result.openedChildUrls=written.contentWindow.location.href===openedUrl &&
+        childDoc.URL===openedUrl && childDoc.documentURI===openedUrl && childDoc.baseURI===openedUrl &&
+        !!childDoc.getElementById('written-child');
+      history.replaceState(null,'','/parent-moved?after=open');
+      const borrowedUrl=Object.getOwnPropertyDescriptor(Document.prototype,'URL').get;
+      const borrowedUri=Object.getOwnPropertyDescriptor(Document.prototype,'documentURI').get;
+      result.borrowedChildUrls=borrowedUrl.call(childDoc)===openedUrl && borrowedUri.call(childDoc)===openedUrl;
+      history.replaceState(null,'','/account/page');
+      written.remove();
       result.topAncestors=checkAncestors(window,[]);
       document.cookie='parentMarker=one; Path=/';
       document.cookie='originalPath=one';
