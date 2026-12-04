@@ -74,7 +74,7 @@ function documents(origin, otherOrigin) {
       Document.prototype.write.call(resourceDoc,'<scr'+'ipt src="frame-resource.js"></scr'+'ipt>');
       resourceDoc.close();
       await loaded;
-      console.log('FRAME_DEBUG '+JSON.stringify({url:resourceDoc.URL,href:resourceFrame.contentWindow.location.href,base:resourceDoc.baseURI,html:resourceDoc.documentElement.outerHTML,timing:resourceFrame.contentWindow.performance.getEntriesByType('resource').map(r=>r.name)}));
+      console.log('FRAME_DEBUG '+JSON.stringify({url:resourceDoc.URL,href:resourceFrame.contentWindow.location.href,base:resourceDoc.baseURI,controller:!!resourceFrame.contentWindow.navigator.serviceWorker?.controller,html:resourceDoc.documentElement.outerHTML,timing:resourceFrame.contentWindow.performance.getEntriesByType('resource').map(r=>r.name)}));
       result.writtenScriptLoaded=resourceDoc.documentElement.getAttribute('data-frame-resource')==='loaded';
       history.replaceState(null,'','/account/page');
       resourceFrame.remove();
@@ -199,7 +199,7 @@ test("cookies and ancestor origins match Chromium across frames and sandboxes", 
     rmSync(profile, { recursive: true, force: true });
   });
   const server = createServer((request, response) => {
-    const path = request.url.split("?")[0];
+    const path = request.url.split("?")[0];if(path.includes('frame-resource'))console.log('SERVERGET '+path);
     const nativeOrigin = `http://127.0.0.1:${server.address().port}`;
     try {
       if (path === "/proxy") {
@@ -245,7 +245,7 @@ test("cookies and ancestor origins match Chromium across frames and sandboxes", 
       listener = message => {
         if(message.sessionId!==sessionId)return;
         if (message.method==='Runtime.exceptionThrown'||message.method==='Log.entryAdded'||message.method==='Network.loadingFailed')console.log('DIAG '+JSON.stringify(message.params).slice(0,900));
-        if(message.method==='Network.responseReceived' && message.params.type==='Script')console.log('RESPONSE '+JSON.stringify([message.params.response.url,message.params.response.status,message.params.response.mimeType]));
+        if(message.method==='Network.responseReceived' && message.params.type==='Script')console.log('RESPONSE '+JSON.stringify([message.params.response.url,message.params.response.status,message.params.response.mimeType,message.params.response.fromServiceWorker,message.params.response.headers]));
         if(message.method!=='Runtime.consoleAPICalled')return;
         if(['error','warn','warning'].includes(message.params.type))console.log('DIAG '+JSON.stringify(message.params.args).slice(0,1200));
         const text = message.params.args[0]?.value;
