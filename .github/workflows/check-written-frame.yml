@@ -19,5 +19,12 @@ jobs:
             mkdir -p "$dir"
             tar -xzf vendor/scramjet/mercuryworkshop-"$package"-[0-9]*.tgz -C "$dir" --strip-components=1
           done
+      - name: Record the unpatched browser baseline
+        run: |
+          cp src/server/runtime-patches.mjs "$RUNNER_TEMP/runtime-patches.mjs"
+          git fetch --depth=1 origin 1a70ee76527cb57699203ee9cf39e8aa0b8d4395
+          git show FETCH_HEAD:src/server/runtime-patches.mjs > src/server/runtime-patches.mjs
+          SHADOW_TEST_CHROMIUM="$(command -v google-chrome)" node --test test/runtime-cookie-browser.test.mjs || true
+          cp "$RUNNER_TEMP/runtime-patches.mjs" src/server/runtime-patches.mjs
       - name: Compare native and proxied Chromium
         run: SHADOW_TEST_CHROMIUM="$(command -v google-chrome)" node --test test/runtime-patches.test.mjs test/runtime-cookie-browser.test.mjs
