@@ -203,6 +203,14 @@ test("fast site builds serve exactly what the reference builder does", () => {
         if (swPaths.has(path)) assert.deepEqual(seeded(bytes(mine)), seeded(bytes(entry)), `${path}: what the worker loads`);
         else assert.ok(Buffer.from(bytes(mine)).equals(Buffer.from(bytes(entry))), `${path} (seed ${seed}): same bytes`);
       }
+      // Shadow's pages are also served at seeded paths, which the shell and the worker are given.
+      const games = String(bytes(ref.served.get("/pages/games.html")));
+      const seededPage = [...ref.served.keys()].find((p) => /^\/[a-z][a-z0-9]{4}\/[a-z][a-z0-9]{9}\.html$/.test(p) && String(bytes(ref.served.get(p))) === games);
+      assert.ok(seededPage, "pages/games.html has a seeded path");
+      for (const path of ["/assets/js/tabs.js", "/sw.js"]) {
+        const body = String(bytes(fast.served.get(path)));
+        assert.ok(!body.includes("__shadow_pages__") && body.includes(seededPage), `${path} gets the seeded page paths`);
+      }
     }
   } finally {
     if (cloak === undefined) delete process.env.SHADOW_CLOAK;

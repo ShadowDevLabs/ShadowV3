@@ -10,8 +10,8 @@ if (canvas?.transferControlToOffscreen) {
     const accent = css.getPropertyValue("--accent").trim() || "#3b82f6";
     return { accent, light: css.getPropertyValue("--accent-light").trim() || accent };
   };
-  // A custom wallpaper hides the background (themes.js): no point drawing it then.
-  const hidden = () => !!document.documentElement.dataset.customWallpaper;
+  // A custom wallpaper or Background animation off hides the background (themes.js): no point drawing it then.
+  const hidden = () => !!document.documentElement.dataset.customWallpaper || document.documentElement.dataset.bgEffect === "off";
   let sent = colors(), paused = hidden();
   worker.postMessage(
     { canvas: offscreen, still: matchMedia("(prefers-reduced-motion: reduce)").matches, paused, width: innerWidth, height: innerHeight, ...sent },
@@ -23,5 +23,5 @@ if (canvas?.transferControlToOffscreen) {
     const now = colors();
     if (now.accent !== sent.accent || now.light !== sent.light) worker.postMessage((sent = now));
     if (hidden() !== paused) worker.postMessage({ paused: (paused = hidden()) });
-  }).observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style", "data-custom-wallpaper"] });
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style", "data-custom-wallpaper", "data-bg-effect"] });
 }

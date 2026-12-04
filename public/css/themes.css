@@ -176,6 +176,11 @@
   --on-accent: #1a1406;
 }
 
+/* Settings → Themes → Background animation off. */
+[data-bg-effect="off"] .bg-dots {
+  display: none !important;
+}
+
 /* Settings → Themes → Background blur off (or "auto" on a machine that can't keep up). */
 [data-blur="off"] *,
 [data-blur="off"] *::before,

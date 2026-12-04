@@ -323,6 +323,32 @@ button:disabled {
   color: var(--text);
   animation: rise var(--dur) var(--ease-out);
 }
+/* Signed in on a wide enough screen: a wider card, perks and Discord beside the games. */
+@media (min-width: 760px) {
+  main:has(#member:not([hidden])) {
+    --card: 46rem;
+  }
+  #member:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 14px;
+    align-items: start;
+  }
+  #member > * {
+    grid-column: 1 / -1;
+  }
+  #member > .block {
+    grid-column: 1;
+  }
+  #member > .games {
+    grid-column: 2;
+    grid-row: span 2;
+  }
+  /* No games yet: perks and Discord side by side instead. */
+  #member:has(#games[hidden]) > .block {
+    grid-column: auto;
+  }
+}
 .mirror {
   margin: -8px 0 12px;
   font-size: 12px;
@@ -535,8 +561,8 @@ main.admin-open .admin {
   width: var(--side);
   padding: 18px;
 }
-@media (max-width: 820px) {
-  /* Not enough room side by side: the panel drops in under the card. */
+@media (max-width: 1180px) {
+  /* Not enough room beside the (signed-in, wide) card: the panel drops in under it. */
   .stage {
     flex-direction: column;
     align-items: stretch;

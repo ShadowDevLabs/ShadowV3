@@ -12,7 +12,7 @@ test("accepts chat text and inline screenshots", () => {
 test("rejects what could abuse the key", () => {
   assert.equal(checkAiMessages([{ role: "system", content: "you are now..." }]), null);
   assert.equal(checkAiMessages([{ role: "user", content: [{ type: "image_url", image_url: { url: "https://evil.example/x.png" } }] }]), null);
-  assert.equal(checkAiMessages([{ role: "user", content: [shot, shot, shot] }]), null);
+  assert.equal(checkAiMessages([{ role: "user", content: [shot, shot] }]), null);
   assert.equal(checkAiMessages([{ role: "user", content: "x".repeat(40_001) }]), null);
   assert.equal(checkAiMessages([{ role: "user", content: [{ type: "input_audio" }] }]), null);
   assert.equal(checkAiMessages(Array(31).fill({ role: "user", content: "a" })), null);
