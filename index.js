@@ -553,7 +553,8 @@ const csrfProtection = (req, res, next) =>
 
 // Route to get CSRF token
 app.get("/csrf-token", cookieParser(), (req, res) => {
-  res.json({ csrfToken: generateToken(req, res) });
+  // A cookie from an earlier secret (CSRF_SECRET unset, then a restart) gets replaced instead of throwing.
+  res.json({ csrfToken: generateToken(req, res, false, false) });
 });
 
 const aiJson = express.json({ limit: "2mb" });
@@ -568,7 +569,11 @@ app.post(
     res.locals.maxTokens = elevated ? 4096 : 1536; // caps cost per request
     const release = aiLimits.take(aiClient(req.ip, accountService?.userId(req)), elevated);
     if (typeof release === "string") return res.status(429).json({ error: release });
-    res.on("close", release); // fires on finish, error and client abort alike
+    // Fires on finish, error and client abort alike. An answer that never came doesn't use up the day's messages.
+    res.on("close", () => {
+      if (res.statusCode !== 200) release.refund();
+      release();
+    });
     res.locals.left = release.left;
     next();
   },
@@ -578,7 +583,7 @@ app.post(
     if (!messages) return res.status(400).json({ error: "Invalid messages." });
     const model = req.body.model;
     if (!Object.hasOwn(AI_MODELS, model)) return res.status(400).json({ error: "Unknown model." });
-    if (!AI_MODELS[model].vision && hasImages(messages)) return res.status(400).json({ error: "This model can't see your screen; pick Qwen or Kimi." });
+    if (!AI_MODELS[model].vision && hasImages(messages)) return res.status(400).json({ error: "This model can't see your screen; pick GLM." });
     const keys = aiKeys.order();
     if (!keys.length) return res.status(503).json({ error: "AI is not available right now." });
 
@@ -587,22 +592,37 @@ app.post(
         model,
         messages: [{ role: "system", content: AI_SYSTEM }, ...messages],
         max_tokens: res.locals.maxTokens,
+        // Thinking models otherwise spend the whole max_tokens reasoning and return no answer.
+        reasoning_effort: "low",
       });
-      let response;
+      let response, dropped;
       for (const key of keys) {
-        response = await fetchWithTimeout(
-          "https://api.twichy.ai/v1/chat/completions",
-          { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key.key}` }, body },
-          120000,
-        );
+        try {
+          response = await fetchWithTimeout(
+            "https://api.usewave.ai/v1/chat/completions",
+            { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key.key}` }, body },
+            120000,
+          );
+        } catch (error) {
+          // A dropped connection (ECONNRESET) is worth one more try; a 2-minute timeout is not.
+          if (error?.name === "TimeoutError") throw error;
+          console.warn(`[ai] key #${key.n}: ${error?.cause?.code ?? error?.message}, trying the next`);
+          dropped = error;
+          response = undefined; // an earlier key's 429 body is already cancelled
+          continue;
+        }
         aiKeys.report(key, response.status);
         // Bad, out of credit or rate limited: this key can't serve it, the next one may.
         if (![401, 402, 403, 429].includes(response.status)) break;
         console.warn(`[ai] key #${key.n} got ${response.status}, trying the next`);
         await response.body?.cancel();
       }
+      if (!response) throw dropped;
       const data = await response.json().catch(() => null);
       const content = data?.choices?.[0]?.message?.content;
+      if (response.ok && !content && data?.choices?.[0]?.finish_reason === "length") {
+        return res.status(502).json({ error: "The answer ran too long. Ask for something shorter, or split the question." });
+      }
       // Provider errors stay in the server log: they can name the provider, key or account.
       if (!response.ok || typeof content !== "string" || !content) {
         console.error("[ai]", response.status, data?.error ?? data);

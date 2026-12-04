@@ -68,6 +68,7 @@ const cleanSessions = (list) =>
       .filter((s) => s && typeof s.id === "string" && Array.isArray(s.messages))
       .map((s) => ({
         ...s,
+        title: typeof s.title === "string" ? s.title : "New chat",
         // Older versions saved failed requests as "Error: ..." replies, which then went back to the model.
         messages: s.messages.filter((m) => typeof m?.content === "string" && !(m.role === ASSISTANT && m.content.startsWith("Error: "))),
       }));
@@ -439,7 +440,7 @@ function updateComposer() {
     ? "AI can make mistakes. Check important info."
     : selectedIsVision()
       ? "Your screen is attached to each message."
-      : "This model can't see your screen. Switch to Qwen or Kimi to include it.";
+      : "This model can't see your screen. Switch to GLM to include it.";
 }
 
 function showQuota(left) {
@@ -872,7 +873,10 @@ async function init() {
   if (sessions.length === 0) sessions = [createSession()];
   activeSessionId = newestFirst()[0].id;
 
-  const savedModel = localStorage.getItem(MODEL_KEY);
+  let savedModel = null;
+  try {
+    savedModel = localStorage.getItem(MODEL_KEY);
+  } catch {} // blocked storage: the default model
   if (modelOptions().some((o) => o.value === savedModel)) modelSelector.value = savedModel;
   initModelPicker();
 
