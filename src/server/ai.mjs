@@ -2,7 +2,7 @@ import { isIPv6 } from "node:net";
 
 const AI_ROLES = new Set(["user", "assistant"]); // no client system prompts: the server's is fixed
 const AI_MAX_TEXT = 40_000; // characters across all messages (~10k tokens)
-const AI_MAX_IMAGES = 2;
+const AI_MAX_IMAGES = 1; // the page attaches one screenshot per message
 const IMAGE_URL = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
 /** A clean copy of `messages` (only role, text and inline screenshots) if it is a safe chat for the

@@ -90,6 +90,9 @@ const pageKey = (url) => {
 // With obfuscation on, the server fills this with its random CSS/JS paths, replacing the ones in
 // PRECACHE_ASSETS. Older cached CSS/JS is dropped on activate.
 const UI_ASSETS = null;
+// With obfuscation on, the server swaps the marker for { name: [seeded path, ...] }: Shadow's pages
+// at their seeded paths, precached too. Unobfuscated it stays a String (see tabs.js).
+const SEEDED_PAGES = Object("__shadow_pages__");
 
 async function precache() {
   if (DEV) return;
@@ -102,7 +105,8 @@ async function precache() {
     } catch {}
   };
   await Promise.all([
-    ...PRECACHE_PAGES.map((path) => add(pages, path, self.location.origin + path)),
+    ...[...PRECACHE_PAGES, ...(SEEDED_PAGES instanceof String ? [] : Object.values(SEEDED_PAGES).map(([path]) => path))]
+      .map((path) => add(pages, path, self.location.origin + path)),
     ...(UI_ASSETS ? [...UI_ASSETS, ...PRECACHE_ASSETS.filter((path) => !/\.(?:css|m?js)$/.test(path))] : PRECACHE_ASSETS)
       .map((path) => add(assets, path, path)),
   ]);

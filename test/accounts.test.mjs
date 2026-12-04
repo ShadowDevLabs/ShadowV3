@@ -255,6 +255,8 @@ test(
       assert.equal((await play(game, 90)).status, 204);
     }
     assert.equal((await hit(mirror, survey, { ...answer, partial: true }, cookie)).status, 204);
+    const afterPartial = (await hit(mirror, survey + "/status", undefined, cookie)).body;
+    assert.deepEqual([afterPartial.complete, afterPartial.asked], [false, true]);
     assert.equal((await hit(mirror, survey, answer, cookie)).status, 204);
     assert.equal((await hit(mirror, survey + "/status", undefined, cookie)).body.complete, true);
     await play("Three", 60);

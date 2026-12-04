@@ -231,7 +231,26 @@ async function invidiousBase() {
 const isLocalPath = (url) => /^\/[^/\\]/.test(url) || url.startsWith(`blob:${location.origin}/`);
 // Pages that talk to the extension runtime, so they need the proxy booted first.
 const needsProxy = (url) => /^shadow:\/\/(extensions|store)\b/.test(url);
-const internalPath = (url) => `/pages/${url.slice("shadow://".length)}.html`;
+// With obfuscation on, the server swaps the marker for this deploy's Shadow pages (obfuscation.mjs):
+// { games: ["/abcde/k3j9x0q2mw.html", "shadow://games" in the font cipher] }. Object() keeps
+// esbuild from folding it away; unobfuscated it stays a String and pages keep their /pages/ paths.
+const SEEDED = Object("__shadow_pages__");
+const seededPages = SEEDED instanceof String ? {} : SEEDED;
+const pageAtPath = new Map(Object.entries(seededPages).map(([name, [path]]) => [path, name]));
+const internalPath = (url) => {
+  const name = url.slice("shadow://".length);
+  return Object.hasOwn(seededPages, name) ? seededPages[name][0] : `/pages/${name}.html`;
+};
+// The address bar holds a Shadow page's address in the cipher, which the font draws as the real one.
+// One character for one, so a copy or an edit maps back to the real text.
+const cipheredAddress = new Map(Object.entries(seededPages).map(([name, [, shown]]) => [`shadow://${name}`, shown]));
+const realChar = new Map();
+for (const [real, shown] of cipheredAddress) for (let i = 0; i < real.length; i++) realChar.set(shown[i], real[i]);
+const cipherAddress = (url) => {
+  const page = /^shadow:\/\/[\w-]+/.exec(url)?.[0];
+  return page && cipheredAddress.has(page) ? cipheredAddress.get(page) + url.slice(page.length) : url;
+};
+const realAddress = (text) => (realChar.size ? Array.from(text, (c) => realChar.get(c) ?? c).join("") : text);
 const internalIcon = (url) =>
   `/assets/imgs/icons/pages/${url.slice("shadow://".length).split("/")[0]}.png`;
 
@@ -289,7 +308,7 @@ class Tab {
     document.getElementById("uv-form").addEventListener("submit", (e) => {
       e.preventDefault();
       searchInput.blur();
-      this.load(searchInput.value);
+      this.load(realAddress(searchInput.value));
     });
 
     window.addEventListener("settings", (e) => {
@@ -1747,7 +1766,9 @@ class Tab {
     // Local pages that aren't shadow:// pages (the arcade, embeds) keep their path.
     if (isLocalPath(tab.url ?? "") && !tab.url.startsWith("blob:") && loc.pathname.startsWith(tab.url.split(/[?#]/)[0].replace(/[^/]*$/, ""))) return tab.url;
     if (loc.pathname === "/v1/api/account/start") return "shadow://login";
-    const page = loc.pathname.replace(".html", "").replace("/pages/", "").replace(/\//g, "");
+    // Before its redirect, a page sits at its seeded path (internalPath).
+    const pathname = pageAtPath.has(loc.pathname) ? `/pages/${pageAtPath.get(loc.pathname)}.html` : loc.pathname;
+    const page = pathname.replace(".html", "").replace("/pages/", "").replace(/\//g, "");
     return "shadow://" + (page === "books" ? "games" : page || "home");
   }
 
@@ -1825,7 +1846,7 @@ class Tab {
     // An extension's new tab page keeps the bar empty too, like Chrome's.
     const override = this.sapphire?.getNewTabOverride();
     const newTab = url === "shadow://new" || (!!override && url === this.sapphire.displayUrl(override.url));
-    searchInput.value = newTab || url === "shadow://home" || url.startsWith("blob:") ? "" : url;
+    searchInput.value = newTab || url === "shadow://home" || url.startsWith("blob:") ? "" : cipherAddress(url);
     document.getElementById("uv-form").classList.toggle("private", !!tab.private);
     // The page info chip, as in Chrome: tune icon on websites, "Not secure" on plain http, an info
     // icon on Shadow's own pages and a plain search icon (not clickable) on the new tab page.
@@ -1853,7 +1874,7 @@ class Tab {
 
   // ---------------------------------------------------------------- suggestions
 
-  async displaySearchSuggestions(value = searchInput.value) {
+  async displaySearchSuggestions(value = realAddress(searchInput.value)) {
     const container = document.getElementById("suggestions");
     // Typing shadow:// (or the start of it) lists Shadow's own pages instead of web suggestions.
     const lower = (value ?? "").trim().toLowerCase();
@@ -2493,8 +2514,23 @@ document.addEventListener("keydown", (e) => tabs.handleKey(e));
 let suggestTimer;
 searchInput.addEventListener("input", () => {
   clearTimeout(suggestTimer);
-  suggestTimer = setTimeout(() => tabs.displaySearchSuggestions(searchInput.value), 120);
+  suggestTimer = setTimeout(() => tabs.displaySearchSuggestions(), 120);
 });
+// Copying or cutting from the address bar gives the real text, not the cipher it holds.
+for (const type of ["copy", "cut"]) {
+  searchInput.addEventListener(type, (e) => {
+    const { selectionStart: start, selectionEnd: end, value } = searchInput;
+    const held = value.slice(start, end);
+    const text = realAddress(held);
+    if (text === held) return;
+    e.preventDefault();
+    e.clipboardData.setData("text/plain", text);
+    if (type === "cut") {
+      searchInput.setRangeText("", start, end, "end");
+      searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+}
 searchInput.addEventListener("focus", () => {
   if (searchInput.value != "") tabs.displaySearchSuggestions();
 });
@@ -2504,7 +2540,7 @@ searchInput.addEventListener("focus", () => tabs.prewarm(tabs.searchEngine?.repl
 let warmTimer;
 searchInput.addEventListener("input", () => {
   clearTimeout(warmTimer);
-  const value = searchInput.value.trim();
+  const value = realAddress(searchInput.value).trim();
   if (value.length < 4 || value.startsWith("shadow://")) return;
   warmTimer = setTimeout(() => tabs.prewarm(value), 350);
 });

@@ -525,8 +525,9 @@ if (!aiKeys.order().length) console.warn("[ai] WAVEAI_KEYS is not set: the AI pa
 // Messages per user: per client (account, else IP or IPv6 /64) plus a server-wide daily budget that bounds the bill
 // however many clients a caller fakes. Counts are per process (per worker with SHADOW_WORKERS).
 // "Higher AI limits" (a Shadow role permission, set in the accounts admin panel) gets the elevated caps.
+// Free: 10 messages per 24 hours, screen questions included (they're /ask requests too).
 const aiLimits = aiLimiter({
-  perMinute: 5,
+  perMinute: 3,
   perDay: 10,
   elevated: { perMinute: 15, perDay: 100 },
   globalPerDay: 5000,
@@ -564,6 +565,7 @@ app.post(
   csrfProtection,
   async (req, res, next) => {
     const elevated = !!accountService && (await accountService.allowed(req, "aiPlus").catch(() => false));
+    res.locals.maxTokens = elevated ? 4096 : 1536; // caps cost per request
     const release = aiLimits.take(aiClient(req.ip, accountService?.userId(req)), elevated);
     if (typeof release === "string") return res.status(429).json({ error: release });
     res.on("close", release); // fires on finish, error and client abort alike
@@ -584,7 +586,7 @@ app.post(
       const body = JSON.stringify({
         model,
         messages: [{ role: "system", content: AI_SYSTEM }, ...messages],
-        max_tokens: 4096, // caps cost per request
+        max_tokens: res.locals.maxTokens,
       });
       let response;
       for (const key of keys) {

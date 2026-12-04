@@ -306,7 +306,24 @@ export function buildUiRewrite(sources, seed, reserved = new Set(), names = disc
     if (!sources.has(url.pathname)) return original;
     return `${quote}${assetPath(url.pathname)}${url.search}${url.hash}${quote}`;
   });
-  return { map, assetPath, render };
+  return { map, assetPath, assetDir, render };
+}
+
+// Shadow's own pages (public/pages/<name>.html) also get a seeded folder and file names; their original
+// paths stay served. tabs.js and sw.js get { name: [seeded path, address] } in place of PAGES_MARKER,
+// the address being "shadow://<name>" in this seed's cipher: the address bar holds that, and the
+// font draws it as the real one.
+const PAGES_MARKER = '"__shadow_pages__"';
+const PAGE_FILE = /^\/pages\/([\w-]+)\.html$/;
+function seededPages(seed, paths, taken, cipher) {
+  let dir;
+  for (let n = 0; !dir || taken.has(dir); n++) dir = word(derive(seed, `pages${n}`), 5);
+  const pages = {};
+  for (const path of paths) {
+    const name = PAGE_FILE.exec(path)?.[1];
+    if (name) pages[name] = [`/${dir}/${word(derive(seed, `page${name}`), 10)}.html`, cipher.encodeText(`shadow://${name}`)];
+  }
+  return pages;
 }
 
 // Quoted references to the shell's CSS/JS get swapped for their random paths.
@@ -430,7 +447,8 @@ function referenceSite(seed, shell, reserved) {
     return text.replaceAll("${location.host}/g4n8q2x/", `\${location.host}${wispPath}`);
   };
   for (const [path, text] of sources) sources.set(path, moveRuntime(text));
-  const { render, assetPath } = buildUiRewrite(sources, seed, new Set([...reserved, runtimeDir, config.prefix.slice(1, -1)]), shell.names);
+  const uiReserved = new Set([...reserved, runtimeDir, config.prefix.slice(1, -1)]);
+  const { render, assetPath, assetDir } = buildUiRewrite(sources, seed, uiReserved, shell.names);
   const assets = [...sources.keys()].filter((path) => /\.(?:css|m?js)$/.test(path));
   // The worker precaches every current CSS/JS path and drops older ones.
   const swSource = sources.get("/sw.js")?.replace("const UI_ASSETS = null;", () => `const UI_ASSETS = ${JSON.stringify(assets.map(assetPath))};`);
@@ -448,14 +466,21 @@ function referenceSite(seed, shell, reserved) {
   const cipher = createFontCipher(table);
   const fontUrl = (key) => assetPath(`/fonts/${key}.ttf`).replace(/\.js$/, ".ttf");
   for (const [key, font] of cipher.fonts) add(fontUrl(key), font, "public, max-age=31536000, immutable");
+  const pages = seededPages(seed, sources.keys(), new Set([...uiReserved, assetDir]), cipher);
+  const pagesJson = JSON.stringify(pages);
   // The page's own stylesheets, for the Google Fonts they @import.
   const linkedCss = (path, html) => [...html.matchAll(/href=["']([^"']+\.css)["']/g)]
     .map((m) => sources.get(new URL(m[1], new URL(path, "http://shadow.invalid")).pathname) ?? "").join("\n");
   for (const [path, source] of sources) {
     if (path.endsWith(".json")) continue;
     const body = (path === "/sw.js" ? minifyAsset(path, render(path, swSource)) : render(path, source)) // the rest was minified once
-      .replace(marked, (m, run) => cipherRun(cipher, run));
-    if (path.endsWith(".html")) add(path, cipher.render(body, fontUrl, linkedCss(path, source)), "public, max-age=0, must-revalidate");
+      .replace(marked, (m, run) => cipherRun(cipher, run)).replaceAll(PAGES_MARKER, () => pagesJson);
+    if (path.endsWith(".html")) {
+      const html = cipher.render(body, fontUrl, linkedCss(path, source));
+      add(path, html, "public, max-age=0, must-revalidate");
+      const seeded = pages[PAGE_FILE.exec(path)?.[1]]?.[0];
+      if (seeded) add(seeded, html, "public, max-age=0, must-revalidate");
+    }
     else if (path === "/sw.js") {
       add(assetPath(path), body, "no-cache", true);
       add(path, body, "no-cache", true); // workers registered at /sw.js before update to this one: the original imports paths that are gone
@@ -554,7 +579,7 @@ function compileShell(shell) {
     const url = new URL(reference, new URL(path, "http://shadow.invalid"));
     if (!sources.has(url.pathname)) return original;
     return `${quote}${slot(`a${url.pathname}`)}${url.search}${url.hash}${quote}`;
-  }).replace(marked, (m, run) => slot(`c${run}`));
+  }).replace(marked, (m, run) => slot(`c${run}`)).replaceAll(PAGES_MARKER, () => slot("!pg"));
   // The page's own stylesheets, for the Google Fonts they @import (font cipher).
   const linkedCss = (path, html) => [...html.matchAll(/href=["']([^"']+\.css)["']/g)]
     .map((m) => sources.get(new URL(m[1], new URL(path, "http://shadow.invalid")).pathname) ?? "").join("\n");
@@ -586,6 +611,7 @@ function compileShell(shell) {
   if (sources.has("/sw.js")) {
     const minified = minifyAsset("/sw.js", sources.get("/sw.js").replace("const UI_ASSETS = null;", () => `const UI_ASSETS = ${UI_ASSETS};`));
     if (!minified.includes(UI_ASSETS)) throw new Error("[obfuscation] sw.js lost its UI_ASSETS marker in minification");
+    if (sources.get("/sw.js").includes(PAGES_MARKER) && !minified.includes(PAGES_MARKER)) throw new Error("[obfuscation] sw.js lost its pages marker in minification");
     sw = encodeParts(compile(render("/sw.js", moveRuntime(minified)).replace(UI_ASSETS, () => slot("!ui"))));
   }
   // The CSS/JS the worker precaches, by original path (assetPath() of each, per site).
@@ -697,6 +723,7 @@ function buildSite(seed, shell, reserved) {
         else if (rest === "ia") v = word(derive(seed, "injected"), 9);
         else if (rest === "ui") v = JSON.stringify(t.assets.map(assetPath));
         else if (rest === "vw") v = virtualWasm;
+        else if (rest === "pg") v = JSON.stringify(pages);
         else if (rest === "mf") v = JSON.stringify([basename("/controller/controller.inject.js"), virtualWasm, basename("/scramjet/scramjet.js")].filter(Boolean));
     }
     if (v === undefined) throw new Error(`[obfuscation] no value for template slot ${key}`);
@@ -719,9 +746,13 @@ function buildSite(seed, shell, reserved) {
   const cipher = createFontCipher(table);
   const fontUrl = (key) => assetPath(`/fonts/${key}.ttf`).replace(/\.js$/, ".ttf");
   for (const [key, font] of cipher.fonts) add([[fontUrl(key)]], font, LONG, `font:${key}`);
+  const pages = seededPages(seed, t.files.keys(), new Set([...reserved, runtimeDir, config.prefix.slice(1, -1), assetDir]), cipher);
 
   const page = (path, { parts, css, bytes }) => {
-    if (path.endsWith(".html")) add([[path, REVALIDATE]], Buffer.from(cipher.render(fill(parts, value), fontUrl, css)), REVALIDATE, path);
+    if (path.endsWith(".html")) {
+      const seeded = pages[PAGE_FILE.exec(path)?.[1]]?.[0];
+      add([[path, REVALIDATE], ...(seeded ? [[seeded, REVALIDATE]] : [])], Buffer.from(cipher.render(fill(parts, value), fontUrl, css)), REVALIDATE, path);
+    }
     // The path changes whenever the file does; the original URL gets the same renamed copy, never a mismatched one.
     else add([[assetPath(path), LONG], [path, REVALIDATE]], fillBytes(bytes, value), LONG, path);
   };

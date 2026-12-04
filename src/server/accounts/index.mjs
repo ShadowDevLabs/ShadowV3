@@ -747,7 +747,9 @@ export function accounts(
       async status(req) {
         const uid = memberSession(req)?.uid;
         if (!uid || !(await approved("https://" + req.headers.host))) return null;
-        return { accountId: uid, complete: !!sql("SELECT complete FROM dusq_answers WHERE uid=?").get(uid)?.complete };
+        const row = sql("SELECT complete FROM dusq_answers WHERE uid=?").get(uid);
+        // asked: any answer, partial too, so the survey doesn't come back on other mirrors.
+        return { accountId: uid, complete: !!row?.complete, asked: !!row };
       },
       save(uid, answer) {
         limit("dusq:" + uid, 12);

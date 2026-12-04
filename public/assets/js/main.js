@@ -13,6 +13,8 @@ const $ = (id) => document.getElementById(id);
 const builtinShortcuts = [
   { name: "Games", url: "shadow://books", icon: "/assets/imgs/icons/shortcuts/games.svg" },
   { name: "AI", url: "shadow://ai", icon: "/assets/imgs/icons/shortcuts/ai.svg" },
+  { name: "Settings", url: "shadow://settings", icon: "/assets/imgs/icons/shortcuts/settings.svg" },
+  { name: "My Account", url: "shadow://account", icon: "/assets/imgs/icons/shortcuts/account.svg" },
   { name: "Roblox", url: "shadow://roblox", icon: "/v1/api/favicon?host=roblox.com&sz=64", soon: true },
 ];
 const builtinUrls = new Set(builtinShortcuts.map((s) => s.url));

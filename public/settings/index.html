@@ -306,6 +306,16 @@
         </div>
       </div>
       <div class="settings-section">
+        <h2 class="section-title">Background Animation</h2>
+        <div class="section-content">
+          <p class="section-text">The moving glow behind the home and new tab pages.</p>
+          <div class="switch">
+            <input type="checkbox" class="switch" id="bgEffectSwitch" />
+            <label for="bgEffectSwitch" class="slider"></label>
+          </div>
+        </div>
+      </div>
+      <div class="settings-section">
         <h2 class="section-title">Pre-Made Themes</h2>
         <div class="section-content">
           <p class="section-text">Pick a theme. This also clears any custom theme you made.</p>
@@ -567,7 +577,12 @@
     <script type="module">
       import { SettingsManager } from "/assets/js/settings_manager.js"
       import { checkWispUrl } from "/assets/js/wispchecker.js"
-      import { changeTheme as _changeTheme, applyCustomTheme as _applyCustomTheme, fillCustomPickers, blurPreference, setBlurPreference, blurTestResult } from "/assets/js/themes.js"
+      import { changeTheme as _changeTheme, applyCustomTheme as _applyCustomTheme, fillCustomPickers, blurPreference, setBlurPreference, blurTestResult, bgEffectOn, setBgEffect } from "/assets/js/themes.js"
+      {
+        const bgEffect = document.getElementById("bgEffectSwitch");
+        bgEffect.checked = bgEffectOn();
+        bgEffect.addEventListener("change", () => setBgEffect(bgEffect.checked));
+      }
       {
         const blur = document.getElementById("blurDropdown");
         const status = document.getElementById("blurStatus");

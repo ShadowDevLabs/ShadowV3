@@ -1,8 +1,8 @@
-// The shell's own prompts, at most one per visit:
+// The shell's own prompts, at most one per visit and, apart from What's new, one per PROMPT_GAP:
 //   - What's new: once per release (WHATS_NEW), on the first load after it ships.
-//   - Dusq survey: on the third load, once ("Play real Android games in your browser").
-//   - Account banner (top right): for signed-out visitors from the second load, at most once a day,
-//     and never again after three dismissals or a sign-up. Pages can also ask for a contextual one
+//   - Dusq survey: from the third load, once per account ("Play real Android games in your browser").
+//   - Account banner (top right): for signed-out visitors from the second load, at most once a week,
+//     and never again after two dismissals or a sign-up. Pages can also ask for a contextual one
 //     through window.shadowPrompts.accountNudge("favorite" | "played", gameName).
 // They sit under the ad partner's layers (z-index 10050–10060 vs. theirs at the top), never over an ad.
 import { h, svgIcon } from "/assets/js/ui.js";
@@ -11,6 +11,7 @@ import { getAccount, openAccount } from "/assets/js/shadow-account.js";
 const WHATS_NEW = "2026-12-accounts";
 const STORE = "shadow-prompts";
 const SESSION = "shadow-prompts-session";
+const PROMPT_GAP = 3 * 86_400_000;
 
 const I = {
   account: "M234-276q51-39 114-61.5T480-360q69 0 132 22.5T726-276q35-41 54.5-93T800-480q0-133-93.5-226.5T480-800q-133 0-226.5 93.5T160-480q0 59 19.5 111t54.5 93Zm246-164q-59 0-99.5-40.5T340-580q0-59 40.5-99.5T480-720q59 0 99.5 40.5T620-580q0 59-40.5 99.5T480-440Zm0 360q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Z",
@@ -36,6 +37,11 @@ const save = () => {
   try {
     localStorage.setItem(STORE, JSON.stringify(state));
   } catch {}
+};
+const rested = () => Date.now() - (state.lastPrompt ?? 0) >= PROMPT_GAP;
+const noteShown = () => {
+  state.lastPrompt = Date.now();
+  save();
 };
 
 // One count per visit: the version check's reload and reloads of this tab don't add another.
@@ -102,6 +108,7 @@ const ARROW_BACK = "M400-240 160-480l240-240 56 58-142 142h486v80H314l142 142-56
 const ARROW_NEXT = "m560-240-56-58 142-142H160v-80h486L504-662l56-58 240 240-240 240Z";
 
 function sheet(build, { onClose, label } = {}) {
+  noteShown();
   const previous = document.activeElement;
   const body = h("div", { class: "sp-sheet", role: "dialog", "aria-modal": "true", "aria-label": label, tabIndex: -1 });
   const wrap = h("div", { class: "sp-wrap" }, body);
@@ -292,7 +299,7 @@ function chips(items, selected, { columns = 3, onChange } = {}) {
 export async function showDusq() {
   const status = await fetch("/v1/api/dusq/status", { cache: "no-store" })
     .then((r) => r.ok ? r.json() : null).catch(() => null);
-  if (!status?.accountId || status.complete || state.dusqAccount === status.accountId || busy()) return false;
+  if (!status?.accountId || status.asked || state.dusqAccount === status.accountId || busy()) return false;
   await styles();
   const a = { use: null, games: new Set(), other: "", price: null, payment: new Set(), contact: "" };
   let sent = false;
@@ -427,7 +434,7 @@ export async function showDusq() {
       label: "Dusq survey",
       // Closed partway: keep what they did answer.
       onClose: async () => {
-        if (a.use && !sent && !(await send(true))) return;
+        if (a.use && !sent) await send(true); // saved or not, don't ask again on this browser
         state.dusqAccount = status.accountId;
         save();
       },
@@ -476,12 +483,12 @@ function banner(title, text) {
   bannerEl.style.top = Math.max(12, (bar?.getBoundingClientRect().bottom ?? 0) + 12) + "px";
   document.body.append(bannerEl);
   state.banner.last = Date.now();
-  save();
+  noteShown();
   setTimeout(() => bannerEl?.isConnected && !bannerEl.matches(":hover, :focus-within") && closeWith(bannerEl), 20_000);
 }
 
 async function bannerAllowed() {
-  if (state.banner.done || state.banner.dismissals >= 3) return false;
+  if (state.banner.done || state.banner.dismissals >= 2) return false;
   const account = await getAccount();
   if (!account.enabled) return false;
   if (account.signedIn) {
@@ -495,7 +502,7 @@ async function bannerAllowed() {
 /** A signed-out visitor just favorited or played a game: suggest an account, once per visit. */
 async function accountNudge(kind, label = "") {
   if (nudged || session.shown === "sheet" || !(await bannerAllowed())) return;
-  if (Date.now() - state.banner.last < 4 * 3600_000 || busy()) return;
+  if (!rested() || busy()) return;
   nudged = true;
   await styles();
   const name = String(label).slice(0, 40);
@@ -515,7 +522,7 @@ async function run() {
     session.shown = "sheet";
     saveSession();
     return showWhatsNew();
-  } else if (state.launches >= 3) {
+  } else if (state.launches >= 3 && rested()) {
     if (!(await whenFree())) return;
     if (await showDusq()) {
       session.shown = "sheet";
@@ -524,7 +531,7 @@ async function run() {
     }
   }
   if (session.shown === "sheet" || state.launches < 2) return;
-  if (Date.now() - state.banner.last < 22 * 3600_000) return;
+  if (!rested() || Date.now() - state.banner.last < 7 * 86_400_000) return;
   await sleep(23_000);
   if (!(await bannerAllowed()) || !(await whenFree(60_000)) || bannerEl) return;
   await styles();
