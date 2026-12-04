@@ -238,12 +238,16 @@ test("cookies and ancestor origins match Chromium across frames and sandboxes", 
     const { browserContextId } = await chrome.send("Target.createBrowserContext");
     const { targetId } = await chrome.send("Target.createTarget", { url: "about:blank", browserContextId });
     const { sessionId } = await chrome.send("Target.attachToTarget", { targetId, flatten: true });
-    await chrome.send("Runtime.enable", {}, sessionId);
+    await chrome.send("Runtime.enable", {}, sessionId);await chrome.send("Network.enable", {}, sessionId);await chrome.send("Log.enable",{},sessionId);
     let listener, timer;
     const result = new Promise((resolve, reject) => {
       timer = setTimeout(() => reject(new Error(`No cookie result for ${path}`)), 12000);
       listener = message => {
-        if (message.sessionId !== sessionId || message.method !== "Runtime.consoleAPICalled") return;
+        if(message.sessionId!==sessionId)return;
+        if (message.method==='Runtime.exceptionThrown'||message.method==='Log.entryAdded'||message.method==='Network.loadingFailed')console.log('DIAG '+JSON.stringify(message.params).slice(0,900));
+        if(message.method==='Network.responseReceived' && message.params.type==='Script')console.log('RESPONSE '+JSON.stringify([message.params.response.url,message.params.response.status,message.params.response.mimeType]));
+        if(message.method!=='Runtime.consoleAPICalled')return;
+        if(['error','warn','warning'].includes(message.params.type))console.log('DIAG '+JSON.stringify(message.params.args).slice(0,1200));
         const text = message.params.args[0]?.value;
         if (typeof text==='string' && /^FRAME_/.test(text)) console.log(text.slice(0,5500));
         if (text?.startsWith("COOKIE_RESULT ")) resolve(JSON.parse(text.slice(14)));
