@@ -1,0 +1,23 @@
+name: Check written frame behavior
+on:
+  push:
+    branches: [test/written-frame-chromium-d1962a5]
+permissions:
+  contents: read
+jobs:
+  chromium:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Unpack the two vendored browser runtimes
+        run: |
+          for package in scramjet scramjet-controller; do
+            dir="node_modules/@mercuryworkshop/$package"
+            mkdir -p "$dir"
+            tar -xzf vendor/scramjet/mercuryworkshop-"$package"-[0-9]*.tgz -C "$dir" --strip-components=1
+          done
+      - name: Compare native and proxied Chromium
+        run: SHADOW_TEST_CHROMIUM="$(command -v google-chrome)" node --test test/runtime-patches.test.mjs test/runtime-cookie-browser.test.mjs
