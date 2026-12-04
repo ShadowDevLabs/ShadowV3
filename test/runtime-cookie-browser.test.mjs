@@ -245,7 +245,7 @@ test("cookies and ancestor origins match Chromium across frames and sandboxes", 
     }
   }
   const expected = Object.fromEntries(["blankSeesParent", "blankKeepsPath", "parentSeesBlank", "nestedSeesParent", "srcdocKeepsPath", "parentSeesSrcdoc", "childSeesParent", "httpOnlyHidden", "syncParentSeesChild", "messageParentSeesChild", "otherOriginIsolated", "pathIsolated", "syncBurst", "settledBurst", "opaqueWriteBlocked"].map(key => [key, true]));
-  for (const key of ["topAncestors", "blankAncestors", "nestedAncestors", "srcdocAncestors", "crossOriginAncestors", "opaqueNestedAncestors", "borrowedAncestorMethods", "ancestorArgumentCoercion", "ancestorValidation", "ancestorReadonly", "otherStringListWorks"]) expected[key]=true;
+  for (const key of ["openedChildUrls", "borrowedChildUrls", "topAncestors", "blankAncestors", "nestedAncestors", "srcdocAncestors", "crossOriginAncestors", "opaqueNestedAncestors", "borrowedAncestorMethods", "ancestorArgumentCoercion", "ancestorValidation", "ancestorReadonly", "otherStringListWorks"]) expected[key]=true;
   Object.assign(expected, { opaqueRead: "SecurityError", opaqueWrite: "SecurityError" });
   assert.deepEqual(await run("/account/page"), expected, "native Chromium baseline");
   assert.deepEqual(await run("/proxy"), expected, "patched Scramjet runtime");
