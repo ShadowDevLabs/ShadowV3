@@ -3,10 +3,7 @@
 const maxShortcuts = 24;
 const shortcutsContainer = document.querySelector(".shortcuts");
 const addShortcutButton = document.querySelector(".shortcut.add");
-const modal = document.getElementById("modal");
-const editModal = document.getElementById("edit-shortcut-modal");
 const contextMenu = document.getElementById("shortcut-context-menu");
-const shortcutForm = document.getElementById("shortcut-form");
 const $ = (id) => document.getElementById(id);
 
 // Shadow's own destinations: a row of pills under the search box, apart from the speed dial.
@@ -186,32 +183,41 @@ async function loadShortcuts() {
   render();
 }
 
-// ---- add
+// ---- add / edit: the shell's dialog (covers the whole window), or ui.js's own when this page isn't framed
 
-addShortcutButton.addEventListener("click", (e) => {
+async function shortcutDialog(title, confirm, shortcut = {}) {
+  let ui = null;
+  try {
+    if (window.top !== window) ui = window.top.shadowUI;
+  } catch {}
+  if (!ui) {
+    if (!document.querySelector('link[href="/css/features.css"]')) {
+      document.head.insertAdjacentHTML("beforeend", '<link rel="stylesheet" href="/css/features.css" />');
+    }
+    ui = await import("/assets/js/ui.js");
+  }
+  const result = await ui.dialog({
+    title,
+    confirm,
+    fields: [
+      { name: "name", label: "Name", value: shortcut.name ?? "", placeholder: "Google" },
+      { name: "url", label: "URL", value: shortcut.url ?? "", placeholder: "google.com" },
+      { name: "icon", label: "Icon URL (optional)", value: shortcut.icon ?? "", placeholder: "Leave empty to use the site's icon" },
+    ],
+  });
+  const url = result?.url.trim();
+  if (!url) return null;
+  const icon = result.icon.trim();
+  return { name: result.name.trim() || url, url, ...(icon ? { icon } : {}) };
+}
+
+addShortcutButton.addEventListener("click", async (e) => {
   e.preventDefault();
-  modal.style.display = "block";
-  $("shortcut-name").focus();
-});
-document.querySelector(".close").addEventListener("click", () => (modal.style.display = "none"));
-
-function addShortcutClicked() {
-  const name = $("shortcut-name").value.trim();
-  const url = $("shortcut-url").value.trim();
-  const icon = $("shortcut-icon")?.value.trim();
-  if (!url || shortcuts.length >= maxShortcuts) return;
-  shortcuts.push({ name: name || url, url, ...(icon ? { icon } : {}) });
+  const shortcut = await shortcutDialog("Add shortcut", "Add");
+  if (!shortcut || shortcuts.length >= maxShortcuts) return;
+  shortcuts.push(shortcut);
   save();
   render();
-  modal.style.display = "none";
-  shortcutForm.reset();
-}
-$("add-shortcut").addEventListener("click", addShortcutClicked);
-shortcutForm.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") {
-    e.preventDefault();
-    addShortcutClicked();
-  }
 });
 
 // ---- context menu: open / edit / delete
@@ -235,45 +241,23 @@ $("newtab-context-menu-option")?.addEventListener("click", () => {
   } catch {}
 });
 
-$("edit-context-menu-option").addEventListener("click", () => {
-  const shortcut = shortcuts[selectedIndex];
-  if (!shortcut) return;
-  $("edit-shortcut-name").value = shortcut.name;
-  $("edit-shortcut-url").value = shortcut.url;
-  if ($("edit-shortcut-icon")) $("edit-shortcut-icon").value = shortcut.icon ?? "";
-  editModal.style.display = "block";
-  $("edit-shortcut-name").focus();
-});
-
-function edited() {
-  const shortcut = shortcuts[selectedIndex];
-  const url = $("edit-shortcut-url").value.trim();
-  if (!shortcut || !url) return;
-  const icon = $("edit-shortcut-icon")?.value.trim();
-  shortcuts[selectedIndex] = { name: $("edit-shortcut-name").value.trim() || url, url, ...(icon ? { icon } : {}) };
+$("edit-context-menu-option").addEventListener("click", async () => {
+  const index = selectedIndex;
+  const current = shortcuts[index];
+  if (!current) return;
+  const shortcut = await shortcutDialog("Edit shortcut", "Save", current);
+  // The list may have changed while the dialog was open (another tab, sync).
+  if (!shortcut || shortcuts[index] !== current) return;
+  shortcuts[index] = shortcut;
   save();
   render();
-  editModal.style.display = "none";
-}
-$("edit-shortcut").addEventListener("click", edited);
-$("edit-shortcut-form").addEventListener("keydown", (e) => {
-  if (e.key === "Enter") {
-    e.preventDefault();
-    edited();
-  }
 });
-$("closeedit").addEventListener("click", () => (editModal.style.display = "none"));
 
 $("delete-context-menu-option").addEventListener("click", () => {
   if (!shortcuts[selectedIndex]) return;
   shortcuts.splice(selectedIndex, 1);
   save();
   render();
-});
-
-window.addEventListener("click", (event) => {
-  if (event.target === modal) modal.style.display = "none";
-  if (event.target === editModal) editModal.style.display = "none";
 });
 
 // ---- search box

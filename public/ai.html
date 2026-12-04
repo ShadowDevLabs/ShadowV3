@@ -43,9 +43,10 @@
           <div class="model-pick">
             <!-- The source of truth for the chosen model; the button and list below draw it. -->
             <select id="model-selector" class="sr-only" tabindex="-1" aria-hidden="true">
-              <option value="qwen/qwen3.8-flash-next" data-vision data-logo="qwen" data-note="Fast · sees your screen" selected>Qwen 3.8 Flash</option>
-              <option value="moonshotai/kimi-k2.5" data-vision data-logo="kimi" data-note="Smarter · sees your screen">Kimi K2.5</option>
-              <option value="deepseek/deepseek-v4-flash-0731" data-logo="deepseek" data-note="Quickest · text only">DeepSeek V4 Flash</option>
+              <option value="deepseek/deepseek-v4.1-flash-1017" data-logo="deepseek" data-note="Smart · text only" selected>DeepSeek V4.1 Flash</option>
+              <option value="zhipu/glm-5.3-flash" data-vision data-logo="glm" data-note="Fast · sees your screen">GLM 5.3 Flash</option>
+              <option value="qwen/qwen3.8-27b" data-logo="qwen" data-note="Cheapest · text only">Qwen 3.8 27B</option>
+              <option value="moonshotai/kimi-k2.7-code" data-logo="kimi" data-note="Coding · text only">Kimi K2.7 Code</option>
             </select>
             <button id="model-btn" class="model-btn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="model-list" title="Model"></button>
             <ul id="model-list" class="model-list" role="listbox" aria-label="Model" tabindex="-1" hidden></ul>

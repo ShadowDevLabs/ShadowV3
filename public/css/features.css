@@ -483,8 +483,7 @@ body.immersive #bookmarks-container {
   height: 44px;
   margin-bottom: 2px;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 7%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   animation: shadow-icon-in 420ms var(--ease-spring) 60ms both;
 }
 
@@ -493,8 +492,7 @@ body.immersive #bookmarks-container {
 }
 
 .shadow-dialog.danger .shadow-dialog-icon {
-  background: color-mix(in srgb, var(--hover-danger) 16%, transparent);
-  box-shadow: 0 0 0 6px color-mix(in srgb, var(--hover-danger) 7%, transparent);
+  background: color-mix(in srgb, var(--hover-danger) 12%, transparent);
 }
 
 .shadow-dialog.danger .shadow-dialog-icon svg {
@@ -599,7 +597,6 @@ body.immersive #bookmarks-container {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
-  box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
 .shadow-dialog-buttons button.primary:hover {
@@ -611,7 +608,6 @@ body.immersive #bookmarks-container {
   background: color-mix(in srgb, var(--hover-danger) 78%, #3a0008);
   border-color: color-mix(in srgb, var(--hover-danger) 78%, #3a0008);
   color: #fff;
-  box-shadow: 0 6px 18px color-mix(in srgb, var(--hover-danger) 35%, transparent);
 }
 
 .shadow-dialog-buttons button.danger:hover {

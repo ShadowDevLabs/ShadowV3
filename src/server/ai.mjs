@@ -9,11 +9,12 @@ const IMAGE_URL = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
  * AI provider, else null. Images must be inline: a remote URL would have the provider fetch anything
  * for whoever calls us. Rebuilding drops any extra fields a script adds (tool calls, cache hints...). */
 // What the AI page offers. Anything else would let a script pick a pricier model on our keys.
-// `vision`: takes screenshots. Checked against WaveAI: DeepSeek V4 Flash refuses images.
+// `vision`: takes screenshots. Checked against WaveAI: Qwen 3.8 27B refuses images.
 export const AI_MODELS = {
-  "qwen/qwen3.8-flash-next": { vision: true },
-  "moonshotai/kimi-k2.5": { vision: true },
-  "deepseek/deepseek-v4-flash-0731": { vision: false },
+  "zhipu/glm-5.3-flash": { vision: true },
+  "qwen/qwen3.8-27b": { vision: false }, // WaveAI refuses its images
+  "deepseek/deepseek-v4.1-flash-1017": { vision: false },
+  "moonshotai/kimi-k2.7-code": { vision: false },
 };
 
 /** Whether any message carries a screenshot. */
@@ -91,6 +92,7 @@ export function aiLimiter({ perMinute, perDay, elevated = {}, globalPerDay, perC
       if (!bump(minute, client, 60_000, perMinute)) return "Too many AI requests; wait a minute.";
       if (!bump(day, client, 86_400_000, perDay)) return "Daily AI limit reached; try again tomorrow.";
       const left = perDay - day.get(client)[1];
+      const dayStart = day.get(client)[0], globalStart = global[0];
       prune(minute, 60_000);
       prune(day, 86_400_000);
       global[1]++;
@@ -105,6 +107,12 @@ export function aiLimiter({ perMinute, perDay, elevated = {}, globalPerDay, perC
         n ? inFlight.set(client, n) : inFlight.delete(client);
       };
       release.left = left; // messages this client has left today
+      // Gives back the day's message (not the per-minute one) when no answer came.
+      release.refund = () => {
+        const e = day.get(client);
+        if (e && e[0] === dayStart && e[1] > 0) e[1]--;
+        if (global[0] === globalStart && global[1] > 0) global[1]--;
+      };
       return release;
     },
   };

@@ -76,7 +76,18 @@ test("drops a key after 3 refusals in a row, not for 429s", () => {
 });
 
 test("only vision models take screenshots", () => {
-  assert.equal(AI_MODELS["deepseek/deepseek-v4-flash-0731"].vision, false);
+  assert.equal(AI_MODELS["deepseek/deepseek-v4.1-flash-1017"].vision, false);
   assert.equal(hasImages(checkAiMessages([{ role: "user", content: [shot] }])), true);
   assert.equal(hasImages(checkAiMessages([{ role: "user", content: "hi" }])), false);
+});
+
+test("a refunded request gives back the day's message, not the minute's", () => {
+  let t = 0;
+  const l = aiLimiter({ perMinute: 5, perDay: 2, globalPerDay: 100, perClientInFlight: 5, globalInFlight: 10, now: () => t });
+  const r = l.take("a");
+  r.refund();
+  r();
+  l.take("a")();
+  assert.equal(l.take("a").left, 0); // the refunded one didn't count
+  assert.match(l.take("a"), /Daily/);
 });
