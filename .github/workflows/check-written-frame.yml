@@ -12,13 +12,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Unpack the two vendored browser runtimes
-        run: |
-          for package in scramjet scramjet-controller; do
-            dir="node_modules/@mercuryworkshop/$package"
-            mkdir -p "$dir"
-            tar -xzf vendor/scramjet/mercuryworkshop-"$package"-[0-9]*.tgz -C "$dir" --strip-components=1
-          done
+      - name: Install Shadow's runtime dependencies
+        run: npm ci --ignore-scripts --omit=optional --no-audit --no-fund
       - name: Record the unpatched browser baseline
         run: |
           cp src/server/runtime-patches.mjs "$RUNNER_TEMP/runtime-patches.mjs"
