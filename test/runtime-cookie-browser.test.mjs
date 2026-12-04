@@ -1,6 +1,8 @@
 // Real-browser regression test. Run with SHADOW_TEST_CHROMIUM=/path/to/chromium npm test.
 // The transport serves only synthetic documents; no Roblox accounts or services are used.
 import test from "node:test";
+import express from "express";
+import { subresourceFallback } from "../src/server/subresource-fallback.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFileSync, mkdtempSync, rmSync } from "node:fs";
@@ -74,7 +76,6 @@ function documents(origin, otherOrigin) {
       Document.prototype.write.call(resourceDoc,'<scr'+'ipt src="frame-resource.js"></scr'+'ipt>');
       resourceDoc.close();
       await loaded;
-      console.log('FRAME_DEBUG '+JSON.stringify({url:resourceDoc.URL,href:resourceFrame.contentWindow.location.href,base:resourceDoc.baseURI,controller:!!resourceFrame.contentWindow.navigator.serviceWorker?.controller,html:resourceDoc.documentElement.outerHTML,timing:resourceFrame.contentWindow.performance.getEntriesByType('resource').map(r=>r.name)}));
       result.writtenScriptLoaded=resourceDoc.documentElement.getAttribute('data-frame-resource')==='loaded';
       history.replaceState(null,'','/account/page');
       resourceFrame.remove();
@@ -188,7 +189,7 @@ function connectChrome(executablePath, profile) {
   };
 }
 
-test("cookies and ancestor origins match Chromium across frames and sandboxes", { skip: !process.env.SHADOW_TEST_CHROMIUM, timeout: 30000 }, async t => {
+test("written documents, cookies and ancestor origins match Chromium across frames and sandboxes", { skip: !process.env.SHADOW_TEST_CHROMIUM, timeout: 30000 }, async t => {
   const profile = mkdtempSync(join(tmpdir(), "shadow-cookie-test-"));
   const chrome = connectChrome(process.env.SHADOW_TEST_CHROMIUM, profile);
   t.after(async () => {
@@ -198,20 +199,25 @@ test("cookies and ancestor origins match Chromium across frames and sandboxes", 
     }
     rmSync(profile, { recursive: true, force: true });
   });
-  const server = createServer((request, response) => {
-    const path = request.url.split("?")[0];if(path.includes('frame-resource'))console.log('SERVERGET '+path);
+  const app = express();
+  // Chromium sends written blank-frame subresources directly to the HTTP server.
+  // A zero XOR key matches the controller's default percent codec for the fixture URLs.
+  app.use(subresourceFallback({ configFor: () => ({ prefix: "/~/sj/", codecKey: "0000" }), allowPrivate: true }));
+  const server = createServer(app);
+  app.use((request, response) => {
+    const path = request.url.split("?")[0];
     const nativeOrigin = `http://127.0.0.1:${server.address().port}`;
     try {
       if (path === "/proxy") {
-        const payloads = documents("https://fixture.test", "https://other.test");
+        const payloads = documents(nativeOrigin, "https://other.test");
         response.setHeader("content-type", "text/html");
         return response.end(`<iframe id="guest"></iframe><script src="/scramjet/scramjet.js"></script><script src="/controller/controller.api.js"></script><script>
           (async()=>{
             await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;
             if(!navigator.serviceWorker.controller)await new Promise(r=>navigator.serviceWorker.addEventListener('controllerchange',r,{once:true}));
             const payloads=${scriptJSON(payloads)};
-            const transport={init:async()=>{},request:async url=>{console.log('FRAME_FETCH '+url.href);const r=payloads[url.pathname];if(!r)return {status:404,statusText:'Not Found',headers:[],body:null};return {status:200,statusText:'OK',headers:[['content-type',r.type||'text/html'],...(r.headers||[])],body:new Blob([r.body]).stream()}},connect:()=>{throw Error('Unexpected WebSocket')}};
-            const controller=new $scramjetController.Controller({serviceworker:navigator.serviceWorker.controller,transport});await controller.wait();controller.createFrame(document.getElementById('guest')).go('https://fixture.test/account/page');
+            const transport={init:async()=>{},request:async url=>{const r=payloads[url.pathname];if(!r)return {status:404,statusText:'Not Found',headers:[],body:null};return {status:200,statusText:'OK',headers:[['content-type',r.type||'text/html'],...(r.headers||[])],body:new Blob([r.body]).stream()}},connect:()=>{throw Error('Unexpected WebSocket')}};
+            const controller=new $scramjetController.Controller({serviceworker:navigator.serviceWorker.controller,transport});await controller.wait();controller.createFrame(document.getElementById('guest')).go(${scriptJSON(nativeOrigin + "/account/page")});
           })().catch(e=>console.log('COOKIE_ERROR '+e.stack));
         </script>`);
       }
@@ -238,25 +244,21 @@ test("cookies and ancestor origins match Chromium across frames and sandboxes", 
     const { browserContextId } = await chrome.send("Target.createBrowserContext");
     const { targetId } = await chrome.send("Target.createTarget", { url: "about:blank", browserContextId });
     const { sessionId } = await chrome.send("Target.attachToTarget", { targetId, flatten: true });
-    await chrome.send("Runtime.enable", {}, sessionId);await chrome.send("Network.enable", {}, sessionId);await chrome.send("Log.enable",{},sessionId);
+    await chrome.send("Runtime.enable", {}, sessionId);
     let listener, timer;
     const result = new Promise((resolve, reject) => {
       timer = setTimeout(() => reject(new Error(`No cookie result for ${path}`)), 12000);
       listener = message => {
-        if(message.sessionId!==sessionId)return;
-        if (message.method==='Runtime.exceptionThrown'||message.method==='Log.entryAdded'||message.method==='Network.loadingFailed')console.log('DIAG '+JSON.stringify(message.params).slice(0,900));
-        if(message.method==='Network.responseReceived' && message.params.type==='Script')console.log('RESPONSE '+JSON.stringify([message.params.response.url,message.params.response.status,message.params.response.mimeType,message.params.response.fromServiceWorker,message.params.response.headers]));
-        if(message.method!=='Runtime.consoleAPICalled')return;
-        if(['error','warn','warning'].includes(message.params.type))console.log('DIAG '+JSON.stringify(message.params.args).slice(0,1200));
+        if (message.sessionId !== sessionId || message.method !== "Runtime.consoleAPICalled") return;
         const text = message.params.args[0]?.value;
-        if (typeof text==='string' && /^FRAME_/.test(text)) console.log(text.slice(0,5500));
         if (text?.startsWith("COOKIE_RESULT ")) resolve(JSON.parse(text.slice(14)));
         else if (text?.startsWith("COOKIE_ERROR ")) reject(new Error(text));
       };
       chrome.listeners.add(listener);
     });
     try {
-      await chrome.send("Page.navigate", { url: `http://127.0.0.1:${server.address().port}${path}` }, sessionId);
+      const host = path === "/proxy" ? "localhost" : "127.0.0.1";
+      await chrome.send("Page.navigate", { url: `http://${host}:${server.address().port}${path}` }, sessionId);
       return await result;
     } finally {
       clearTimeout(timer);chrome.listeners.delete(listener);
