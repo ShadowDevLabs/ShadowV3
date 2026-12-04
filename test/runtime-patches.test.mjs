@@ -88,3 +88,26 @@ test("proxied localStorage keeps Storage.prototype methods added later and scope
   assert.equal(proxy.theme, undefined);
   assert.deepEqual(Object.keys(proxy), ["a", "b"]);
 });
+
+test("borrowed document.write creates and reuses a writer for its target document", () => {
+  const text = patchRuntime("/scramjet/scramjet.js", readFileSync(scramjet, "utf8"));
+  const start = text.indexOf("function W(t){let r=e.box.writeRewriters.get(t);");
+  const end = text.indexOf('r=(0,l.Arguments)("optional USVString"', start);
+  assert.ok(start !== -1 && end > start, "document writer not found in scramjet.js");
+  class Writer {
+    constructor(context, meta, options) { Object.assign(this, { context, meta, options }); }
+  }
+  const target = {};
+  const child = { context: {}, meta: {}, url: { href: "https://example.com/child/" } };
+  const parent = {
+    context: {}, meta: {}, url: { href: "https://example.com/parent/" },
+    box: { documents: new Map([[target, child]]), writeRewriters: new WeakMap() },
+  };
+  const getWriter = new Function("e", "n", text.slice(start, end) + ";return W;")(parent, { Kq: Writer });
+  const writer = getWriter(target);
+  assert.equal(writer.context, child.context);
+  assert.equal(writer.meta, child.meta);
+  assert.equal(writer.options.source, child.url.href);
+  assert.equal(getWriter(target), writer);
+  assert.equal(getWriter({}).meta, parent.meta);
+});
