@@ -32,6 +32,9 @@ bindSwitch($("forceDarkSwitch"), "force-dark");
 bindSwitch($("downloadsAutosaveSwitch"), "downloads-autosave", { fallback: true });
 bindSwitch($("maskTextSwitch"), "mask-text", { fallback: true });
 bindSwitch($("webRtcGuardSwitch"), "webrtc-guard", { fallback: true });
+// Site data sync (sync-sitedata.js): per device, on unless switched off.
+for (const [id, section] of [["syncSiteCookiesSwitch", "cookies"], ["syncSiteLocalSwitch", "local"], ["syncSiteSessionSwitch", "session"], ["syncSiteFilesSwitch", "files"]])
+  bindSwitch($(id), `sync-site-${section}`, { fallback: true });
 /*
 bindDesktopJoin($("robloxDesktopJoinSwitch"), settings, (() => {
   try {
@@ -126,6 +129,8 @@ function renderSync() {
   const when = sync.lastSync ? `Last synced ${new Date(sync.lastSync).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.` : "Syncing…";
   syncStatus.textContent = sync.lastError
     ? `Sync problem: ${sync.lastError}`
+    : sync.siteNote
+      ? `${sync.siteNote} ${when}`
     : account
       ? `Syncing settings, bookmarks, shortcuts and AI chats with your Shadow account. ${when}`
       : when;

@@ -21,11 +21,19 @@ function hostMatches(rule, host) {
   return host === rule || host.endsWith("." + rule);
 }
 
-// Script patches: { match, run(win, url), note }. `all: true` runs everywhere. Empty for now.
+// Script patches: { match, run(win, url), note }. `all: true` runs everywhere.
 //
 //   { match: "docs.google.com", note: "why",
 //     run(win) { const el = win.document.querySelector("…"); if (el) el.remove(); } },
-const JS_PATCHES = [];
+const JS_PATCHES = [
+  {
+    match: "search.brave.com",
+    note: "Scramjet removes the Navigation API (it sees real URLs). Brave Search's results page calls navigation.addEventListener() unchecked and shows its 500 page. Brave only uses it to speed up some link clicks: give it one that never fires, and the links open normally.",
+    run(win) {
+      if (!("navigation" in win)) Object.defineProperty(win, "navigation", { value: new win.EventTarget(), configurable: true, writable: true });
+    },
+  },
+];
 
 let cssPatchesPromise = null;
 function loadCssPatches() {

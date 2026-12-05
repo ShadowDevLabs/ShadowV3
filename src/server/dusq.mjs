@@ -3,6 +3,7 @@
 import express from "express";
 import { existsSync, readFileSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
+import { rateLimit } from "./ratelimit.js";
 
 const USE = new Set(["yes", "maybe", "no"]);
 const PRICES = new Set(["free", "2", "5", "10", "15+"]);
@@ -96,7 +97,8 @@ export function dusqRouter({ file, survey, adminKey = process.env.SHADOW_DUSQ_KE
     res.status(204).end();
   });
 
-  router.get("/admin", async (req, res) => {
+  // Limited so the key can't be guessed by brute force.
+  router.get("/admin", rateLimit(20, "Too many attempts; try again in a minute."), async (req, res) => {
     const ok = sameKey(req.query.key || req.get("x-dusq-key"), adminKey) || (await Promise.resolve().then(() => isAdmin(req)).catch(() => false));
     res.set("Cache-Control", "no-store");
     if (!ok) return res.status(403).type("text").send("Sign in as a Shadow administrator on this site, or add ?key=SHADOW_DUSQ_KEY.");

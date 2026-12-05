@@ -12,9 +12,14 @@
 // (/v1/api/account/sync-code), so every mirror and device signed in to it syncs automatically. Shadow
 // keeps that code with the account, so this mode is encrypted at rest but not end-to-end, and it
 // leaves out the open-tabs list. A hand-typed code stays end-to-end and takes precedence.
+//
+// Proxied sites' data (cookies, localStorage, sessionStorage, OPFS files) goes in a second record,
+// under its own id, token and key derived from the same code (sync-sitedata.js), gzipped and then
+// encrypted the same way. Each part can be switched off per device in Settings → Sync.
 import { SettingsManager } from "/assets/js/settings_manager.js";
 import { toast } from "/assets/js/ui.js";
 import { fitChats, mergeChats } from "/assets/js/sync-merge.js";
+import { SECTIONS, sectionSetting, collect, apply, planSync, unchangedSince } from "/assets/js/sync-sitedata.js";
 
 const API = "/v1/api/sync/";
 const settings = new SettingsManager();
@@ -35,6 +40,8 @@ const VALUE_LIMITS = { "ai-chats": 560 * 1024, bookmarks: 96 * 1024 };
 const PUSH_DELAY = 4000;
 const TAB_PUSH_INTERVAL = 5 * 60 * 1000;
 const PULL_INTERVAL = 5 * 60 * 1000;
+// The site data record's encrypted size, under the server's 1 MiB per record (SYNC_MAX_BYTES).
+const SITE_MAX_BYTES = 1_000_000;
 const ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"; // no 0/O/1/I/L/U look-alikes
 
 const hex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -53,10 +60,10 @@ export function generateCode() {
 
 export const normalizeCode = (code) => String(code ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
-async function deriveKeys(code) {
+async function deriveKeys(code, salt = "shadow-sync-v1") {
   const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(normalizeCode(code)), "PBKDF2", false, ["deriveBits"]);
   const bits = new Uint8Array(
-    await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: new TextEncoder().encode("shadow-sync-v1"), iterations: 250_000 }, material, 512),
+    await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: new TextEncoder().encode(salt), iterations: 250_000 }, material, 512),
   );
   return {
     id: hex(bits.subarray(0, 16)),
@@ -65,18 +72,24 @@ async function deriveKeys(code) {
   };
 }
 
-async function encrypt(key, value) {
+const gzip = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+
+/** `value` as base64(iv + AES-GCM ciphertext) of its JSON, gzipped first when `compress`. */
+async function encrypt(key, value, compress = false) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const body = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(value))));
+  let plain = new TextEncoder().encode(JSON.stringify(value));
+  if (compress) plain = await gzip(plain, new CompressionStream("gzip"));
+  const body = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plain));
   const out = new Uint8Array(iv.length + body.length);
   out.set(iv);
   out.set(body, iv.length);
   return b64(out);
 }
 
-async function decrypt(key, text) {
+async function decrypt(key, text, compressed = false) {
   const bytes = unb64(text);
-  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.subarray(0, 12) }, key, bytes.subarray(12));
+  let plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.subarray(0, 12) }, key, bytes.subarray(12)));
+  if (compressed) plain = await gzip(plain, new DecompressionStream("gzip"));
   return JSON.parse(new TextDecoder().decode(plain));
 }
 
@@ -116,7 +129,8 @@ class ShadowSync {
     } catch {}
     window.addEventListener("online", () => this.enabled && this.sync().catch(() => {}));
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) return;
+      // Leaving: send what sites stored here (a sign-in, say) before the user picks up another device.
+      if (document.hidden) return void (this.enabled && navigator.onLine && Date.now() - this.lastSync > 30_000 && this.sync().catch(() => {}));
       if (this.mode !== "code") this.checkAccount().catch(() => {});
       else if (Date.now() - this.lastSync > PULL_INTERVAL) this.sync().catch(() => {});
     });
@@ -225,8 +239,10 @@ class ShadowSync {
   /** Stop syncing on this device. `wipe` also deletes the server copy for every device. */
   async disconnect({ wipe = false } = {}) {
     if (wipe && this.keys) {
-      const res = await this.request(this.keys, "DELETE");
-      if (!res.ok && res.status !== 404) throw new Error(`Couldn't delete the synced data (${res.status}).`);
+      for (const keys of [this.keys, await this.siteKeysFor()]) {
+        const res = await this.request(keys, "DELETE");
+        if (!res.ok && res.status !== 404) throw new Error(`Couldn't delete the synced data (${res.status}).`);
+      }
     }
     this.keys = null;
     this.code = "";
@@ -235,7 +251,7 @@ class ShadowSync {
     this.devices = {};
     this.dirty.clear();
     clearTimeout(this.pushTimer);
-    await Promise.all(["sync-code", "sync-version", "sync-dirty", "sync-last", "sync-account"].map((key) => settings.remove(key)));
+    await Promise.all(["sync-code", "sync-version", "sync-dirty", "sync-last", "sync-account", "sync-site-base"].map((key) => settings.remove(key)));
     this.emit();
     this.checkAccount().catch(() => {}); // falls back to account sync when signed in
   }
@@ -252,11 +268,16 @@ class ShadowSync {
 
   // ---------------------------------------------------------------- transport
 
-  request(keys, method, body) {
+  /** `version`: for a GET, the one this device has; the server answers 304 if it's still current. */
+  request(keys, method, body, version) {
     return fetch(API + keys.id, {
       method,
       cache: "no-store",
-      headers: { authorization: `Bearer ${keys.token}`, ...(body ? { "content-type": "application/json" } : {}) },
+      headers: {
+        authorization: `Bearer ${keys.token}`,
+        ...(body ? { "content-type": "application/json" } : {}),
+        ...(version ? { "if-none-match": `"${version}"` } : {}),
+      },
       body: body ? JSON.stringify(body) : undefined,
     });
   }
@@ -273,8 +294,10 @@ class ShadowSync {
   async syncNow({ tabs = false } = {}) {
     if (!this.keys) return;
     try {
-      const res = await this.request(this.keys, "GET");
-      if (res.ok) {
+      const res = await this.request(this.keys, "GET", undefined, this.version);
+      if (res.status === 304) {
+        // Nothing new on the server.
+      } else if (res.ok) {
         const record = await res.json();
         if (record.version !== this.version) await this.applyRemote(await decrypt(this.keys.key, record.data), record.version);
       } else if (res.status === 404) {
@@ -288,6 +311,7 @@ class ShadowSync {
       const mine = this.devices[this.deviceId];
       const tabsStale = !mine || Date.now() - (mine.at ?? 0) > TAB_PUSH_INTERVAL - 5000;
       if (this.dirty.size || this.version === 0 || (tabs && tabsStale) || !mine) await this.push();
+      await this.syncSiteData();
       this.lastError = "";
       this.lastSync = Date.now();
       settings.set("sync-last", this.lastSync);
@@ -399,6 +423,68 @@ class ShadowSync {
     this.version = (await res.json()).version;
     for (const key of pushed) this.dirty.delete(key);
     await Promise.all([settings.set("sync-version", this.version), settings.set("sync-dirty", [...this.dirty])]);
+  }
+
+  // ---------------------------------------------------------------- site data
+
+  /** The site data record's id, token and key: derived from the code, apart from the settings record's. */
+  async siteKeysFor() {
+    if (this.siteKeys?.code !== this.code) this.siteKeys = { code: this.code, ...(await deriveKeys(this.code, "shadow-sync-site-v1")) };
+    return this.siteKeys;
+  }
+
+  /** Merge proxied sites' cookies, storage and files with the account's copy (sync-sitedata.js). */
+  async syncSiteData(retry = true) {
+    const flags = await Promise.all(SECTIONS.map((section) => settings.get(sectionSetting(section))));
+    const enabled = Object.fromEntries(SECTIONS.map((section, i) => [section, flags[i] !== false]));
+    // Cookies go through the proxy's controller: until it has started, they wait (left as they are).
+    const controller = window.tabs?.controller;
+    if (!controller) enabled.cookies = false;
+    if (!Object.values(enabled).some(Boolean)) return;
+    const keys = await this.siteKeysFor();
+
+    // What this device last synced, for this account only.
+    const saved = await settings.get("sync-site-base");
+    const known = saved?.id === keys.id ? saved : null;
+    const local = await collect(enabled, controller);
+    let res = await this.request(keys, "GET", undefined, known?.version);
+    if (res.status === 304) {
+      // The server has what this device last synced: done, unless something changed here.
+      if (unchangedSince(known.sections, local)) return;
+      res = await this.request(keys, "GET");
+    }
+    if (!res.ok && res.status !== 404) throw new Error((await res.json().catch(() => ({}))).error ?? `Sync server error (${res.status}).`);
+    const stored = res.ok ? await res.json() : null;
+    const remote = stored ? await decrypt(keys.key, stored.data, true) : {};
+    // No record on the server (new, or wiped from another device) starts over from this device's
+    // data instead of reading as "everything was deleted".
+    const base = stored && known ? known.sections : {};
+
+    const plan = planSync({ base, local, remote, enabled });
+    for (const section of plan.applyHere) await apply(section, local[section], plan.record[section], controller);
+
+    this.siteNote = "";
+    let version = stored?.version;
+    if (plan.push || !stored) {
+      // Too big for one record: leave the largest kinds as the server has them until they fit.
+      let record = plan.record;
+      let data = await encrypt(keys.key, record, true);
+      for (const section of ["files", "session", "local", "cookies"]) {
+        if (data.length <= SITE_MAX_BYTES) break;
+        record = { ...record, [section]: remote[section] };
+        if (!record[section]) delete record[section];
+        plan.base[section] = base[section];
+        if (!plan.base[section]) delete plan.base[section];
+        this.siteNote = "Some site data is too large to sync.";
+        data = await encrypt(keys.key, record, true);
+      }
+      if (data.length > SITE_MAX_BYTES) throw new Error("Site data is too large to sync.");
+      const put = await this.request(keys, "PUT", { data, baseVersion: stored?.version ?? 0 });
+      if (put.status === 409 && retry) return this.syncSiteData(false); // another device wrote first: merge again
+      if (!put.ok) throw new Error((await put.json().catch(() => ({}))).error ?? `Sync server error (${put.status}).`);
+      ({ version } = await put.json());
+    }
+    await settings.set("sync-site-base", { id: keys.id, version, sections: plan.base });
   }
 
   // ---------------------------------------------------------------- other devices

@@ -882,6 +882,8 @@ input[type="color"]::-moz-color-swatch {
 
 .menu-item[hidden],
 .account-chip[hidden],
-.settings-section[hidden] {
+.settings-section[hidden],
+.icon-button[hidden],
+.input-field[hidden] {
   display: none !important;
 }
