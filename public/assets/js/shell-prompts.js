@@ -371,7 +371,7 @@ export async function showDusq() {
             a.other = other.value;
             sync();
           };
-          other.onkeydown = (e) => e.key === "Enter" && step(2);
+          other.onkeydown = (e) => void (e.key === "Enter" && step(2)); // returning false would cancel every keystroke
           const grid = chips(GAMES, a.games, {
             onChange: (v) => {
               sync();
@@ -405,7 +405,7 @@ export async function showDusq() {
             a.contact = input.value.trim();
             finishSurvey();
           };
-          input.onkeydown = (e) => e.key === "Enter" && finish();
+          input.onkeydown = (e) => void (e.key === "Enter" && finish());
           input.oninput = () => relabel(input.value.trim() ? "Finish" : "Skip");
           show(h("div", {}, h("h2", {}, "Want early access?"), h("p", {}, "Leave your email or Discord and we'll reach out when it's ready. Totally optional."), input), {
             direction,

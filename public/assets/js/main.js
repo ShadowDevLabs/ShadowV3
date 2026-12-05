@@ -15,14 +15,17 @@ const builtinShortcuts = [
   { name: "Roblox", url: "shadow://roblox", icon: "/v1/api/favicon?host=roblox.com&sz=64", soon: true },
 ];
 const builtinUrls = new Set(builtinShortcuts.map((s) => s.url));
-// One row out of the box (five sites and the Add button).
+// Out of the box: these sites and the Add button.
 const defaultShortcuts = [
   { name: "Google", url: "https://www.google.com" },
   { name: "TikTok", url: "https://www.tiktok.com" },
   { name: "Discord", url: "https://discord.com/app" },
   { name: "Spotify", url: "https://open.spotify.com" },
   { name: "Invidious", url: "https://invidious.tiekoetter.com" },
+  { name: "Cinejoy", url: "https://cinejoy.pk/" },
 ];
+// Defaults added after launch: each goes onto existing speed dials once ("shortcuts-added" lists them).
+const addedDefaults = ["https://cinejoy.pk/"];
 // The previous default speed dial: anyone who still has exactly it gets the shorter one.
 const previousDefaults = ["https://www.google.com", "https://www.tiktok.com", "https://discord.com/app", "https://open.spotify.com", "https://animetsu.site", "https://www.instagram.com", "https://invidious.tiekoetter.com"];
 // The previous defaults stopped working; anyone who still has exactly those gets the new set.
@@ -179,6 +182,17 @@ async function loadShortcuts() {
     shortcuts = defaultShortcuts.map((s) => ({ ...s }));
     await save();
     await settings.set("shortcuts-builtins-v2", true);
+  }
+  const added = (await settings.get("shortcuts-added")) ?? [];
+  const fresh = addedDefaults.filter((url) => !added.includes(url));
+  if (fresh.length) {
+    for (const url of fresh) {
+      const host = new URL(url).hostname;
+      if (shortcuts.length < maxShortcuts && !shortcuts.some((s) => String(s.url).includes(host)))
+        shortcuts.push({ ...defaultShortcuts.find((s) => s.url === url) });
+    }
+    await save();
+    await settings.set("shortcuts-added", [...added, ...fresh]);
   }
   render();
 }

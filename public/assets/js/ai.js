@@ -743,7 +743,20 @@ function buildAssistantMarkup(doc) {
   font.href = "https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap";
   const style = doc.createElement("style");
   style.textContent = PIP_CSS;
-  doc.head.append(font, style);
+  // The font cipher stores this page's text as Coptic letters that only its own fonts draw as real
+  // text (src/server/fontcipher.mjs). The popup is a new document: give it those fonts too.
+  const faces = doc.createElement("style");
+  faces.textContent = [...document.styleSheets]
+    .flatMap((sheet) => {
+      try {
+        return [...sheet.cssRules].filter((rule) => rule instanceof CSSFontFaceRule);
+      } catch {
+        return []; // a cross-origin sheet (Google Fonts) can't be read; the popup links that itself
+      }
+    })
+    .map((rule) => rule.cssText.replace(/url\("([^"]+)"\)/g, (m, url) => `url("${new URL(url, rule.parentStyleSheet.href ?? document.baseURI)}")`))
+    .join("\n");
+  doc.head.append(font, style, faces);
   doc.body.innerHTML = `
     <div class="pip">
       <header id="sa-header">

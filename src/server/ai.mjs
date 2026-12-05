@@ -1,4 +1,4 @@
-import { isIPv6 } from "node:net";
+import { clientKey } from "./ratelimit.js";
 
 const AI_ROLES = new Set(["user", "assistant"]); // no client system prompts: the server's is fixed
 const AI_MAX_TEXT = 40_000; // characters across all messages (~10k tokens)
@@ -46,14 +46,7 @@ export function checkAiMessages(messages) {
 /** Who a request counts against: the signed-in account, else the IP. An IPv6 client usually owns a
  * whole /64, so it counts as one: otherwise every request could come from a fresh address. */
 export function aiClient(ip, userId) {
-  if (userId) return "u:" + userId;
-  ip = String(ip ?? "").replace(/^::ffff:/, "");
-  return isIPv6(ip) ? "6:" + expandV6(ip).slice(0, 4).join(":") : "4:" + ip;
-}
-function expandV6(ip) {
-  const [head, tail = ""] = ip.split("%")[0].split("::");
-  const a = head ? head.split(":") : [], b = tail ? tail.split(":") : [];
-  return ip.includes("::") ? [...a, ...Array(8 - a.length - b.length).fill("0"), ...b] : a;
+  return userId ? "u:" + userId : clientKey(ip);
 }
 
 /** Per-client and server-wide limits on AI requests. `take(client, elevated)` reserves one request

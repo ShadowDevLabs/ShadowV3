@@ -80,6 +80,13 @@ export const PATCHES = {
     // The Storage proxy only passes through names Storage.prototype had when Scramjet started, so
     // methods sites add later (Momentum's getObject) read as missing items (undefined). Prototype wins now.
     ["C={get(e,t){if(S(t))return(0,i.rF)(e,t);", "C={get(e,t){if(S(t)||t in Object.getPrototypeOf(e))return(0,i.rF)(e,t);"],
+    // The browser adds Accept-Language after a service worker, so requests went out without one and
+    // sites picked a language from the server's IP (Google in Chinese). Send Chrome's form of the
+    // browser's languages: "en-US,en;q=0.9".
+    [
+      "toRawHeaders(){let e=",
+      'toRawHeaders(){"accept-language"in this.headers||(this.headers["accept-language"]=(navigator.languages?.length?navigator.languages:["en-US"]).map((l,i)=>i?`${l};q=${Math.max(.1,1-i/10).toFixed(1)}`:l).join(","));let e=',
+    ],
   ],
 };
 

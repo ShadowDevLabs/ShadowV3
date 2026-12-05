@@ -16,7 +16,7 @@ import { users, port, brokenSites } from "./config.js";
 import { build, isBuilt } from "./scripts/build.mjs";
 import { domainMatcher, installObfuscation } from "./src/server/obfuscation.mjs";
 import { syncRouter } from "./src/server/sync.js";
-import { rateLimit } from "./src/server/ratelimit.js";
+import { clientKey, rateLimit } from "./src/server/ratelimit.js";
 import { loadSignupGuard } from "./src/server/accounts/signup-guard.mjs";
 import { dusqRouter } from "./src/server/dusq.mjs";
 import { faviconRoute } from "./src/server/favicons.mjs";
@@ -371,7 +371,8 @@ const SUGGEST_SOURCES = {
     pick: (body) => body?.[1] ?? [],
   },
 };
-app.get("/v1/api/search-suggestions", async (req, res) => {
+// Each new query costs an upstream request from this server's address: limited per client.
+app.get("/v1/api/search-suggestions", rateLimit(300), async (req, res) => {
   const engine = String(req.headers.engine ?? "google");
   const source = SUGGEST_SOURCES[engine];
   if (!source) return res.status(400).send("How?");
@@ -400,7 +401,7 @@ app.get("/v1/api/search-suggestions", async (req, res) => {
 
 // Fetches an extension package from the Chrome Web Store (no CORS headers, so the browser can't).
 const CRX_MAX_BYTES = 64 * 1024 * 1024;
-app.get("/v1/api/crx/:id", async (req, res) => {
+app.get("/v1/api/crx/:id", rateLimit(20), async (req, res) => {
   const id = req.params.id;
   if (!/^[a-p]{32}$/.test(id)) {
     return res.status(400).json({ error: "Not a Chrome Web Store extension ID" });
@@ -446,7 +447,7 @@ app.get("/v1/api/crx/:id", async (req, res) => {
 // Live Web Store metadata (name, icon, description), scraped from the public page and cached.
 const EXT_META_TTL = 6 * 60 * 60 * 1000; // 6h
 const extMetaCache = ttlCache(EXT_META_TTL, 5000); // id -> data
-app.get("/v1/api/ext-meta/:id", async (req, res) => {
+app.get("/v1/api/ext-meta/:id", rateLimit(120), async (req, res) => {
   const id = req.params.id;
   if (!/^[a-p]{32}$/.test(id)) return res.status(400).json({ error: "Bad extension ID" });
 
@@ -673,6 +674,9 @@ app.use((req, res) => {
 
 // Block port 25 so the server's IP doesn't get blacklisted for spam. Everything else stays open.
 wisp.options.port_blacklist = [25];
+// Open streams per connection (all of a browser's tabs share one): far above what browsing needs,
+// so one client can't hold thousands of upstream sockets open.
+wisp.options.stream_limit_total = Number(process.env.SHADOW_WISP_STREAMS) || 1024;
 // One address family for every connection a page makes. On dual-stack hosts "verbatim" lets one
 // request leave over IPv6 and the next over IPv4, and sites that tie a flow to the client IP
 // (Discord's QR login ticket, Roblox's HUMAN check) reject the second leg. SHADOW_DNS_ORDER=verbatim
@@ -688,8 +692,18 @@ if (process.env.WISP_ALLOW_PRIVATE === "1") {
   wisp.options.allow_private_ips = true;
 }
 
-// WebTransport for proxied pages whose network blocks the real host (public/assets/js/webtransport-shim.js).
 // The same client-IP rule as Express's: Caddy's X-Forwarded-For, trusted only from loopback.
+const upgradeIp = (req) => {
+  const peer = req.socket.remoteAddress ?? "";
+  const loopback = peer === "::1" || peer.startsWith("127.") || peer === "::ffff:127.0.0.1";
+  return (loopback && req.headers["x-forwarded-for"]?.split(",").pop().trim()) || peer;
+};
+// Open wisp connections per client (IPv6 by /64). Loose, since a whole school can share one address;
+// it stops one machine from opening thousands of them.
+const WISP_PER_IP = Number(process.env.SHADOW_WISP_PER_IP) || 256;
+const wispOpen = new Map();
+
+// WebTransport for proxied pages whose network blocks the real host (public/assets/js/webtransport-shim.js).
 const relayWebTransport = createWebTransportRelay({
   allowRoblox: () => false,
   /*
@@ -706,11 +720,7 @@ const relayWebTransport = createWebTransportRelay({
   allowPrivate: process.env.WISP_ALLOW_PRIVATE === "1",
   perIp: Number(process.env.SHADOW_WT_PER_IP) || 4,
   max: Number(process.env.SHADOW_WT_MAX) || 2000,
-  ipOf: (req) => {
-    const peer = req.socket.remoteAddress ?? "";
-    const loopback = peer === "::1" || peer.startsWith("127.") || peer === "::ffff:127.0.0.1";
-    return (loopback && req.headers["x-forwarded-for"]?.split(",").pop().trim()) || peer;
-  },
+  ipOf: upgradeIp,
 });
 
 // The same relay over HTTP/3 (UDP), so game datagrams aren't held up behind TCP (src/server/h3-relay.mjs).
@@ -727,7 +737,18 @@ server.on("upgrade", (req, socket, head) => {
   const wispPath = obfuscation?.wispPath(req.headers.host?.replace(/:\d+$/, "")) ?? "/g4n8q2x/";
   const path = req.url.split("?")[0];
   if (path.endsWith(wispPath + "wt")) relayWebTransport(req, socket, head);
-  else if (req.url.endsWith(wispPath)) wisp.routeRequest(req, socket, head);
+  else if (req.url.endsWith(wispPath)) {
+    const key = clientKey(upgradeIp(req));
+    const open = wispOpen.get(key) ?? 0;
+    if (open >= WISP_PER_IP) return socket.destroy();
+    wispOpen.set(key, open + 1);
+    socket.once("close", () => {
+      const left = (wispOpen.get(key) ?? 1) - 1;
+      if (left > 0) wispOpen.set(key, left);
+      else wispOpen.delete(key);
+    });
+    wisp.routeRequest(req, socket, head);
+  }
   else socket.end();
 });
 

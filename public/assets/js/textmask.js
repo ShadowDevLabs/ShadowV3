@@ -54,6 +54,26 @@ const HIDDEN = "position:absolute!important;width:1px!important;height:1px!impor
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 const randomClass = () => String.fromCharCode(97 + Math.floor(Math.random() * 26)) + Math.random().toString(36).slice(2, 8);
 
+// How masked text is drawn: the element's ::before shows the original from a CSS variable, and the
+// masked characters stay in a hidden child, so the DOM's text is only ever the masked form.
+export const MASK_CSS = `
+  ${DISPLAY_TAG} { all: unset !important; display: contents !important; }
+  ${DISPLAY_TAG}::before { all: unset !important; content: var(${DISPLAY_TEXT}) !important; }
+  ${SOURCE_TAG} { display: none !important; }
+`;
+/** Whether `el` is one of those elements (copy it whole: its own text is the masked form). */
+export const isMaskedText = (el) => el.localName === DISPLAY_TAG;
+/** `text` as such an element of `doc`, for Shadow's own pages that show a page's text (reader mode). */
+export function maskedText(doc, text) {
+  const display = doc.createElement(DISPLAY_TAG);
+  display.style.setProperty(DISPLAY_TEXT, cssString(text));
+  const source = display.appendChild(doc.createElement(SOURCE_TAG));
+  source.hidden = true;
+  source.textContent = maskString(text);
+  return display;
+}
+export { unmaskString };
+
 /** Masks a proxied document's text now and as it changes. `win` is the proxied window. */
 export function maskDocument(win) {
   const doc = win.document;
@@ -78,11 +98,7 @@ export function maskDocument(win) {
   const NODE_INSERT = Node.prototype.insertBefore;
   if (!win.CSSStyleSheet?.prototype.replaceSync || !("adoptedStyleSheets" in doc)) return;
   const sheet = new win.CSSStyleSheet();
-  sheet.replaceSync(`
-    ${DISPLAY_TAG} { all: unset !important; display: contents !important; }
-    ${DISPLAY_TAG}::before { all: unset !important; content: var(${DISPLAY_TEXT}) !important; }
-    ${SOURCE_TAG} { display: none !important; }
-  `);
+  sheet.replaceSync(MASK_CSS);
   const displayTemplate = doc.createElement(DISPLAY_TAG);
   displayTemplate.appendChild(doc.createElement(SOURCE_TAG)).hidden = true;
   const displays = new WeakSet();

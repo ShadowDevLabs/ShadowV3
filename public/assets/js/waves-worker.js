@@ -50,7 +50,8 @@ onmessage = ({ data }) => {
   }
   if (data.accent) ({ accent, light } = data);
   if ("paused" in data) paused = data.paused;
-  if (still) paint(performance.now());
+  // Resizing clears the canvas: redraw now, not at the next frame, or dragging split view flashes it.
+  if (still || data.width) paint(performance.now());
   else if (!running && !paused) {
     running = true;
     nextFrame(loop);

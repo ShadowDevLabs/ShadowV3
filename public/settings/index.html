@@ -557,16 +557,58 @@
           <div id="syncOn" hidden>
             <p class="section-text">Your sync code — enter it on your other devices:</p>
             <input class="input-field" style="width:60%; font-family: ui-monospace, Menlo, Consolas, monospace;" id="syncCode" readonly />
-            <button class="icon-button" id="syncCopy" style="display:inline-flex; margin-left: 10px;">Copy</button>
+            <button class="icon-button" id="syncCopy" style="margin-left: 10px;">Copy</button>
             <br><br>
             <p class="section-text">This device's name:</p>
             <input class="input-field" style="width:60%;" id="syncDeviceName" maxlength="40" />
             <br><br>
             <button class="icon-button" id="syncNow" style="display:inline-flex;">Sync now</button>
-            <button class="icon-button" id="syncDisconnect" style="display:inline-flex; margin-left: 10px;">Stop syncing here</button>
-            <button class="icon-button" id="syncWipe" style="display:inline-flex; margin-left: 10px;">Delete synced data</button>
+            <button class="icon-button" id="syncDisconnect" style="margin-left: 10px;">Stop syncing here</button>
+            <button class="icon-button" id="syncWipe" style="margin-left: 10px;">Delete synced data</button>
           </div>
           <p class="section-text" id="syncStatus" style="margin-top: 14px;"></p>
+        </div>
+      </div>
+      <h3 class="settings-group-title">Site Data</h3>
+      <p class="section-text">While sync is on, what sites store on this device follows you too, encrypted before it leaves the browser and while it's on the server, like the rest of sync. With a Shadow account, Shadow holds the key; with a sync code, only your devices do. Sign-ins travel with cookies: turn off anything you'd rather keep on this device. These switches only affect this device.</p>
+      <div class="settings-section">
+        <h2 class="section-title">Sync Site Cookies</h2>
+        <div class="section-content">
+          <p class="section-text">Keeps you signed in to sites on your other devices.</p>
+          <div class="switch">
+            <input type="checkbox" class="switch" id="syncSiteCookiesSwitch" />
+            <label for="syncSiteCookiesSwitch" class="slider"></label>
+          </div>
+        </div>
+      </div>
+      <div class="settings-section">
+        <h2 class="section-title">Sync Site Storage</h2>
+        <div class="section-content">
+          <p class="section-text">Sites' saved preferences and data (localStorage).</p>
+          <div class="switch">
+            <input type="checkbox" class="switch" id="syncSiteLocalSwitch" />
+            <label for="syncSiteLocalSwitch" class="slider"></label>
+          </div>
+        </div>
+      </div>
+      <div class="settings-section">
+        <h2 class="section-title">Sync Session Storage</h2>
+        <div class="section-content">
+          <p class="section-text">Data sites keep for the current session (sessionStorage).</p>
+          <div class="switch">
+            <input type="checkbox" class="switch" id="syncSiteSessionSwitch" />
+            <label for="syncSiteSessionSwitch" class="slider"></label>
+          </div>
+        </div>
+      </div>
+      <div class="settings-section">
+        <h2 class="section-title">Sync Site Files</h2>
+        <div class="section-content">
+          <p class="section-text">Files sites save in the browser (OPFS), up to 256 KB each.</p>
+          <div class="switch">
+            <input type="checkbox" class="switch" id="syncSiteFilesSwitch" />
+            <label for="syncSiteFilesSwitch" class="slider"></label>
+          </div>
         </div>
       </div>
       <div class="settings-section" id="syncDevicesSection" hidden>
