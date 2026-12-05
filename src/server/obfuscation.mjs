@@ -24,14 +24,14 @@ export const CLOAK_PRESETS = {
     description: "IXL is the world's most popular subscription-based learning site for K-12.",
     siteName: "IXL Learning", url: "https://www.ixl.com", favicon: "https://www.ixl.com/favicon.ico", lang: "en" },
   classroom: { title: "Classes", description: "Sign in to continue to Google Classroom.",
-    siteName: "Google Classroom", url: "https://classroom.google.com", favicon: "/assets/imgs/icons/cloaks/Classroom.png", lang: "en" },
+    siteName: "Google Classroom", url: "https://classroom.google.com", favicon: "/assets/imgs/icons/cloaks/Classroom.svg", lang: "en" },
   khan: { title: "Dashboard | Khan Academy",
     description: "Learn for free about math, art, computer programming, economics, and more.",
     siteName: "Khan Academy", url: "https://www.khanacademy.org", favicon: "/assets/imgs/icons/cloaks/Khan Academy.ico", lang: "en" },
   canvas: { title: "Dashboard", description: "Canvas by Instructure.",
     siteName: "Canvas", url: "https://canvas.instructure.com", favicon: "/assets/imgs/icons/cloaks/Canvas.ico", lang: "en" },
   drive: { title: "My Drive - Google Drive", description: "Sign in to continue to Google Drive.",
-    siteName: "Google Drive", url: "https://drive.google.com", favicon: "/assets/imgs/icons/cloaks/Google Drive.ico", lang: "en" },
+    siteName: "Google Drive", url: "https://drive.google.com", favicon: "/assets/imgs/icons/cloaks/Google Drive.png", lang: "en" },
 };
 
 const ALPHA = "abcdefghijklmnopqrstuvwxyz";
