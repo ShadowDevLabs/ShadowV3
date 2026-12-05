@@ -20,8 +20,6 @@ export const maskString = (text) => text.replace(/[A-Za-z0-9](?!\p{M})/gu, (c) =
 const SKIP_ELEMENTS = "head,script,style,noscript,template,textarea,select,option,datalist,svg,math";
 const SKIP = `${SKIP_ELEMENTS},[contenteditable]:not([contenteditable=false])`;
 const SKIP_TAGS = new Set(SKIP_ELEMENTS.split(","));
-// The same test as SKIP for one element, without running a selector (the walk does it per element).
-const skipped = (el) => SKIP_TAGS.has(el.localName) || (el.hasAttribute("contenteditable") && el.getAttribute("contenteditable") !== "false");
 const HAS_SWAPPABLE = /[A-Za-z0-9]/;
 
 // Decoys: a few clipped, aria-hidden blocks of school-subject text per page, for filters that read
@@ -59,6 +57,23 @@ const randomClass = () => String.fromCharCode(97 + Math.floor(Math.random() * 26
 /** Masks a proxied document's text now and as it changes. `win` is the proxied window. */
 export function maskDocument(win) {
   const doc = win.document;
+  // A page's nodes are read through this window's native getters, never `node.x`. Bot checks
+  // (HUMAN's press-and-hold on Roblox) put recording getters on their own elements and fail the
+  // challenge when anything reads them. Those getters also return undefined, which kept flush() looping.
+  const getter = (proto, key) => Object.getOwnPropertyDescriptor(proto, key).get;
+  const NODE_TYPE = getter(Node.prototype, "nodeType");
+  const CONNECTED = getter(Node.prototype, "isConnected");
+  const PARENT = getter(Node.prototype, "parentNode");
+  const FIRST_CHILD = getter(Node.prototype, "firstChild");
+  const NEXT_SIBLING = getter(Node.prototype, "nextSibling");
+  const LOCAL_NAME = getter(Element.prototype, "localName");
+  const SHADOW_ROOT = getter(Element.prototype, "shadowRoot");
+  const { closest: CLOSEST, hasAttribute: HAS_ATTRIBUTE, getAttribute: GET_ATTRIBUTE } = Element.prototype;
+  const nodeType = (n) => NODE_TYPE.call(n);
+  const connected = (n) => CONNECTED.call(n);
+  // The same test as SKIP for one element, without running a selector (the walk does it per element).
+  const skipped = (el) =>
+    SKIP_TAGS.has(LOCAL_NAME.call(el)) || (HAS_ATTRIBUTE.call(el, "contenteditable") && GET_ATTRIBUTE.call(el, "contenteditable") !== "false");
   const NODE_APPEND = Node.prototype.appendChild; // this window's own; see maskText
   const NODE_INSERT = Node.prototype.insertBefore;
   if (!win.CSSStyleSheet?.prototype.replaceSync || !("adoptedStyleSheets" in doc)) return;
@@ -115,7 +130,7 @@ export function maskDocument(win) {
     let value = node.data;
     const entry = sources.get(node);
     if (entry) {
-      if (node.parentNode === entry.source) {
+      if (PARENT.call(node) === entry.source) {
         if (value === entry.masked) return;
         // An in-place edit can leave some of the previous masked characters intact.
         const original = unmaskString(value);
@@ -125,8 +140,8 @@ export function maskDocument(win) {
       value = release(node, entry);
     }
     if (!value || !HAS_SWAPPABLE.test(value) || value.search(PUA) !== -1) return;
-    const parent = node.parentNode;
-    if (!parent || decoySet.has(parent) || (!inside && parent.closest?.(SKIP))) return;
+    const parent = PARENT.call(node);
+    if (!parent || decoySet.has(parent) || (!inside && nodeType(parent) === Node.ELEMENT_NODE && CLOSEST.call(parent, SKIP))) return;
     const masked = maskString(value);
     if (masked === value) return;
     const display = displayTemplate.cloneNode(true);
@@ -135,7 +150,7 @@ export function maskDocument(win) {
     const render = { display, source };
     sources.set(node, render);
     // shortcut: sites that require the original Text to stay a direct child can use masking off.
-    const next = node.nextSibling;
+    const next = NEXT_SIBLING.call(node);
     // appendChild, not append: append also takes strings, and a Text this window's code got from the
     // page (a MutationObserver record) can be a wrapper from this realm, which append doesn't take
     // for a Node: it inserted "[object Text]" and left the real text, masked, on the page (React
@@ -147,16 +162,17 @@ export function maskDocument(win) {
   const shadows = new WeakSet();
   const maskElement = (el) => {
     // Web components keep their text in their own (open) shadow tree: mask and watch it too.
-    if (el.shadowRoot && !shadows.has(el.shadowRoot)) {
-      shadows.add(el.shadowRoot);
-      watch(el.shadowRoot);
-      queue.add(el.shadowRoot);
+    const shadow = SHADOW_ROOT.call(el);
+    if (shadow && !shadows.has(shadow)) {
+      shadows.add(shadow);
+      watch(shadow);
+      queue.add(shadow);
     }
   };
   // Skips whole <script>/<style>/editor subtrees instead of looking at each node inside them.
-  const filter = { acceptNode: (n) => (n.nodeType === Node.ELEMENT_NODE && (skipped(n) || decoySet.has(n) || displays.has(n)) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) };
+  const filter = { acceptNode: (n) => (nodeType(n) === Node.ELEMENT_NODE && (skipped(n) || decoySet.has(n) || displays.has(n)) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) };
   const walk = (root) => doc.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, filter);
-  const maskNode = (node) => (node.nodeType === Node.TEXT_NODE ? maskText(node, true) : maskElement(node)); // from walks only
+  const maskNode = (node) => (nodeType(node) === Node.TEXT_NODE ? maskText(node, true) : maskElement(node)); // from walks only
   const queue = new Set();
   let walker, scheduled = false;
   const schedule = () => {
@@ -171,8 +187,8 @@ export function maskDocument(win) {
     const until = performance.now() + 5;
     const roots = queue.values();
     do {
-      if (walker?.root.isConnected) {
-        if (!walker.currentNode.isConnected) walker.currentNode = walker.root;
+      if (walker && connected(walker.root)) {
+        if (!connected(walker.currentNode)) walker.currentNode = walker.root;
         const node = walker.nextNode();
         if (node) {
           maskNode(node);
@@ -183,17 +199,18 @@ export function maskDocument(win) {
       const root = roots.next().value;
       if (!root) break;
       queue.delete(root);
-      if (!root.isConnected) continue;
-      if (root.nodeType === Node.TEXT_NODE) {
+      if (!connected(root)) continue;
+      const type = nodeType(root);
+      if (type === Node.TEXT_NODE) {
         maskText(root);
         continue;
       }
-      if (root.nodeType === Node.ELEMENT_NODE) {
-        if (displays.has(root) || decoySet.has(root) || root.closest(SKIP)) continue;
+      if (type === Node.ELEMENT_NODE) {
+        if (displays.has(root) || decoySet.has(root) || CLOSEST.call(root, SKIP)) continue;
         maskElement(root);
-        const child = root.firstChild;
+        const child = FIRST_CHILD.call(root);
         if (!child) continue;
-        if (child.nodeType === Node.TEXT_NODE && !child.nextSibling) {
+        if (nodeType(child) === Node.TEXT_NODE && !NEXT_SIBLING.call(child)) {
           maskText(child, true);
           continue;
         }
@@ -212,7 +229,7 @@ export function maskDocument(win) {
       }
       for (const node of r.removedNodes) {
         const entry = sources.get(node);
-        if (entry && node.parentNode !== entry.source) release(node, entry);
+        if (entry && PARENT.call(node) !== entry.source) release(node, entry);
       }
       for (const node of r.addedNodes) {
         if (!displays.has(node) && sources.get(node)?.source !== r.target) queue.add(node);

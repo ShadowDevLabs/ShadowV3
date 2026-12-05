@@ -102,8 +102,22 @@ function applyMute(tab, el) {
   } catch {}
 }
 
-/** Hooks one document (top level or a subframe) of a tab. */
-export function watchAudio(tabs, tab, win) {
+// A proxied page's functions are hooked through its Scramjet client, so the page still sees native
+// functions: bot checks (HUMAN's on Roblox) read their source and fail the visit on a wrapper.
+// Shadow's own pages have no client and are patched directly, with the same ctx contract.
+function hook(client, proto, path, name, apply) {
+  if (client?.Proxy) return client.Proxy(path, { apply });
+  const native = proto[name];
+  proto[name] = function (...args) {
+    let done = false, value;
+    const ctx = { fn: native, this: this, args, return: (v) => ((done = true), (value = v)), call: () => ((done = true), (value = native.apply(ctx.this, ctx.args))) };
+    apply(ctx);
+    return done ? value : native.apply(ctx.this, ctx.args);
+  };
+}
+
+/** Hooks one document (top level or a subframe) of a tab. `client`: its Scramjet client, if proxied. */
+export function watchAudio(tabs, tab, win, client) {
   if (!win || patchedWindows.has(win)) return;
   patchedWindows.add(win);
   const audio = stateOf(tab);
@@ -134,24 +148,20 @@ export function watchAudio(tabs, tab, win) {
         true,
       );
     }
-    const mediaProto = win.HTMLMediaElement.prototype;
-    const play = mediaProto.play;
-    mediaProto.play = function (...args) {
+    hook(client, win.HTMLMediaElement.prototype, "HTMLMediaElement.prototype.play", "play", (ctx) => {
       try {
-        track(this);
+        track(ctx.this);
       } catch {}
-      return play.apply(this, args);
-    };
+    });
   } catch {}
 
   try {
     const nodeProto = win.AudioNode?.prototype;
     const Destination = win.AudioDestinationNode;
     if (nodeProto && Destination) {
-      const connect = nodeProto.connect;
-      const disconnect = nodeProto.disconnect;
       const records = new WeakMap();
-      const recordFor = (ctx) => {
+      // `connect`: the native one, so routing never re-enters the hook below.
+      const recordFor = (ctx, connect) => {
         let record = records.get(ctx);
         if (record) return record;
         const input = ctx.createGain();
@@ -170,30 +180,32 @@ export function watchAudio(tabs, tab, win) {
       };
       // Offline contexts render to a buffer, not to the speakers: leave them be.
       const live = (target) => target instanceof Destination && !(win.OfflineAudioContext && target.context instanceof win.OfflineAudioContext);
-      nodeProto.connect = function (...args) {
-        const target = args[0];
-        if (live(target)) {
-          let routed = false;
-          try {
-            connect.call(this, recordFor(target.context).input, args[1] ?? 0);
-            routed = true;
-          } catch {}
-          if (routed) return target;
+      hook(client, nodeProto, "AudioNode.prototype.connect", "connect", (ctx) => {
+        const target = ctx.args[0];
+        if (!live(target)) return;
+        const args = ctx.args;
+        try {
+          ctx.args = [recordFor(target.context, ctx.fn).input, args[1] ?? 0];
+          ctx.call();
+          ctx.return(target);
+        } catch {
+          ctx.args = args;
+          ctx.return(ctx.call());
         }
-        return connect.apply(this, args);
-      };
-      nodeProto.disconnect = function (...args) {
-        const target = args[0];
-        if (live(target)) {
-          const record = records.get(target.context);
-          if (record) {
-            try {
-              return args.length > 1 ? disconnect.call(this, record.input, args[1]) : disconnect.call(this, record.input);
-            } catch {}
-          }
+      });
+      hook(client, nodeProto, "AudioNode.prototype.disconnect", "disconnect", (ctx) => {
+        const target = ctx.args[0];
+        const record = live(target) && records.get(target.context);
+        if (!record) return;
+        const args = ctx.args;
+        try {
+          ctx.args = args.length > 1 ? [record.input, args[1]] : [record.input];
+          ctx.return(ctx.call());
+        } catch {
+          ctx.args = args;
+          ctx.return(ctx.call());
         }
-        return disconnect.apply(this, args);
-      };
+      });
     }
   } catch {}
 

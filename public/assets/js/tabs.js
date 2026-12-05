@@ -1376,7 +1376,7 @@ class Tab {
       true,
     );
     try {
-      watchAudio(this, tab, win);
+      watchAudio(this, tab, win, client);
     } catch {}
     // Our own right-click menu. Shift+right-click keeps the browser's.
     win.addEventListener(
@@ -1421,14 +1421,19 @@ class Tab {
       e.preventDefault();
       this.createTab(href, undefined, { active: !(e.ctrlKey || e.metaKey), index: this.tabsArr.indexOf(tab) + 1, private: tab.private });
     });
-    win.open = (url) => {
-      let target = "shadow://new";
-      try {
-        if (url) target = new URL(String(url), String(client.url)).href;
-      } catch {}
-      this.createTab(target, undefined, { index: this.tabsArr.indexOf(tab) + 1, private: tab.private });
-      return null;
-    };
+    // Hooks go through Scramjet's client so the page still sees native functions: bot checks (HUMAN's
+    // on Roblox) read their source and fail the visit on a wrapper.
+    client.Proxy("open", {
+      apply: (ctx) => {
+        const url = ctx.args[0];
+        let target = "shadow://new";
+        try {
+          if (url) target = new URL(String(url), String(client.url)).href;
+        } catch {}
+        this.createTab(target, undefined, { index: this.tabsArr.indexOf(tab) + 1, private: tab.private });
+        ctx.return(null);
+      },
+    });
 
     if (!isTopLevel) return;
 
@@ -1437,16 +1442,14 @@ class Tab {
     win.addEventListener("DOMContentLoaded", () => refresh());
     win.addEventListener("popstate", () => refresh("traverse"));
     win.addEventListener("hashchange", () => refresh());
-    const historyProto = Object.getPrototypeOf(win.history);
     for (const method of ["pushState", "replaceState"]) {
-      if (typeof historyProto?.[method] !== "function") continue;
       const how = method === "replaceState" ? "replace" : undefined;
-      win.history[method] = function (...args) {
-        // Looked up per call because proxy-entry.js may wrap these later.
-        const result = historyProto[method].apply(this, args);
-        queueMicrotask(() => refresh(how));
-        return result;
-      };
+      client.Proxy(`History.prototype.${method}`, {
+        apply(ctx) {
+          ctx.return(ctx.call());
+          queueMicrotask(() => refresh(how));
+        },
+      });
     }
     // Title / favicon changes after load (SPAs, unread counters, …)
     win.addEventListener("DOMContentLoaded", () => {
@@ -1781,8 +1784,9 @@ class Tab {
   titleFor(tab) {
     if (tab.title) return tab.title;
     // Fixed names: the cloak rewrites these pages' <title>.
-    const start = (tab.pendingUrl ?? tab.url ?? "").match(/^shadow:\/\/(home|new|login)$/)?.[1];
-    if (start) return { home: "Home", new: "New Tab", login: "My Account" }[start];
+    // The games library is titled Books, so a tab list doesn't say "Games".
+    const start = (tab.pendingUrl ?? tab.url ?? "").match(/^shadow:\/\/(home|new|login|games|books)\/?$/)?.[1];
+    if (start) return { home: "Home", new: "New Tab", login: "My Account", games: "Books", books: "Books" }[start];
     let title = "";
     if (!tab.pendingUrl) {
       try {

@@ -60,12 +60,19 @@ function blobSrc(src) {
   return blobs.get(src);
 }
 
-// Hidden, empty elements of random tags between cards, so the grid isn't a run of identical siblings.
+// Hidden elements of random tags (some fake cards) between cards, so the grid isn't a run of identical siblings.
 // display:none children take no grid cell, so the layout doesn't change.
-const DECOY_TAGS = ['div', 'span', 'section', 'i', 'b', 'p', 'aside'];
+const DECOY_TAGS = ['a', 'a', 'div', 'span', 'section', 'i', 'b', 'p', 'aside'];
+const randWord = () => Math.random().toString(36).slice(2, 4 + (Math.random() * 6 | 0));
 function decoy() {
-  const el = document.createElement(DECOY_TAGS[Math.random() * DECOY_TAGS.length | 0]);
-  el.hidden = true;
+  const tag = DECOY_TAGS[Math.random() * DECOY_TAGS.length | 0];
+  const el = document.createElement(tag);
+  // Some look like cards, so selecting the card class or <a> children doesn't give a clean list.
+  if (tag === 'a') { el.className = 'card'; el.href = '#'; }
+  else if (Math.random() < 0.5) el.className = randWord();
+  if (Math.random() < 0.5) el.textContent = randWord();
+  el.style.display = 'none'; // not .hidden: .card's display:block would override it
+  el.setAttribute('aria-hidden', 'true');
   return el;
 }
 
@@ -163,7 +170,7 @@ function renderMore() {
   const end = Math.min(rendered + BATCH, visible.length);
   for (let i = rendered; i < end; i++) {
     frag.appendChild(buildCard(visible[i]));
-    for (let n = Math.random() * 3 | 0; n > 0; n--) frag.appendChild(decoy());
+    for (let n = 1 + (Math.random() * 3 | 0); n > 0; n--) frag.appendChild(decoy());
   }
   rendered = end;
   grid.insertBefore(frag, sentinel);
