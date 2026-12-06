@@ -32,6 +32,8 @@
           <input id="chat-search" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off" />
         </label>
         <nav id="chat-list" class="chat-list"></nav>
+        <!-- Today's AI usage; ai.js fills it from the server. -->
+        <section id="usage" class="usage" aria-label="Usage today" hidden></section>
         <p class="sidebar-foot">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
           Chats are saved on this device only
@@ -43,10 +45,15 @@
           <div class="model-pick">
             <!-- The source of truth for the chosen model; the button and list below draw it. -->
             <select id="model-selector" class="sr-only" tabindex="-1" aria-hidden="true">
-              <option value="deepseek/deepseek-v4.1-flash-1017" data-logo="deepseek" data-note="Smart · text only" selected>DeepSeek V4.1 Flash</option>
-              <option value="zhipu/glm-5.3-flash" data-vision data-logo="glm" data-note="Fast · sees your screen">GLM 5.3 Flash</option>
-              <option value="qwen/qwen3.8-27b" data-logo="qwen" data-note="Cheapest · text only">Qwen 3.8 27B</option>
-              <option value="moonshotai/kimi-k2.7-code" data-logo="kimi" data-note="Coding · text only">Kimi K2.7 Code</option>
+              <option value="deepseek/deepseek-v4.1-flash-1017" data-vision data-logo="deepseek" data-files data-note="Smart all-rounder for everyday help" selected>DeepSeek V4.1 Flash</option>
+              <option value="zhipu/glm-5.3-flash" data-vision data-logo="glm" data-note="Blazing fast, quick answers">GLM 5.3 Flash</option>
+              <option value="qwen/qwen4-35b-a3b" data-vision data-logo="qwen" data-files data-note="Light, speedy and to the point">Qwen4 35B A3B</option>
+              <option value="anthropic/claude-haiku-5.5" data-vision data-logo="claude" data-files data-note="Warm, thoughtful writing">Claude Haiku 5.5</option>
+              <!-- data-pro: Shadow AI Pro only. data-vision / data-files: takes images / PDFs. The server enforces all three. -->
+              <option value="openai/gpt-6.2-sol" data-pro data-vision data-logo="openai" data-files data-note="Top-tier brains for hard problems">GPT 6.2 Sol</option>
+              <option value="x-ai/grok-4.3" data-pro data-vision data-logo="grok" data-files data-note="Bold, sharp reasoning">Grok 4.3</option>
+              <option value="moonshotai/kimi-k3" data-pro data-vision data-logo="kimi" data-files data-note="A coding whiz for big projects">Kimi K3</option>
+              <option value="zhipu/glm-5.4" data-pro data-logo="glm" data-files data-note="Deep thinker, careful answers">GLM 5.4</option>
             </select>
             <button id="model-btn" class="model-btn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="model-list" title="Model"></button>
             <ul id="model-list" class="model-list" role="listbox" aria-label="Model" tabindex="-1" hidden></ul>
@@ -62,7 +69,13 @@
         <div class="messages" aria-live="polite"><div class="thread"></div></div>
 
         <div class="composer">
+          <div id="attachments" class="attachments" hidden></div>
           <div class="input-container">
+            <!-- Shadow AI Pro only: ai.js shows it when the server says so. -->
+            <button id="attach-btn" class="attach-btn" type="button" aria-label="Attach files" title="Attach images, PDFs or text files" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9" /></svg>
+            </button>
+            <input id="attach-input" type="file" multiple hidden />
             <textarea rows="1" maxlength="4000" placeholder="Message Shadow AI" aria-label="Message"></textarea>
             <button class="send-btn" type="button" aria-label="Send">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>

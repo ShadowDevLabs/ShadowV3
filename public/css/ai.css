@@ -273,6 +273,83 @@ select:focus-visible {
   background: var(--surface-strong);
 }
 
+/* Today's usage, above the footer. */
+.usage {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--primary) 60%, transparent);
+  font-size: 12px;
+}
+
+.usage[hidden] {
+  display: none;
+}
+
+.usage-head,
+.usage-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.usage-head .plan {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.usage-head .plan.pro {
+  color: var(--accent-light, var(--accent));
+}
+
+.usage-head .reset,
+.usage-line .label {
+  color: var(--faint);
+}
+
+.usage-line .value {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-bar {
+  height: 6px;
+  margin-top: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  overflow: hidden;
+}
+
+.usage-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 400ms var(--ease);
+}
+
+.usage-row.mid .usage-bar span {
+  background: #f59e0b;
+}
+
+.usage-row.low .usage-bar span {
+  background: var(--hover-danger, #f87171);
+}
+
+.usage-note {
+  margin: 0;
+  color: var(--faint);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.usage.out .usage-note {
+  color: var(--hover-danger, #f87171);
+}
+
 .sidebar-foot {
   display: flex;
   align-items: center;
@@ -419,6 +496,18 @@ select:focus-visible {
   font-weight: 500;
 }
 
+.model-option .pro-badge {
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent-light, var(--accent));
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  vertical-align: 1px;
+}
+
 .model-option .note {
   font-size: 12px;
   color: var(--faint);
@@ -562,6 +651,91 @@ select:focus-visible {
   font-size: 14px;
 }
 
+/* Starters under the empty-chat heading. */
+.suggestions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  max-width: 560px;
+  margin: 32px auto 0;
+}
+
+.suggestion {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 12px;
+  align-items: center;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--primary) 55%, transparent);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  animation: suggestion-in 420ms var(--ease) both;
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
+}
+
+.suggestion:nth-child(2) { animation-delay: 50ms; }
+.suggestion:nth-child(3) { animation-delay: 100ms; }
+.suggestion:nth-child(4) { animation-delay: 150ms; }
+
+.suggestion:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--surface-hover);
+  transform: translateY(-2px);
+}
+
+.suggestion:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.suggestion svg {
+  grid-row: span 2;
+  width: 34px;
+  height: 34px;
+  padding: 8px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  stroke: var(--accent-light, var(--accent));
+  stroke-width: 2;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.suggestion .title {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.suggestion .text {
+  color: var(--faint);
+  font-size: 12.5px;
+}
+
+@keyframes suggestion-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@media (max-width: 600px) {
+  .suggestions {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .suggestion {
+    animation: none;
+  }
+}
+
 .message {
   font-size: 14.5px;
   line-height: 1.65;
@@ -674,6 +848,208 @@ select:focus-visible {
   border-radius: var(--r);
 }
 
+/* Fenced code (see src/client/markdown-entry.js): a header with the language and Copy, then the code. */
+.message .code-block {
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: color-mix(in srgb, var(--primary) 80%, #000 20%);
+  overflow: hidden;
+}
+
+.message .code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 34px;
+  padding: 0 6px 0 14px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+
+.message .code-lang {
+  color: var(--faint);
+  font-size: 12px;
+  font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+}
+
+.message .code-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.message .code-copy:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.message .code-copy svg {
+  width: 13px;
+  height: 13px;
+}
+
+.message .code-block pre {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+}
+
+.message pre code {
+  font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+/* Syntax colours (highlight.js classes), soft enough for light and dark themes. */
+.hljs-comment,
+.hljs-quote {
+  color: #7f8a99;
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-doctag,
+.hljs-meta .hljs-keyword {
+  color: #c678dd;
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-meta .hljs-string {
+  color: #98c379;
+}
+.hljs-number,
+.hljs-literal,
+.hljs-symbol,
+.hljs-bullet {
+  color: #d19a66;
+}
+.hljs-title,
+.hljs-title.function_,
+.hljs-section {
+  color: #61afef;
+}
+.hljs-title.class_,
+.hljs-type,
+.hljs-built_in {
+  color: #e5c07b;
+}
+.hljs-attr,
+.hljs-attribute,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-property {
+  color: #56b6c2;
+}
+.hljs-tag,
+.hljs-name,
+.hljs-selector-id,
+.hljs-selector-class,
+.hljs-deletion {
+  color: #e06c75;
+}
+.hljs-meta {
+  color: #8f96a3;
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: 600;
+}
+
+/* The rest of Markdown: headings, lists, quotes, tables, rules. */
+.message.assistant h1,
+.message.assistant h2,
+.message.assistant h3,
+.message.assistant h4 {
+  margin: 20px 0 8px;
+  line-height: 1.3;
+  font-weight: 600;
+}
+.message.assistant h1 { font-size: 1.4em; }
+.message.assistant h2 { font-size: 1.25em; }
+.message.assistant h3 { font-size: 1.1em; }
+.message.assistant h4 { font-size: 1em; }
+
+.message.assistant p,
+.message.assistant ul,
+.message.assistant ol {
+  margin: 8px 0;
+}
+
+.message.assistant ul,
+.message.assistant ol {
+  padding-left: 1.4em;
+}
+
+.message.assistant li + li,
+.message.assistant li > ul,
+.message.assistant li > ol {
+  margin-top: 4px;
+}
+
+.message.assistant li::marker {
+  color: var(--faint);
+}
+
+.message.assistant input[type="checkbox"] {
+  margin: 0 6px 0 0;
+  vertical-align: -1px;
+  accent-color: var(--accent);
+}
+
+.message.assistant blockquote {
+  margin: 10px 0;
+  padding: 2px 0 2px 14px;
+  border-left: 3px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  color: var(--muted);
+}
+
+.message.assistant hr {
+  margin: 18px 0;
+  border: none;
+  border-top: 1px solid var(--line);
+}
+
+.message.assistant table {
+  display: block;
+  max-width: 100%;
+  margin: 12px 0;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.message.assistant th,
+.message.assistant td {
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.message.assistant th {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  font-weight: 600;
+}
+
+.message.assistant tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--text) 2.5%, transparent);
+}
+
+
 .message code {
   padding: 2px 5px;
   background: var(--surface-strong);
@@ -767,6 +1143,111 @@ select:focus-visible {
 .send-btn svg {
   width: 18px;
   height: 18px;
+  stroke-width: 2.4;
+}
+
+/* Uploads (Shadow AI Pro): the paperclip, the chips waiting to send, and the names on sent messages. */
+.attach-btn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  align-self: center;
+  width: 32px;
+  height: 32px;
+  margin-left: -10px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.attach-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.attach-btn[hidden] {
+  display: none;
+}
+
+.attach-btn svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2;
+}
+
+.attachments,
+.message.user .files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.attachments {
+  margin: 0 0 8px;
+}
+
+.attachments[hidden] {
+  display: none;
+}
+
+.message.user .files {
+  margin-top: 8px;
+}
+
+.message.user .files:first-child {
+  margin-top: 0;
+}
+
+.attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 220px;
+  height: 28px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface-strong);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.message.user .attachment {
+  padding-right: 10px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.attachment .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.attachment button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.attachment button:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.attachment button svg {
+  width: 12px;
+  height: 12px;
   stroke-width: 2.4;
 }
 

@@ -362,7 +362,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 22px 0 2px;
+  margin: 30px 0 2px;
   color: var(--muted);
   font-size: 13px;
 }
