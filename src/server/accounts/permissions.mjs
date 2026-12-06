@@ -4,7 +4,7 @@ export const features = {
   roblox: "Roblox player",
   ai: "Shadow AI",
   video: "Invidious video",
-  aiPlus: "Higher AI limits",
+  aiPlus: "Shadow AI Pro (Pro models, higher limits)",
 };
 export function permissionStore(db, premiumRoles) {
   db.exec("BEGIN IMMEDIATE");

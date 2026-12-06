@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { checkAiMessages } from "../src/server/ai.mjs";
 
-const shot = { type: "image_url", image_url: { url: "data:image/jpeg;base64,AAAA" } };
+const shot = { type: "image_url", image_url: { url: "data:image/jpeg;base64,/9j/4AAQSkZJRg==" } };
 
 test("accepts chat text and inline screenshots", () => {
   assert.ok(checkAiMessages([{ role: "user", content: "hi" }, { role: "assistant", content: "yo" }]));
@@ -19,11 +19,11 @@ test("rejects what could abuse the key", () => {
   assert.equal(checkAiMessages([]), null);
 });
 
-import { AI_MODELS, aiClient, aiKeyPool, aiLimiter, hasImages } from "../src/server/ai.mjs";
+import { AI_MODELS, aiClient, aiKeyPool, aiLimiter, hasFiles, hasImages } from "../src/server/ai.mjs";
 
 test("strips fields a script adds", () => {
-  const [m] = checkAiMessages([{ role: "user", tool_calls: [1], content: [{ type: "image_url", image_url: { url: "data:image/png;base64,AA==", detail: "high" } }] }]);
-  assert.deepEqual(m, { role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,AA==" } }] });
+  const [m] = checkAiMessages([{ role: "user", tool_calls: [1], content: [{ type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgoAAAAN", detail: "high" } }] }]);
+  assert.deepEqual(m, { role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgoAAAAN" } }] });
 });
 
 test("counts a signed-in user, an IPv4 address, or a whole IPv6 /64", () => {
@@ -44,7 +44,7 @@ test("limits per client, per day, in flight, and server-wide", () => {
   assert.match(l.take("a"), /minute/);
   t += 61_000;
   l.take("a")();
-  assert.match(l.take("a"), /Daily/);
+  assert.match(l.take("a"), /today's AI messages/);
   l.take("b")();
   assert.match(l.take("c"), /out of requests/); // 4 used server-wide
   t += 86_400_000;
@@ -76,9 +76,16 @@ test("drops a key after 3 refusals in a row, not for 429s", () => {
 });
 
 test("only vision models take screenshots", () => {
-  assert.equal(AI_MODELS["deepseek/deepseek-v4.1-flash-1017"].vision, false);
+  assert.equal(AI_MODELS["zhipu/glm-5.4"].vision, false);
   assert.equal(hasImages(checkAiMessages([{ role: "user", content: [shot] }])), true);
   assert.equal(hasImages(checkAiMessages([{ role: "user", content: "hi" }])), false);
+});
+
+test("the free models stay free and the paid ones are Pro", () => {
+  const free = Object.keys(AI_MODELS).filter((m) => !AI_MODELS[m].pro);
+  assert.deepEqual(free.sort(), ["anthropic/claude-haiku-5.5", "deepseek/deepseek-v4.1-flash-1017", "qwen/qwen4-35b-a3b", "zhipu/glm-5.3-flash"]);
+  assert.equal(AI_MODELS["openai/gpt-6.2-sol"].pro, true);
+  assert.equal(AI_MODELS["x-ai/grok-4.3"].pro, true);
 });
 
 test("a refunded request gives back the day's message, not the minute's", () => {
@@ -89,5 +96,73 @@ test("a refunded request gives back the day's message, not the minute's", () => 
   r();
   l.take("a")();
   assert.equal(l.take("a").left, 0); // the refunded one didn't count
-  assert.match(l.take("a"), /Daily/);
+  assert.match(l.take("a"), /today's AI messages/);
+});
+
+test("uploads (PDFs, extra images, long text) are Shadow AI Pro only", () => {
+  const pdf = { type: "file", file: { filename: "notes.pdf", file_data: "data:application/pdf;base64,JVBERi0xLjQKMSAwIG9iaiA8PCA+PiBlbmRvYmoKJSVFT0Y=" } };
+  const upload = [{ role: "user", content: [{ type: "text", text: "summarise" }, pdf, shot, shot] }];
+  assert.equal(checkAiMessages(upload), null);
+  assert.ok(hasFiles(checkAiMessages(upload, true)));
+  assert.equal(checkAiMessages([{ role: "user", content: "x".repeat(100_000) }]), null);
+  assert.ok(checkAiMessages([{ role: "user", content: "x".repeat(100_000) }], true));
+  // Still inline PDFs only, from the user, within the caps.
+  const bad = (part) => checkAiMessages([{ role: "user", content: [part] }], true);
+  assert.equal(bad({ type: "file", file: { filename: "x.pdf", file_data: "https://evil.example/x.pdf" } }), null);
+  assert.equal(bad({ type: "file", file: { filename: "x.exe", file_data: "data:application/x-msdownload;base64,AAAA" } }), null);
+  assert.equal(checkAiMessages([{ role: "assistant", content: [pdf] }], true), null);
+  assert.equal(checkAiMessages([{ role: "user", content: [pdf, pdf, pdf, pdf, pdf] }], true), null);
+  assert.equal(checkAiMessages([{ role: "user", content: [shot, shot, shot, shot, shot, shot] }], true), null);
+  assert.equal(AI_MODELS["zhipu/glm-5.3-flash"].files, false);
+});
+
+test("Pro has a daily token budget as well as a message cap", () => {
+  let t = 0;
+  const l = aiLimiter({ perMinute: 99, perDay: 10, elevated: { perMinute: 99, perDay: 100, tokensPerDay: 1000 }, globalPerDay: 999, perClientInFlight: 5, globalInFlight: 10, now: () => t });
+  const r = l.take("p", true);
+  assert.equal(r.tokensLeft, 1000);
+  r.spend(600);
+  r();
+  t += 1000;
+  const r2 = l.take("p", true);
+  assert.equal(r2.tokensLeft, 400);
+  r2.spend(500);
+  r2();
+  // Over the budget with 98 messages still left: wait for the reset.
+  assert.match(l.take("p", true), /today's AI allowance\. It resets in 24h 0m/);
+  assert.equal(l.take("f").tokensLeft, undefined); // free: messages only
+  t = 86_400_000;
+  assert.equal(l.take("p", true).tokensLeft, 1000);
+});
+
+test("usage reports today's counts without using anything", () => {
+  let t = 0;
+  const l = aiLimiter({ perMinute: 99, perDay: 10, elevated: { perMinute: 99, perDay: 100, tokensPerDay: 1000 }, globalPerDay: 999, perClientInFlight: 5, globalInFlight: 10, now: () => t });
+  assert.deepEqual(l.usage("a"), { messages: 0, perDay: 10, tokens: 0, tokensPerDay: null, resetsIn: null });
+  const r = l.take("p", true);
+  r.spend(250);
+  r();
+  t = 1000;
+  assert.deepEqual(l.usage("p", true), { messages: 1, perDay: 100, tokens: 250, tokensPerDay: 1000, resetsIn: 86_399_000 });
+  assert.equal(l.usage("p", true).messages, 1); // peeking twice changes nothing
+  t = 86_400_000;
+  assert.equal(l.usage("p", true).messages, 0);
+});
+
+test("uploads must really be what they claim, small enough, and inert", () => {
+  const b64 = (s) => Buffer.from(s, "latin1").toString("base64");
+  const pdfPart = (body, filename = "a.pdf") => ({ type: "file", file: { filename, file_data: "data:application/pdf;base64," + b64(body) } });
+  const one = (part) => checkAiMessages([{ role: "user", content: [part] }], true);
+  // An .exe (starts "MZ") or a script relabelled as a PDF or an image.
+  assert.equal(one(pdfPart("MZ\x90\x00 this is not a pdf")), null);
+  assert.equal(one({ type: "image_url", image_url: { url: "data:image/png;base64," + b64("<script>alert(1)</script>") } }), null);
+  // PDFs that run things or carry attached files.
+  assert.equal(one(pdfPart("%PDF-1.7\n1 0 obj << /OpenAction << /S /JavaScript /JS (app.alert(1)) >> >> endobj")), null);
+  assert.equal(one(pdfPart("%PDF-1.7\n1 0 obj << /Type /EmbeddedFile >> endobj")), null);
+  assert.equal(one(pdfPart("%PDF-1.7\n1 0 obj << /S /Launch /F (cmd.exe) >> endobj")), null);
+  // Too big (over 4 MB once decoded).
+  assert.equal(one(pdfPart("%PDF-1.7\n" + "x".repeat(4 * 1024 * 1024))), null);
+  // A plain PDF passes, with its name cleaned of folders and odd characters.
+  const ok = one(pdfPart("%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj", "..\\..\\evil<script>.pdf"));
+  assert.equal(ok[0].content[0].file.filename, "evil_script_.pdf");
 });

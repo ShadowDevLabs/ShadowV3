@@ -20,7 +20,7 @@ import { clientKey, rateLimit } from "./src/server/ratelimit.js";
 import { loadSignupGuard } from "./src/server/accounts/signup-guard.mjs";
 import { dusqRouter } from "./src/server/dusq.mjs";
 import { faviconRoute } from "./src/server/favicons.mjs";
-import { AI_MODELS, aiClient, aiKeyPool, aiLimiter, checkAiMessages, hasImages } from "./src/server/ai.mjs";
+import { AI_MODELS, aiClient, aiKeyPool, aiLimiter, checkAiMessages, hasFiles, hasImages } from "./src/server/ai.mjs";
 import { patchRuntime, PATCHES as RUNTIME_PATCHES } from "./src/server/runtime-patches.mjs";
 import { readFileSync } from "node:fs";
 import { deflateRawSync } from "node:zlib";
@@ -525,12 +525,15 @@ const aiKeys = aiKeyPool((process.env.WAVEAI_KEYS ?? "").split(",").map((k) => k
 if (!aiKeys.order().length) console.warn("[ai] WAVEAI_KEYS is not set: the AI page will answer 503");
 // Messages per user: per client (account, else IP or IPv6 /64) plus a server-wide daily budget that bounds the bill
 // however many clients a caller fakes. Counts are per process (per worker with SHADOW_WORKERS).
-// "Higher AI limits" (a Shadow role permission, set in the accounts admin panel) gets the elevated caps.
-// Free: 10 messages per 24 hours, screen questions included (they're /ask requests too).
+// "Shadow AI Pro" (the aiPlus role permission, set in the accounts admin panel) gets the elevated caps and Pro models.
+// Free: a hard 10 messages per 24 hours, screen questions included (they're /ask requests too).
+// Pro: 100 messages or 300k tokens (as WaveAI counts them: prompt, uploads and answer), whichever runs
+// out first; then it waits for the same 24-hour reset. Tokens keep long chats and PDFs from costing a fortune.
+const AI_PRO_TOKENS = 300_000;
 const aiLimits = aiLimiter({
   perMinute: 3,
   perDay: 10,
-  elevated: { perMinute: 15, perDay: 100 },
+  elevated: { perMinute: 15, perDay: 100, tokensPerDay: AI_PRO_TOKENS },
   globalPerDay: 5000,
   perClientInFlight: 3,
   globalInFlight: 24,
@@ -553,38 +556,65 @@ const csrfProtection = (req, res, next) =>
   validateRequest(req) ? next() : res.status(403).json({ error: "Invalid CSRF token" });
 
 // Route to get CSRF token
-app.get("/csrf-token", cookieParser(), (req, res) => {
+// Flood guard for the AI routes, before any parsing or account lookups: per network (IP, IPv6 /64),
+// generous because a whole school can share one address. Fair use per person is aiLimits' job.
+const aiFlood = rateLimit(300, "Too many requests from your network; wait a minute.");
+
+// The AI page's first call; `pro` only decides what it shows (the upload button), /ask enforces it.
+app.get("/csrf-token", aiFlood, cookieParser(), async (req, res) => {
+  const pro = !!accountService && (await accountService.allowed(req, "aiPlus").catch(() => false));
   // A cookie from an earlier secret (CSRF_SECRET unset, then a restart) gets replaced instead of throwing.
-  res.json({ csrfToken: generateToken(req, res, false, false) });
+  res.json({ csrfToken: generateToken(req, res, false, false), pro, usage: aiLimits.usage(aiClient(req.ip, accountService?.userId(req)), pro) });
 });
 
+// Screenshots are sent inline (a 1280px JPEG is well under 2 MB as base64). Pro uploads (PDFs and
+// images, inline too) get more room; the page keeps each PDF under 4 MB.
 const aiJson = express.json({ limit: "2mb" });
-// Screenshots are sent inline (a 1280px JPEG is well under 2 MB as base64).
+const aiJsonPro = express.json({ limit: "16mb" });
 app.post(
   "/ask",
-  rateLimit(30, "Too many AI requests; wait a minute."), // cheap first line, before any parsing
+  aiFlood, // cheap first line, before any parsing
   cookieParser(),
   csrfProtection,
   async (req, res, next) => {
     const elevated = !!accountService && (await accountService.allowed(req, "aiPlus").catch(() => false));
+    res.locals.elevated = elevated;
     res.locals.maxTokens = elevated ? 4096 : 1536; // caps cost per request
-    const release = aiLimits.take(aiClient(req.ip, accountService?.userId(req)), elevated);
-    if (typeof release === "string") return res.status(429).json({ error: release });
+    const client = aiClient(req.ip, accountService?.userId(req));
+    const release = aiLimits.take(client, elevated);
+    if (typeof release === "string") return res.status(429).json({ error: release, usage: aiLimits.usage(client, elevated) });
+    res.locals.usage = () => aiLimits.usage(client, elevated); // after the answer: what the usage card shows
     // Fires on finish, error and client abort alike. An answer that never came doesn't use up the day's messages.
     res.on("close", () => {
       if (res.statusCode !== 200) release.refund();
       release();
     });
-    res.locals.left = release.left;
+    res.locals.release = release;
     next();
   },
-  (req, res, next) => aiJson(req, res, (err) => (err ? res.status(err.status === 413 ? 413 : 400).json({ error: "Invalid request." }) : next())),
+  (req, res, next) =>
+    (res.locals.elevated ? aiJsonPro : aiJson)(req, res, (err) =>
+      err
+        ? res.status(err.status === 413 ? 413 : 400).json({ error: err.status === 413 ? "That's too much to send at once; try fewer or smaller files." : "Invalid request." })
+        : next(),
+    ),
   async (req, res) => {
-    const messages = checkAiMessages(req.body?.messages);
-    if (!messages) return res.status(400).json({ error: "Invalid messages." });
+    const pro = res.locals.elevated;
+    const messages = checkAiMessages(req.body?.messages, pro);
+    if (!messages) {
+      // Fine with Pro's allowance: it's an upload from someone without Pro.
+      if (!pro && checkAiMessages(req.body?.messages, true)) return res.status(403).json({ error: "Uploading files is a Shadow Pro feature." });
+      // Most likely a rejected upload: say what's allowed rather than "invalid".
+      const raw = JSON.stringify(req.body?.messages ?? "");
+      if (pro && /"type":"(file|image_url)"/.test(raw))
+        return res.status(400).json({ error: "That file can't be sent. Images and PDFs must be real ones, under 3 MB and 4 MB, and PDFs can't contain scripts or attached files." });
+      return res.status(400).json({ error: "Invalid messages." });
+    }
     const model = req.body.model;
     if (!Object.hasOwn(AI_MODELS, model)) return res.status(400).json({ error: "Unknown model." });
-    if (!AI_MODELS[model].vision && hasImages(messages)) return res.status(400).json({ error: "This model can't see your screen; pick GLM." });
+    if (AI_MODELS[model].pro && !pro) return res.status(403).json({ error: "That's a Shadow Pro model. Pick a free one, or get Pro for it." });
+    if (!AI_MODELS[model].vision && hasImages(messages)) return res.status(400).json({ error: "This model can't see images; pick another one." });
+    if (!AI_MODELS[model].files && hasFiles(messages)) return res.status(400).json({ error: "This model can't read PDFs; pick another one." });
     const keys = aiKeys.order();
     if (!keys.length) return res.status(503).json({ error: "AI is not available right now." });
 
@@ -620,6 +650,8 @@ app.post(
       }
       if (!response) throw dropped;
       const data = await response.json().catch(() => null);
+      const used = data?.usage?.total_tokens;
+      res.locals.release.spend(used); // billed even when the answer is unusable
       const content = data?.choices?.[0]?.message?.content;
       if (response.ok && !content && data?.choices?.[0]?.finish_reason === "length") {
         return res.status(502).json({ error: "The answer ran too long. Ask for something shorter, or split the question." });
@@ -629,7 +661,7 @@ app.post(
         console.error("[ai]", response.status, data?.error ?? data);
         return res.status(502).json({ error: response.status === 429 ? "AI is busy; try again shortly." : "AI request failed." });
       }
-      res.json({ message: content.trim(), left: res.locals.left });
+      res.json({ message: content.trim(), usage: res.locals.usage() });
     } catch (error) {
       console.error("[ai]", error?.message ?? error);
       if (!res.headersSent) res.status(502).json({ error: "AI request failed." });

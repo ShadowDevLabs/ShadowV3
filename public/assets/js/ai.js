@@ -12,7 +12,11 @@ const modelBtn = document.getElementById("model-btn");
 const modelList = document.getElementById("model-list");
 const screenShareBtn = document.getElementById("screen-share-btn");
 const composerHint = document.getElementById("screen-share-status");
+const attachBtn = document.getElementById("attach-btn");
+const attachInput = document.getElementById("attach-input");
+const attachmentsBar = document.getElementById("attachments");
 const quota = document.getElementById("quota");
+const usageCard = document.getElementById("usage");
 const chatList = document.getElementById("chat-list");
 const newChatBtn = document.getElementById("new-chat-btn");
 const chatSearch = document.getElementById("chat-search");
@@ -28,6 +32,11 @@ const STORAGE_KEY = "shadow-ai-sessions-v1";
 const MODEL_KEY = "shadow-ai-model";
 const CONTEXT_LIMIT = 12;
 const CONTEXT_CHARS = 32_000; // under the server's 40k, so a long chat drops its oldest turns instead of failing
+const CONTEXT_CHARS_PRO = 110_000; // under the server's 120k for Shadow AI Pro (pasted-in text files)
+// Uploads (Shadow AI Pro). The server allows 4 PDFs and 5 images (4 + a screenshot) per request.
+const MAX_UPLOADS = 4;
+const MAX_PDF_BYTES = 4 * 1024 * 1024;
+const MAX_TEXT_FILE = 100_000; // characters
 
 const ICONS = {
   chat: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg>',
@@ -39,9 +48,17 @@ const ICONS = {
   chevron: '<svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
   tick: '<svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>',
   close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  spark: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M18 6l-2.5 2.5M8.5 15.5L6 18"/></svg>',
+  pen: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="M13.5 6.5l4 4"/></svg>',
+  code: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/></svg>',
+  quiz: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/></svg>',
 };
 
 let csrfToken = null;
+let pro = false; // Shadow AI Pro, as the server reported it: shows the upload button
+let pending = []; // uploads waiting for the next message: { name, part }
+// A sent message's uploads, for this visit only: too big to save or sync, so saved chats keep just the names.
+const uploads = new WeakMap();
 let sessions = [];
 let deleted = {}; // chat id -> when it was deleted, so sync doesn't bring it back
 let lastWritten = ""; // the JSON this page last saved, to tell its own echo from another tab's edit
@@ -247,26 +264,33 @@ function deleteSession(id) {
   updateComposer();
 }
 
-function addMessageToSession(role, content, sessionId) {
+function addMessageToSession(role, content, sessionId, files = []) {
   const session = getSessionById(sessionId);
   if (!session) return;
-  session.messages.push({ role, content, createdAt: Date.now() });
-  if (role === USER && session.messages.filter((m) => m.role === USER).length === 1) session.title = compactTitle(content);
+  const message = { role, content, createdAt: Date.now() };
+  if (files.length) {
+    message.files = files.map((f) => f.name);
+    uploads.set(message, files.map((f) => f.part));
+  }
+  session.messages.push(message);
+  if (role === USER && session.messages.filter((m) => m.role === USER).length === 1) session.title = compactTitle(content || files[0]?.name || "");
   touchSession(session);
 }
 
 /* ---- thread ---- */
 
-function messageElement({ role, content }, animate) {
+function messageElement({ role, content, files }, animate) {
   const el = document.createElement("div");
   el.className = `message ${role}` + (animate ? " appear" : "");
   if (role === USER) {
     el.textContent = content;
+    if (Array.isArray(files) && files.length) el.append(fileChips(files.map(String)));
     return el;
   }
   const body = document.createElement("div");
   body.className = "body";
   body.innerHTML = renderMarkdown(content);
+  addCodeCopyButtons(body);
   const actions = document.createElement("div");
   actions.className = "msg-actions";
   const copy = document.createElement("button");
@@ -283,6 +307,26 @@ function messageElement({ role, content }, animate) {
   actions.append(copy);
   el.append(body, actions);
   return el;
+}
+
+/** A Copy button in each code block's header (renderMarkdown leaves the header for it). */
+function addCodeCopyButtons(root) {
+  for (const head of root.querySelectorAll(".code-head")) {
+    const code = head.nextElementSibling?.querySelector("code");
+    if (!code) continue;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "code-copy";
+    button.innerHTML = `${ICONS.copy}<span>Copy</span>`;
+    button.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(code.textContent);
+        button.innerHTML = `${ICONS.check}<span>Copied</span>`;
+        setTimeout(() => (button.innerHTML = `${ICONS.copy}<span>Copy</span>`), 1500);
+      } catch {}
+    });
+    head.append(button);
+  }
 }
 
 function errorElement(message, sessionId) {
@@ -312,6 +356,39 @@ function typingElement() {
   return el;
 }
 
+// Starters for an empty chat. A card fills the box rather than sending, so it never costs a message
+// by accident and can be tweaked first.
+const SUGGESTIONS = [
+  { icon: "spark", title: "Explain something", text: "in plain words", prompt: "Explain how black holes form, in plain words." },
+  { icon: "pen", title: "Help me write", text: "an email, essay or message", prompt: "Help me write a short, polite email asking my teacher for an extension." },
+  { icon: "code", title: "Fix my code", text: "find the bug and explain it", prompt: "Why doesn't this code work?\n\n" },
+  { icon: "quiz", title: "Quiz me", text: "on anything you're studying", prompt: "Quiz me with 5 questions on the causes of World War I, one at a time." },
+];
+
+function suggestionCards() {
+  const grid = document.createElement("div");
+  grid.className = "suggestions";
+  grid.append(
+    ...SUGGESTIONS.map(({ icon, title, text, prompt }) => {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "suggestion";
+      card.innerHTML = `${ICONS[icon]}<span class="title"></span><span class="text"></span>`;
+      card.querySelector(".title").textContent = title;
+      card.querySelector(".text").textContent = text;
+      card.addEventListener("click", () => {
+        textarea.value = prompt;
+        autosize();
+        updateComposer();
+        textarea.focus();
+        textarea.setSelectionRange(prompt.length, prompt.length);
+      });
+      return card;
+    }),
+  );
+  return grid;
+}
+
 /** Draws the whole active chat. `animateLast` fades in only the newest message. */
 function renderMessages({ animateLast = false } = {}) {
   const session = getActiveSession();
@@ -321,6 +398,7 @@ function renderMessages({ animateLast = false } = {}) {
     const empty = document.createElement("div");
     empty.className = "empty";
     empty.innerHTML = "<h1>How can I help?</h1><p>Ask anything, or share your screen and ask about what's on it.</p>";
+    empty.append(suggestionCards());
     return thread.replaceChildren(empty);
   }
 
@@ -379,6 +457,7 @@ function openModelList() {
       item.setAttribute("aria-selected", String(option.selected));
       item.innerHTML = `${logoFor(option)}<span class="text"><div class="title"></div><div class="note"></div></span>${ICONS.tick}`;
       item.querySelector(".title").textContent = option.text;
+      if (option.hasAttribute("data-pro")) item.querySelector(".title").insertAdjacentHTML("beforeend", ' <span class="pro-badge">PRO</span>');
       item.querySelector(".note").textContent = option.dataset.note || "";
       item.addEventListener("click", () => {
         setModel(option.value);
@@ -433,21 +512,202 @@ function autosize() {
 }
 
 function updateComposer() {
-  sendBtn.disabled = !textarea.value.trim() || pendingSessionId !== null;
+  const problem = uploadProblem();
+  sendBtn.disabled = (!textarea.value.trim() && !pending.length) || pendingSessionId !== null || Boolean(problem);
   const sharing = Boolean(screenStream);
-  composerHint.classList.toggle("warn", sharing && !selectedIsVision());
-  composerHint.textContent = !sharing
+  composerHint.classList.toggle("warn", Boolean(problem) || (sharing && !selectedIsVision()));
+  composerHint.textContent = problem
+    ? problem
+    : !sharing
     ? "AI can make mistakes. Check important info."
     : selectedIsVision()
       ? "Your screen is attached to each message."
-      : "This model can't see your screen. Switch to GLM to include it.";
+      : "This model can't see your screen. Switch to another model to include it.";
 }
 
-function showQuota(left) {
-  if (typeof left !== "number") return;
+/* ---- usage: the sidebar card and the top bar's count ---- */
+
+let usage = null; // the server's last report, plus `resetsAt` on this clock
+let usageTimer = null;
+
+const resetText = (ms) => {
+  const m = Math.max(1, Math.ceil(ms / 60_000));
+  return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
+};
+
+function usageRow(label, used, total, valueText) {
+  const share = total ? Math.min(1, used / total) : 0;
+  const row = document.createElement("div");
+  row.className = "usage-row" + (share >= 0.9 ? " low" : share >= 0.7 ? " mid" : "");
+  row.innerHTML = '<div class="usage-line"><span class="label"></span><span class="value"></span></div><div class="usage-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span></span></div>';
+  row.querySelector(".label").textContent = label;
+  row.querySelector(".value").textContent = valueText;
+  const bar = row.querySelector(".usage-bar");
+  bar.setAttribute("aria-label", `${label} used`);
+  bar.setAttribute("aria-valuenow", String(Math.round(share * 100)));
+  bar.firstElementChild.style.width = `${share * 100}%`;
+  return row;
+}
+
+/** Draws today's usage. Free: a hard message cap. Pro: messages and a token allowance, and running
+ * out of either means waiting for the same reset. */
+function renderUsage() {
+  if (!usage) return;
+  const { messages, perDay, tokens, tokensPerDay, resetsAt } = usage;
+  const left = Math.max(0, perDay - messages);
+  const tokenShare = tokensPerDay ? Math.min(1, tokens / tokensPerDay) : 0;
+  const msLeft = resetsAt ? resetsAt - Date.now() : null;
+  const fresh = msLeft === null || msLeft <= 0; // the window has ended: everything is back
+  const out = !fresh && (left === 0 || tokenShare >= 1);
+
+  const head = document.createElement("div");
+  head.className = "usage-head";
+  head.innerHTML = '<span class="plan"></span><span class="reset"></span>';
+  head.querySelector(".plan").textContent = pro ? "Shadow AI Pro" : "Free plan";
+  head.querySelector(".plan").classList.toggle("pro", pro);
+  head.querySelector(".reset").textContent = fresh ? "Resets daily" : `Resets in ${resetText(msLeft)}`;
+
+  const rows = [usageRow("Messages", fresh ? 0 : messages, perDay, `${fresh ? 0 : messages} / ${perDay}`)];
+  if (tokensPerDay) rows.push(usageRow("Allowance", fresh ? 0 : tokens, tokensPerDay, `${fresh ? 0 : Math.round(tokenShare * 100)}% used`));
+
+  const note = document.createElement("p");
+  note.className = "usage-note";
+  note.textContent = out
+    ? "You're out for now. Come back when it resets."
+    : pro
+      ? "Long chats and files use more allowance."
+      : "Pro: 10× messages, top models and file uploads.";
+  usageCard.classList.toggle("out", out);
+  usageCard.replaceChildren(head, ...rows, note);
+  usageCard.hidden = false;
+
+  // Top bar: the short version, for when the sidebar is out of view.
   quota.hidden = false;
-  quota.textContent = `${left} message${left === 1 ? "" : "s"} left today`;
-  quota.classList.toggle("low", left <= 3);
+  const shownLeft = fresh ? perDay : left;
+  quota.textContent = `${shownLeft} message${shownLeft === 1 ? "" : "s"} left today`;
+  quota.classList.toggle("low", !fresh && (left <= 3 || tokenShare >= 0.9));
+}
+
+function showUsage(report) {
+  if (!report || typeof report.perDay !== "number") return;
+  usage = { ...report, resetsAt: typeof report.resetsIn === "number" ? Date.now() + report.resetsIn : null };
+  renderUsage();
+  // Keeps "Resets in" counting down, and frees things up when the window ends.
+  usageTimer ??= setInterval(renderUsage, 30_000);
+}
+
+/* ---- uploads (Shadow AI Pro) ---- */
+
+const selectedReadsFiles = () => modelSelector.selectedOptions[0]?.hasAttribute("data-files") ?? false;
+
+/** Why the waiting uploads can't go to the chosen model, or "". */
+function uploadProblem() {
+  const name = modelSelector.selectedOptions[0]?.text ?? "This model";
+  if (pending.some((f) => f.part.type === "image_url") && !selectedIsVision()) return `${name} can't see images. Pick another model to send them.`;
+  if (pending.some((f) => f.part.type === "file") && !selectedReadsFiles()) return `${name} can't read PDFs. Pick another model to send them.`;
+  return "";
+}
+
+function fileChips(names, onRemove) {
+  const list = document.createElement("div");
+  list.className = "files";
+  list.append(
+    ...names.map((name, i) => {
+      const chip = document.createElement("span");
+      chip.className = "attachment";
+      chip.title = name;
+      const label = document.createElement("span");
+      label.className = "name";
+      label.textContent = name;
+      chip.append(label);
+      if (onRemove) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.innerHTML = ICONS.close;
+        remove.setAttribute("aria-label", `Remove ${name}`);
+        remove.addEventListener("click", () => onRemove(i));
+        chip.append(remove);
+      }
+      return chip;
+    }),
+  );
+  return list;
+}
+
+function renderAttachments() {
+  attachmentsBar.hidden = pending.length === 0;
+  attachmentsBar.replaceChildren(
+    ...fileChips(
+      pending.map((f) => f.name),
+      (i) => {
+        pending.splice(i, 1);
+        renderAttachments();
+        textarea.focus();
+      },
+    ).childNodes,
+  );
+  updateComposer();
+}
+
+const readDataUrl = (file) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+
+/** An image as a JPEG at most 1600px across, like screenshots: keeps the request small. */
+async function imageDataUrl(file) {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return canvas.toDataURL("image/jpeg", 0.85);
+}
+
+/** A file as a message part: images and PDFs go as attachments, anything else is read as text. */
+async function readUpload(file) {
+  const name = file.name || "file";
+  if (file.type.startsWith("image/")) {
+    try {
+      return { name, part: { type: "image_url", image_url: { url: await imageDataUrl(file) } } };
+    } catch {
+      throw new Error(`Couldn't open ${name} as an image.`);
+    }
+  }
+  if (file.type === "application/pdf" || /\.pdf$/i.test(name)) {
+    if (file.size > MAX_PDF_BYTES) throw new Error(`${name} is over 4 MB.`);
+    const url = (await readDataUrl(file)).replace(/^data:[^;,]*;base64,/, "data:application/pdf;base64,");
+    return { name, part: { type: "file", file: { filename: name, file_data: url } } };
+  }
+  const text = await file.text();
+  if (text.includes("\u0000")) throw new Error(`${name} isn't an image, PDF or text file.`);
+  if (text.length > MAX_TEXT_FILE) throw new Error(`${name} is too long to send.`);
+  return { name, part: { type: "text", text: `File: ${name}\n\`\`\`\n${text}\n\`\`\`` } };
+}
+
+async function addUploads(files) {
+  let error = "";
+  for (const file of files) {
+    if (pending.length >= MAX_UPLOADS) {
+      error = `You can attach up to ${MAX_UPLOADS} files per message.`;
+      break;
+    }
+    try {
+      pending.push(await readUpload(file));
+    } catch (e) {
+      error = e instanceof Error ? e.message : "Couldn't read that file.";
+    }
+  }
+  renderAttachments();
+  if (error) {
+    composerHint.classList.add("warn");
+    composerHint.textContent = error;
+  }
 }
 
 /* ---- server ---- */
@@ -455,7 +715,11 @@ function showQuota(left) {
 async function getCsrfToken() {
   try {
     const response = await fetch("/csrf-token", { credentials: "include" });
-    return (await response.json()).csrfToken;
+    const data = await response.json();
+    pro = data.pro === true;
+    attachBtn.hidden = !pro;
+    showUsage(data.usage);
+    return data.csrfToken;
   } catch {
     return null;
   }
@@ -475,6 +739,7 @@ async function requestAssistantResponse(messages, model, retried = false) {
     throw new Error("Couldn't reach Shadow AI. Check your connection and try again.");
   }
   const data = await response.json().catch(() => null);
+  showUsage(data?.usage); // also sent with a limit error, so the card shows when it resets
   // The token cookie can expire or be cleared while the page stays open: fetch a fresh pair once.
   if (response.status === 403 && data?.error === "Invalid CSRF token" && !retried) {
     csrfToken = await getCsrfToken();
@@ -487,7 +752,6 @@ async function requestAssistantResponse(messages, model, retried = false) {
   if (!response.ok || typeof data?.message !== "string") {
     throw new Error(data?.error || `Shadow AI couldn't answer (${response.status}).`);
   }
-  showQuota(data.left);
   return data.message;
 }
 
@@ -497,18 +761,21 @@ async function buildOutboundMessages(sessionId) {
   const session = getSessionById(sessionId);
   if (!session) return [];
   const context = [];
-  let chars = 0;
+  let chars = 0, images = 0, pdfs = 0;
+  // Earlier uploads go again so follow-ups can ask about them: newest first, within the server's
+  // per-request caps, and only what the chosen model can take.
+  const keep = (part) =>
+    part.type === "image_url" ? selectedIsVision() && ++images <= MAX_UPLOADS : part.type === "file" ? selectedReadsFiles() && ++pdfs <= MAX_UPLOADS : true;
   for (const m of session.messages.slice(-CONTEXT_LIMIT).reverse()) {
-    chars += m.content.length;
-    if (context.length && chars > CONTEXT_CHARS) break;
-    context.unshift({ role: m.role, content: m.content });
+    const parts = (uploads.get(m) ?? []).filter(keep);
+    chars += m.content.length + parts.reduce((n, p) => n + (p.text?.length ?? 0), 0);
+    if (context.length && chars > (pro ? CONTEXT_CHARS_PRO : CONTEXT_CHARS)) break;
+    context.unshift({ role: m.role, content: parts.length ? [{ type: "text", text: m.content }, ...parts] : m.content });
   }
   const latest = context.at(-1);
   if (screenStream && selectedIsVision() && latest?.role === USER) {
-    latest.content = [
-      { type: "text", text: latest.content },
-      { type: "image_url", image_url: { url: await captureScreenFrameDataUrl() } },
-    ];
+    const shot = { type: "image_url", image_url: { url: await captureScreenFrameDataUrl() } };
+    latest.content = Array.isArray(latest.content) ? [...latest.content, shot] : [{ type: "text", text: latest.content }, shot];
   }
   return context;
 }
@@ -537,9 +804,12 @@ async function respond(sessionId) {
 async function sendMsg() {
   const message = textarea.value.trim();
   const sessionId = activeSessionId;
-  if (!message || !sessionId || pendingSessionId) return;
+  if ((!message && !pending.length) || !sessionId || pendingSessionId || uploadProblem()) return;
   lastError = null;
-  addMessageToSession(USER, message, sessionId);
+  const files = pending;
+  pending = [];
+  renderAttachments();
+  addMessageToSession(USER, message, sessionId, files);
   textarea.value = "";
   autosize();
   renderMessages({ animateLast: true });
@@ -666,6 +936,7 @@ const PIP_CSS = `
   .out pre { overflow-x: auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
   .out code { padding: 1px 4px; border-radius: 4px; background: var(--surface-hover); }
   .out pre code { padding: 0; background: none; }
+  .out .code-head { margin: 8px 0 -4px; color: var(--muted); font-size: 11px; text-transform: lowercase; }
   .out a { color: var(--accent-light); }
   .typing { display: flex; gap: 5px; padding: 6px 0; }
   .typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: blink 1.2s infinite ease-in-out both; }
@@ -911,6 +1182,13 @@ async function init() {
   screenShareBtn.addEventListener("click", async () => {
     if (screenStream) return stopScreenShare();
     if (await startScreenShare()) await openAssistantWindow();
+  });
+  attachBtn.addEventListener("click", () => attachInput.click());
+  attachInput.addEventListener("change", async () => {
+    const files = [...attachInput.files];
+    attachInput.value = ""; // picking the same file again still fires change
+    await addUploads(files);
+    textarea.focus();
   });
   newChatBtn.addEventListener("click", createAndSwitchSession);
   chatSearch.addEventListener("input", renderChatList);
