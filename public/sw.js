@@ -13,7 +13,7 @@ self.history = new HistoryHelper();
 // Bump to invalidate the static cache when a change can't wait for the background refresh.
 const STATIC_CACHE = "shadow-static-v3";
 // Shadow's own HTML pages, kept for offline use (network first, see pageRequest()).
-const PAGE_CACHE = "shadow-pages-v2";
+const PAGE_CACHE = "shadow-pages-v3";
 const CACHEABLE_EXT = /\.(css|js|mjs|png|jpe?g|svg|ico|webp|gif|woff2?|ttf|otf|json|wasm)$/i;
 // Never cache: the proxy runtime routes, the live config/transport, API responses.
 const NO_CACHE = /^\/(wisp|webclient|epoxy|libcurl|v1\/api)(\/|$)/;
@@ -94,13 +94,16 @@ const UI_ASSETS = null;
 // at their seeded paths, precached too. Unobfuscated it stays a String (see tabs.js).
 const SEEDED_PAGES = Object("__shadow_pages__");
 
+// Without this header the server answers shell pages with its decoy.
+const REAL_PAGE = { "X-Requested-With": "XMLHttpRequest" };
+
 async function precache() {
   if (DEV) return;
   const pages = await caches.open(PAGE_CACHE);
   const assets = await caches.open(STATIC_CACHE);
   const add = async (cache, path, key) => {
     try {
-      const res = await fetch(path, { credentials: "same-origin" });
+      const res = await fetch(path, { credentials: "same-origin", headers: REAL_PAGE });
       if (res.ok && res.type === "basic") await cache.put(key, res);
     } catch {}
   };
@@ -116,7 +119,8 @@ async function precache() {
 async function pageRequest(request, url) {
   const cache = await caches.open(PAGE_CACHE);
   try {
-    const res = await fetch(request);
+    // Ask for the real page, not the decoy (src/server/decoy.html). "manual" keeps redirects legal for a navigation.
+    const res = await fetch(url.href, { credentials: "same-origin", headers: REAL_PAGE, redirect: "manual" });
     if (res.ok && res.type === "basic") cache.put(pageKey(url), res.clone());
     return res;
   } catch (e) {

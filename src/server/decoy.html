@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script>
+(function () {
+  // Real page: same URL with this header. The flag survives document.open, so a decoy answer can't loop.
+  if (window.__fn) return;
+  window.__fn = 1;
+  // The decoy stays up at least this long (fetched in parallel), so quick JS crawlers see it too.
+  var shown = new Promise(function (r) { setTimeout(r, 500); });
+  fetch(location.href, { headers: { "X-Requested-With": "XMLHttpRequest" }, credentials: "same-origin" })
+    .then(function (r) { if (!r.ok) throw r.status; return r.text(); })
+    .then(function (html) { return shown.then(function () { return html; }); })
+    .then(function (html) { window.__fnSwapped = 1; document.open(); document.write(html); document.close(); })
+    .catch(function () {});
+})();
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fieldnotes Learning – Free Courses, Practice &amp; Study Tools</title>
+<meta name="description" content="Fieldnotes Learning offers free courses in math, science, history and English with interactive practice, flashcards, study tools and progress tracking for students and teachers.">
+<meta name="keywords" content="free online courses, study guides, practice questions, flashcards, algebra, biology, chemistry, world history, homework help">
+<meta property="og:title" content="Fieldnotes Learning">
+<meta property="og:description" content="Free courses, practice and study tools for middle and high school.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#1f6feb">
+<style>
+  :root { --ink:#16202c; --muted:#5b6878; --line:#e3e8ef; --bg:#f6f8fb; --card:#fff; --brand:#1f6feb; --brand2:#0e9f6e; --warn:#d97706; --bad:#dc2626; --radius:14px; }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; font: 15px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: var(--ink); background: var(--bg); }
+  a { color: var(--brand); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 22px; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 10px; padding: 10px 16px; font: 600 14px/1 inherit; cursor: pointer; background: var(--brand); color: #fff; }
+  .btn:hover { filter: brightness(1.08); text-decoration: none; }
+  .btn.ghost { background: #fff; color: var(--ink); border: 1px solid var(--line); }
+  .btn.sm { padding: 7px 11px; font-size: 13px; }
+  .tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 99px; background: #eaf2ff; color: var(--brand); }
+  .tag.sci { background: #e7f8f1; color: #08754f; } .tag.hist { background: #fdf2e3; color: #9a5408; } .tag.eng { background: #f3ecff; color: #6d3fd1; }
+  svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+  .notice { background: #0f2a4d; color: #dbe7ff; font-size: 13px; text-align: center; padding: 8px 16px; }
+  .notice b { color: #fff; }
+  header.top { background: #fff; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20; }
+  header.top .wrap { display: flex; align-items: center; gap: 22px; height: 66px; }
+  .logo { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 19px; color: var(--ink); }
+  .logo:hover { text-decoration: none; }
+  .logo i { width: 34px; height: 34px; border-radius: 9px; background: linear-gradient(135deg, var(--brand), var(--brand2)); display: grid; place-items: center; color: #fff; font-style: normal; }
+  nav.main { display: flex; gap: 18px; font-weight: 600; font-size: 14px; }
+  nav.main a { color: var(--muted); }
+  nav.main a:hover { color: var(--ink); text-decoration: none; }
+  form.search { margin-left: auto; display: flex; align-items: center; gap: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; height: 38px; width: 280px; color: var(--muted); }
+  form.search input { border: 0; background: none; outline: none; font: inherit; width: 100%; color: var(--ink); }
+
+  .hero { background: radial-gradient(1200px 400px at 80% -10%, #dbe9ff 0, transparent 60%), linear-gradient(#fff, var(--bg)); padding: 56px 0 40px; }
+  .hero .wrap { display: grid; grid-template-columns: 1.15fr .85fr; gap: 40px; align-items: center; }
+  .hero h1 { font-size: 44px; line-height: 1.1; margin: 0 0 14px; letter-spacing: -0.02em; }
+  .hero p.lead { font-size: 18px; color: var(--muted); margin: 0 0 24px; max-width: 560px; }
+  .stats { display: flex; gap: 28px; margin-top: 30px; }
+  .stats b { display: block; font-size: 24px; }
+  .stats span { color: var(--muted); font-size: 13px; }
+  .hero-card { background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 22px; box-shadow: 0 20px 50px -25px rgba(20,40,80,.35); }
+  .hero-card h3 { margin: 0 0 4px; font-size: 15px; }
+  .streak { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin: 14px 0; }
+  .streak div { height: 34px; border-radius: 7px; background: #e8eef7; font-size: 11px; display: grid; place-items: center; color: var(--muted); }
+  .streak div.on { background: var(--brand2); color: #fff; }
+  .goal { height: 9px; border-radius: 99px; background: #e8eef7; overflow: hidden; }
+  .goal i { display: block; height: 100%; background: linear-gradient(90deg, var(--brand), var(--brand2)); }
+
+  section.block { padding: 48px 0; }
+  section.block h2 { font-size: 28px; margin: 0 0 6px; letter-spacing: -0.01em; }
+  section.block p.sub { color: var(--muted); margin: 0 0 24px; }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; }
+
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+  .filters input { position: absolute; opacity: 0; pointer-events: none; }
+  .filters label { padding: 7px 14px; border-radius: 99px; border: 1px solid var(--line); background: #fff; font-weight: 600; font-size: 13px; cursor: pointer; }
+  #f-all:checked ~ .filters [for=f-all], #f-math:checked ~ .filters [for=f-math], #f-sci:checked ~ .filters [for=f-sci], #f-hist:checked ~ .filters [for=f-hist], #f-eng:checked ~ .filters [for=f-eng] { background: var(--ink); color: #fff; border-color: var(--ink); }
+  #f-math:checked ~ .courses .course:not([data-s=math]), #f-sci:checked ~ .courses .course:not([data-s=sci]),
+  #f-hist:checked ~ .courses .course:not([data-s=hist]), #f-eng:checked ~ .courses .course:not([data-s=eng]) { display: none; }
+  .courses { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  .course { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; display: flex; flex-direction: column; transition: transform .15s, box-shadow .15s; }
+  .course:hover { transform: translateY(-2px); box-shadow: 0 12px 30px -18px rgba(20,40,80,.4); }
+  .course .art { height: 96px; display: grid; place-items: center; color: #fff; }
+  .course .art svg { width: 44px; height: 44px; stroke-width: 1.6; }
+  .course .body { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+  .course h3 { margin: 2px 0 0; font-size: 16px; }
+  .course p { margin: 0; color: var(--muted); font-size: 13px; flex: 1; }
+  .course .meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .course .goal { margin-top: 4px; height: 6px; }
+  .empty { display: none; color: var(--muted); padding: 20px 0; }
+
+  .lesson { display: grid; grid-template-columns: 250px 1fr; gap: 20px; }
+  .toc { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+  .toc li { padding: 9px 12px; border-radius: 9px; display: flex; gap: 10px; align-items: center; color: var(--muted); }
+  .toc li.cur { background: #eaf2ff; color: var(--brand); font-weight: 600; }
+  .toc li.done { color: var(--ink); }
+  .toc li.done::before { content: "\2713"; color: var(--brand2); font-weight: 700; }
+  .tabs input { position: absolute; opacity: 0; pointer-events: none; }
+  .tabs .bar { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
+  .tabs .bar label { padding: 10px 14px; cursor: pointer; font-weight: 600; font-size: 14px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .tabs .pane { display: none; }
+  #t1:checked ~ .bar [for=t1], #t2:checked ~ .bar [for=t2], #t3:checked ~ .bar [for=t3] { color: var(--brand); border-color: var(--brand); }
+  #t1:checked ~ .p1, #t2:checked ~ .p2, #t3:checked ~ .p3 { display: block; }
+  .callout { border-left: 4px solid var(--brand); background: #f3f8ff; padding: 12px 16px; border-radius: 0 10px 10px 0; margin: 16px 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: var(--bg); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .q { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 0 0 12px; }
+  .q legend { font-weight: 700; padding: 0 4px; }
+  .q label { display: flex; gap: 10px; align-items: center; padding: 7px 10px; border-radius: 8px; cursor: pointer; }
+  .q label:hover { background: var(--bg); }
+  .q .fb { display: none; font-size: 13px; font-weight: 600; margin-top: 6px; }
+  .q:has(input[data-c]:checked) .fb.right { display: block; color: var(--brand2); }
+  .q:has(input:not([data-c]):checked) .fb.wrong { display: block; color: var(--bad); }
+  .score { font-weight: 700; margin-left: 12px; }
+
+  .deck { perspective: 900px; }
+  .flash { display: block; height: 210px; cursor: pointer; position: relative; }
+  .flash input { position: absolute; opacity: 0; }
+  .flash .face { position: absolute; inset: 0; border-radius: 16px; display: grid; place-items: center; text-align: center; padding: 24px; backface-visibility: hidden; transition: transform .45s; border: 1px solid var(--line); }
+  .flash .front { background: #fff; font-size: 24px; font-weight: 700; }
+  .flash .back { background: linear-gradient(135deg, #eaf2ff, #e7f8f1); transform: rotateY(180deg); font-size: 16px; }
+  .flash input:checked ~ .front { transform: rotateY(-180deg); }
+  .flash input:checked ~ .back { transform: rotateY(0); }
+  .deck-ctl { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; color: var(--muted); font-size: 13px; }
+
+  .tools { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 20px; }
+  .calc .screen { background: #0f1b2b; color: #e6f0ff; border-radius: 10px; padding: 12px 14px; text-align: right; font: 600 22px/1.3 ui-monospace, Consolas, monospace; min-height: 70px; word-break: break-all; }
+  .calc .screen small { display: block; font-size: 12px; color: #8aa0bf; min-height: 16px; }
+  .keys { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 10px; }
+  .keys button { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 10px 0; font: 600 14px inherit; cursor: pointer; }
+  .keys button:hover { background: var(--bg); }
+  .keys .op { background: #eaf2ff; color: var(--brand); } .keys .eq { background: var(--brand); color: #fff; border-color: var(--brand); }
+  .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .field input, .field select { font: 15px inherit; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: #fff; }
+  .result { font-size: 20px; font-weight: 700; padding: 10px 0 0; }
+  .ptable { display: grid; grid-template-columns: repeat(18, 1fr); gap: 3px; }
+  .ptable button { aspect-ratio: 1; border: 0; border-radius: 5px; font: 700 11px inherit; cursor: pointer; color: #13304f; padding: 0; }
+  .ptable .nm { background: #cfe8ff; } .ptable .ng { background: #e5dbff; } .ptable .am { background: #ffd8d1; } .ptable .ae { background: #ffe9c7; }
+  .ptable .md { background: #d8f3e3; } .ptable .hl { background: #fff4b8; } .ptable .ml { background: #e6e9ee; }
+  .el-info { margin-top: 12px; font-size: 14px; min-height: 44px; }
+
+  .planner ul { list-style: none; margin: 12px 0 0; padding: 0; }
+  .planner li { display: flex; align-items: center; gap: 10px; padding: 9px 4px; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .planner li.done span { text-decoration: line-through; color: var(--muted); }
+  .planner li button { margin-left: auto; border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 16px; }
+  .planner form { display: flex; gap: 8px; }
+  .planner form input { flex: 1; font: inherit; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; }
+  .timer { text-align: center; }
+  .timer .clock { font: 700 54px/1 ui-monospace, Consolas, monospace; margin: 14px 0; letter-spacing: .02em; }
+  .timer .modes { display: flex; justify-content: center; gap: 6px; margin-bottom: 8px; }
+
+  .quotes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .quotes blockquote { margin: 0; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; font-size: 14px; }
+  .quotes cite { display: block; margin-top: 10px; font-style: normal; color: var(--muted); font-size: 13px; }
+
+  footer { background: #0f1b2b; color: #9fb0c7; padding: 44px 0 26px; margin-top: 30px; font-size: 14px; }
+  footer .cols { display: grid; grid-template-columns: 1.5fr 1fr 1fr 1fr; gap: 26px; }
+  footer h4 { color: #fff; margin: 0 0 10px; font-size: 14px; }
+  footer a { color: #9fb0c7; display: block; padding: 3px 0; }
+  footer .legal { border-top: 1px solid #22324a; margin-top: 30px; padding-top: 18px; font-size: 12px; display: flex; justify-content: space-between; }
+  .toast { position: fixed; bottom: 22px; left: 50%; transform: translate(-50%, 30px); background: var(--ink); color: #fff; padding: 11px 18px; border-radius: 10px; font-size: 14px; opacity: 0; transition: .25s; pointer-events: none; z-index: 50; }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  @media (max-width: 980px) {
+    nav.main { display: none; } form.search { width: 100%; }
+    .hero .wrap, .lesson, .two, .tools, .quotes, footer .cols { grid-template-columns: 1fr; }
+    .courses { grid-template-columns: repeat(2, 1fr); } .hero h1 { font-size: 34px; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></symbol>
+  <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 19a2 2 0 0 0 1.8 3h11.4a2 2 0 0 0 1.8-3L14 9V3"/><path d="M7 15h10"/></symbol>
+  <symbol id="i-sigma" viewBox="0 0 24 24"><path d="M18 7V4H6l6 8-6 8h12v-3"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></symbol>
+  <symbol id="i-dna" viewBox="0 0 24 24"><path d="M4 2c0 6 16 6 16 12M4 22c0-6 16-6 16-12"/><path d="M7 6h10M7 18h10M9 12h6"/></symbol>
+  <symbol id="i-atom" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.5"/><ellipse cx="12" cy="12" rx="10" ry="4"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(120 12 12)"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/></symbol>
+  <symbol id="i-scroll" viewBox="0 0 24 24"><path d="M8 21h10a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2H8"/><path d="M8 21a2 2 0 0 1-2-2V5a2 2 0 1 0-4 0v2h4"/><path d="M11 8h6M11 12h6M11 16h4"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="m6 4 14 8-14 8z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+</svg>
+
+<div class="notice"><b>New:</b> AP Biology Unit 3 practice sets are live. Finals review packs for algebra and chemistry are available in the course pages.</div>
+
+<header class="top">
+  <div class="wrap">
+    <a class="logo" href="#top"><i>F</i>Fieldnotes</a>
+    <nav class="main" aria-label="Main">
+      <a href="#courses">Courses</a><a href="#lesson">Lessons</a><a href="#practice">Practice</a><a href="#tools">Study tools</a><a href="#planner">Planner</a><a href="#teachers">For teachers</a>
+    </nav>
+    <form class="search" id="search" role="search" action="#courses">
+      <svg class="i"><use href="#i-search"/></svg>
+      <input name="q" id="q" type="search" placeholder="Search courses, e.g. algebra" aria-label="Search courses" autocomplete="off">
+    </form>
+    <a class="btn" href="#courses">Start learning</a>
+  </div>
+</header>
+
+<section class="hero" id="top">
+  <div class="wrap">
+    <div>
+      <span class="tag">Free for every student</span>
+      <h1>Learn it once. Remember it for the test.</h1>
+      <p class="lead">Short lessons, worked examples and spaced practice for middle and high school math, science, history and English. No ads, no paywall, and your progress saves automatically.</p>
+      <a class="btn" href="#courses"><svg class="i"><use href="#i-play"/></svg>Browse courses</a>
+      <a class="btn ghost" href="#practice">Take a practice quiz</a>
+      <div class="stats">
+        <div><b>420+</b><span>lessons</span></div>
+        <div><b>9,800</b><span>practice questions</span></div>
+        <div><b>36</b><span>courses</span></div>
+        <div><b>4.8/5</b><span>student rating</span></div>
+      </div>
+    </div>
+    <div class="hero-card" aria-label="Your week">
+      <h3>Your week</h3>
+      <span style="color:var(--muted);font-size:13px" id="streak-label">Study a little every day to build a streak.</span>
+      <div class="streak" id="streak"><div>M</div><div>T</div><div>W</div><div>T</div><div>F</div><div>S</div><div>S</div></div>
+      <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:6px"><b>Weekly goal</b><span id="goal-label">0 of 5 lessons</span></div>
+      <div class="goal"><i id="goal-bar" style="width:0%"></i></div>
+      <div style="margin-top:16px;font-size:13px;color:var(--muted)">Up next</div>
+      <div style="display:flex;align-items:center;gap:10px;margin-top:6px">
+        <svg class="i" style="color:var(--brand2)"><use href="#i-dna"/></svg>
+        <div style="flex:1"><b style="font-size:14px">Cellular Respiration</b><div style="font-size:12px;color:var(--muted)">Biology · Unit 3 · 12 min</div></div>
+        <a class="btn sm" href="#lesson">Resume</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="courses">
+  <div class="wrap">
+    <h2>Courses</h2>
+    <p class="sub">Every course follows the standard school-year sequence and includes unit tests, review packs and teacher notes.</p>
+    <input type="radio" name="f" id="f-all" checked><input type="radio" name="f" id="f-math"><input type="radio" name="f" id="f-sci"><input type="radio" name="f" id="f-hist"><input type="radio" name="f" id="f-eng">
+    <div class="filters">
+      <label for="f-all">All subjects</label><label for="f-math">Math</label><label for="f-sci">Science</label><label for="f-hist">History</label><label for="f-eng">English</label>
+    </div>
+    <div class="courses" id="course-list">
+      <article class="course" data-s="math" data-id="alg1">
+        <div class="art" style="background:linear-gradient(135deg,#1f6feb,#5b9cff)"><svg class="i"><use href="#i-sigma"/></svg></div>
+        <div class="body"><span class="tag">Math</span><h3>Algebra I</h3><p>Linear equations, inequalities, functions, systems and an introduction to quadratics.</p>
+        <div class="meta"><span>48 lessons</span><span>Grades 8–9</span></div><div class="goal"><i style="width:0%"></i></div></div>
+      </article>
+      <article class="course" data-s="math" data-id="geo">
+        <div class="art" style="background:linear-gradient(135deg,#3d5afe,#8c9eff)"><svg class="i"><use href="#i-chart"/></svg></div>
+        <div class="body"><span class="tag">Math</span><h3>Geometry</h3><p>Proofs, congruence, similarity, right triangles, trigonometry, circles and volume.</p>
+        <div class="meta"><span>52 lessons</span><span>Grades 9–10</span></div><div class="goal"><i style="width:0%"></i></div></div>
+      </article>
+      <article class="course" data-s="sci" data-id="bio">
+        <div class="art" style="background:linear-gradient(135deg,#0e9f6e,#4fd1a0)"><svg class="i"><use href="#i-dna"/></svg></div>
+        <div class="body"><span class="tag sci">Science</span><h3>Biology</h3><p>Cells, energy, genetics, evolution and ecology, with lab simulations for each unit.</p>
+        <div class="meta"><span>56 lessons</span><span>Grades 9–10</span></div><div class="goal"><i style="width:0%"></i></div></div>
+      </article>
+      <article class="course" data-s="sci" data-id="chem">
+        <div class="art" style="background:linear-gradient(135deg,#0891b2,#5fd4ea)"><svg class="i"><use href="#i-atom"/></svg></div>
+        <div class="body"><span class="tag sci">Science</span><h3>Chemistry</h3><p>Atomic structure, bonding, reactions, stoichiometry, gases, acids and bases.</p>
+        <div class="meta"><span>50 lessons</span><span>Grades 10–11</span></div><div class="goal"><i style="width:0%"></i></div></div>
+      </article>
+      <article class="course" data-s="sci" data-id="phys">
+        <div class="art" style="background:linear-gradient(135deg,#7c3aed,#b794f6)"><svg class="i"><use href="#i-flask"/></svg></div>
+        <div class="body"><span class="tag sci">Science</span><h3>Physics</h3><p>Motion, forces, energy, momentum, waves and circuits with worked problem sets.</p>
+        <div class="meta"><span>44 lessons</span><span>Grades 11–12</span></div><div class="goal"><i style="width:0%"></i></div></div>
+      </article>
+      <article class="course" data-s="hist" data-id="world">
+        <div class="art" style="background:linear-gradient(135deg,#d97706,#fbbf63)"><svg class="i"><use href="#i-globe"/></svg></div>
+        <div class="body"><span class="tag hist">History</span><h3>World History</h3><p>From early civilizations to the modern era, with primary sources and timelines.</p>
+        <div class="meta"><span>60 lessons</span><span>Grades 9–10</span></div><div class="goal"><i style="width:0%"></i></div></div>
+      </article>
+      <article class="course" data-s="hist" data-id="civics">
+        <div class="art" style="background:linear-gradient(135deg,#b45309,#e9a45b)"><svg class="i"><use href="#i-scroll"/></svg></div>
+        <div class="body"><span class="tag hist">History</span><h3>Civics &amp; Government</h3><p>Founding documents, the three branches, elections, rights and landmark court cases.</p>
+        <div class="meta"><span>32 lessons</span><span>Grades 11–12</span></div><div class="goal"><i style="width:0%"></i></div></div>
+      </article>
+      <article class="course" data-s="eng" data-id="writing">
+        <div class="art" style="background:linear-gradient(135deg,#6d3fd1,#a98bf0)"><svg class="i"><use href="#i-pen"/></svg></div>
+        <div class="body"><span class="tag eng">English</span><h3>Essay Writing</h3><p>Thesis statements, evidence, paragraph structure, citations and revision checklists.</p>
+        <div class="meta"><span>28 lessons</span><span>Grades 8–12</span></div><div class="goal"><i style="width:0%"></i></div></div>
+      </article>
+    </div>
+    <p class="empty" id="empty">No courses match your search. Try “biology” or “essay”.</p>
+  </div>
+</section>
+
+<section class="block" id="lesson" style="background:#fff;border-top:1px solid var(--line);border-bottom:1px solid var(--line)">
+  <div class="wrap">
+    <h2>Biology · Unit 3: Cellular Energy</h2>
+    <p class="sub">Lesson 3.4 · 12 minute read · Aligned to NGSS HS-LS1-7</p>
+    <div class="lesson">
+      <aside>
+        <ul class="toc" id="toc">
+          <li class="done" data-l="3.1">3.1 ATP and energy</li>
+          <li class="done" data-l="3.2">3.2 Enzymes</li>
+          <li class="done" data-l="3.3">3.3 Photosynthesis</li>
+          <li class="cur" data-l="3.4">3.4 Cellular respiration</li>
+          <li data-l="3.5">3.5 Fermentation</li>
+          <li data-l="3.6">3.6 Unit review</li>
+        </ul>
+        <div style="margin-top:14px"><button class="btn sm" id="complete" type="button"><svg class="i"><use href="#i-check"/></svg>Mark lesson complete</button></div>
+      </aside>
+      <div class="tabs">
+        <input type="radio" name="t" id="t1" checked><input type="radio" name="t" id="t2"><input type="radio" name="t" id="t3">
+        <div class="bar"><label for="t1">Lesson</label><label for="t2">Key terms</label><label for="t3">Diagram</label></div>
+        <div class="pane p1">
+          <p>Every living cell needs a steady supply of usable energy. <b>Cellular respiration</b> is the process cells use to release the chemical energy stored in glucose and capture it in molecules of <b>ATP</b> (adenosine triphosphate), the cell's energy currency.</p>
+          <div class="callout"><b>Overall equation:</b> C<sub>6</sub>H<sub>12</sub>O<sub>6</sub> + 6O<sub>2</sub> → 6CO<sub>2</sub> + 6H<sub>2</sub>O + energy (about 36–38 ATP)</div>
+          <p><b>1. Glycolysis</b> happens in the cytoplasm and does not need oxygen. One glucose molecule is split into two molecules of pyruvate, producing a net gain of 2 ATP and 2 NADH.</p>
+          <p><b>2. The Krebs cycle</b> (citric acid cycle) takes place in the mitochondrial matrix. Pyruvate is broken down completely, releasing CO<sub>2</sub> and loading electron carriers NADH and FADH<sub>2</sub>.</p>
+          <p><b>3. The electron transport chain</b> sits in the inner mitochondrial membrane. Electrons from NADH and FADH<sub>2</sub> pass along a chain of proteins, pumping hydrogen ions across the membrane. As those ions flow back through ATP synthase, the cell makes roughly 32–34 ATP. Oxygen is the final electron acceptor and combines with hydrogen to form water.</p>
+          <p>Without oxygen, the chain stops, and cells rely on <b>fermentation</b>, which regenerates NAD<sup>+</sup> so glycolysis can continue but yields only 2 ATP per glucose. You'll study it in lesson 3.5.</p>
+        </div>
+        <div class="pane p2">
+          <table>
+            <thead><tr><th>Term</th><th>Definition</th></tr></thead>
+            <tbody>
+              <tr><td><b>ATP</b></td><td>Adenosine triphosphate, the molecule cells use to store and transfer energy.</td></tr>
+              <tr><td><b>Glycolysis</b></td><td>Splitting of glucose into two pyruvate molecules in the cytoplasm; anaerobic.</td></tr>
+              <tr><td><b>Mitochondrion</b></td><td>Organelle where the Krebs cycle and electron transport chain take place.</td></tr>
+              <tr><td><b>NADH / FADH<sub>2</sub></b></td><td>Electron carriers that deliver high-energy electrons to the transport chain.</td></tr>
+              <tr><td><b>ATP synthase</b></td><td>Enzyme that makes ATP as hydrogen ions flow through it.</td></tr>
+              <tr><td><b>Aerobic</b></td><td>Requiring oxygen.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="pane p3">
+          <svg viewBox="0 0 640 210" width="100%" role="img" aria-label="Diagram of the three stages of cellular respiration">
+            <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#5b6878"/></marker></defs>
+            <rect x="10" y="60" width="170" height="90" rx="12" fill="#eaf2ff" stroke="#1f6feb"/>
+            <text x="95" y="95" text-anchor="middle" font-weight="700" font-size="15">Glycolysis</text>
+            <text x="95" y="117" text-anchor="middle" font-size="12" fill="#5b6878">cytoplasm · +2 ATP</text>
+            <rect x="235" y="60" width="170" height="90" rx="12" fill="#e7f8f1" stroke="#0e9f6e"/>
+            <text x="320" y="95" text-anchor="middle" font-weight="700" font-size="15">Krebs cycle</text>
+            <text x="320" y="117" text-anchor="middle" font-size="12" fill="#5b6878">matrix · +2 ATP, CO₂</text>
+            <rect x="460" y="60" width="170" height="90" rx="12" fill="#f3ecff" stroke="#6d3fd1"/>
+            <text x="545" y="95" text-anchor="middle" font-weight="700" font-size="15">Electron transport</text>
+            <text x="545" y="117" text-anchor="middle" font-size="12" fill="#5b6878">inner membrane · +32–34 ATP</text>
+            <path d="M180 105h50M405 105h50" stroke="#5b6878" stroke-width="2" marker-end="url(#ar)"/>
+            <text x="95" y="40" text-anchor="middle" font-size="12" fill="#5b6878">Glucose in</text>
+            <text x="320" y="185" text-anchor="middle" font-size="12" fill="#5b6878">pyruvate → acetyl-CoA</text>
+            <text x="545" y="185" text-anchor="middle" font-size="12" fill="#5b6878">O₂ in, H₂O out</text>
+          </svg>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="practice">
+  <div class="wrap">
+    <h2>Practice</h2>
+    <p class="sub">Check your understanding of Unit 3. Answers are explained right away, and your best score is saved.</p>
+    <div class="two">
+      <form class="panel" id="quiz">
+        <fieldset class="q"><legend>1. Where does glycolysis take place?</legend>
+          <label><input type="radio" name="q1" data-c>Cytoplasm</label><label><input type="radio" name="q1">Mitochondrial matrix</label><label><input type="radio" name="q1">Nucleus</label>
+          <div class="fb right">Correct: glycolysis runs in the cytoplasm, outside the mitochondria.</div><div class="fb wrong">Not quite. Glycolysis happens before anything enters the mitochondria.</div></fieldset>
+        <fieldset class="q"><legend>2. Which stage produces the most ATP?</legend>
+          <label><input type="radio" name="q2">Glycolysis</label><label><input type="radio" name="q2">Krebs cycle</label><label><input type="radio" name="q2" data-c>Electron transport chain</label>
+          <div class="fb right">Correct: about 32–34 of the ~36 ATP come from the electron transport chain.</div><div class="fb wrong">Not quite. Look at the diagram tab: the last stage yields the most.</div></fieldset>
+        <fieldset class="q"><legend>3. What is the final electron acceptor?</legend>
+          <label><input type="radio" name="q3">Carbon dioxide</label><label><input type="radio" name="q3" data-c>Oxygen</label><label><input type="radio" name="q3">NAD⁺</label>
+          <div class="fb right">Correct: oxygen accepts electrons and forms water.</div><div class="fb wrong">Not quite. It's the gas we breathe in.</div></fieldset>
+        <fieldset class="q"><legend>4. Solve for x: 3x + 5 = 20</legend>
+          <label><input type="radio" name="q4">x = 3</label><label><input type="radio" name="q4" data-c>x = 5</label><label><input type="radio" name="q4">x = 25/3</label>
+          <div class="fb right">Correct: subtract 5, then divide by 3.</div><div class="fb wrong">Not quite. Undo +5 first, then ×3.</div></fieldset>
+        <div style="display:flex;align-items:center"><button class="btn" type="submit">Check score</button><button class="btn ghost" type="reset" style="margin-left:8px">Reset</button><span class="score" id="score"></span></div>
+      </form>
+      <div class="panel">
+        <h3 style="margin-top:0">Flashcards · Unit 3 vocabulary</h3>
+        <div class="deck">
+          <label class="flash"><input type="checkbox" id="flip"><span class="face front" id="card-front">ATP</span><span class="face back" id="card-back">Adenosine triphosphate: the molecule cells use to store and transfer energy.</span></label>
+        </div>
+        <div class="deck-ctl">
+          <button class="btn ghost sm" type="button" id="prev">‹ Prev</button>
+          <span id="card-pos">Card 1 of 10 · click the card to flip</span>
+          <button class="btn ghost sm" type="button" id="shuffle">Shuffle</button>
+          <button class="btn ghost sm" type="button" id="next">Next ›</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="tools" style="background:#fff;border-top:1px solid var(--line);border-bottom:1px solid var(--line)">
+  <div class="wrap">
+    <h2>Study tools</h2>
+    <p class="sub">A scientific calculator, unit converter and interactive periodic table, right next to your lessons.</p>
+    <div class="tools">
+      <div class="panel calc">
+        <h3 style="margin-top:0">Calculator</h3>
+        <div class="screen"><small id="calc-hist"></small><span id="calc-out">0</span></div>
+        <div class="keys" id="keys">
+          <button>sin(</button><button>cos(</button><button>tan(</button><button>√(</button><button>C</button>
+          <button>7</button><button>8</button><button>9</button><button class="op">/</button><button>⌫</button>
+          <button>4</button><button>5</button><button>6</button><button class="op">*</button><button>(</button>
+          <button>1</button><button>2</button><button>3</button><button class="op">-</button><button>)</button>
+          <button>0</button><button>.</button><button>π</button><button class="op">+</button><button class="eq">=</button>
+        </div>
+      </div>
+      <div class="panel">
+        <h3 style="margin-top:0">Unit converter</h3>
+        <label class="field">Quantity<select id="u-kind"><option value="len">Length</option><option value="mass">Mass</option><option value="temp">Temperature</option></select></label>
+        <label class="field">Value<input id="u-val" type="number" value="1" step="any"></label>
+        <div style="display:flex;gap:8px"><label class="field" style="flex:1">From<select id="u-from"></select></label><label class="field" style="flex:1">To<select id="u-to"></select></label></div>
+        <div class="result" id="u-out">—</div>
+      </div>
+      <div class="panel">
+        <h3 style="margin-top:0">Periodic table · periods 1–3</h3>
+        <div class="ptable" id="ptable">
+          <button class="nm" style="grid-column:1" title="Hydrogen, 1.008">H</button><button class="ng" style="grid-column:18" title="Helium, 4.003">He</button>
+          <button class="am" title="Lithium, 6.94">Li</button><button class="ae" title="Beryllium, 9.012">Be</button><button class="md" style="grid-column:13" title="Boron, 10.81">B</button><button class="nm" title="Carbon, 12.011">C</button><button class="nm" title="Nitrogen, 14.007">N</button><button class="nm" title="Oxygen, 15.999">O</button><button class="hl" title="Fluorine, 18.998">F</button><button class="ng" title="Neon, 20.180">Ne</button>
+          <button class="am" title="Sodium, 22.990">Na</button><button class="ae" title="Magnesium, 24.305">Mg</button><button class="ml" style="grid-column:13" title="Aluminium, 26.982">Al</button><button class="md" title="Silicon, 28.085">Si</button><button class="nm" title="Phosphorus, 30.974">P</button><button class="nm" title="Sulfur, 32.06">S</button><button class="hl" title="Chlorine, 35.45">Cl</button><button class="ng" title="Argon, 39.948">Ar</button>
+        </div>
+        <div class="el-info" id="el-info">Select an element to see its name, atomic number and mass.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="planner">
+  <div class="wrap">
+    <h2>Planner</h2>
+    <p class="sub">Keep track of assignments and study in focused blocks. Everything stays on this device.</p>
+    <div class="two">
+      <div class="panel planner">
+        <h3 style="margin-top:0">Assignments</h3>
+        <form id="todo-form"><input id="todo-in" placeholder="e.g. Chem worksheet 4.2 due Friday" aria-label="New assignment" maxlength="120"><button class="btn" type="submit">Add</button></form>
+        <ul id="todo"></ul>
+      </div>
+      <div class="panel timer">
+        <h3 style="margin-top:0">Focus timer</h3>
+        <div class="modes"><button class="btn ghost sm" type="button" data-min="25">Study 25</button><button class="btn ghost sm" type="button" data-min="5">Break 5</button><button class="btn ghost sm" type="button" data-min="15">Long break 15</button></div>
+        <div class="clock" id="clock">25:00</div>
+        <button class="btn" type="button" id="timer-go">Start</button> <button class="btn ghost" type="button" id="timer-reset">Reset</button>
+        <p style="color:var(--muted);font-size:13px;margin-bottom:0">Sessions completed today: <b id="sessions">0</b></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="teachers" style="padding-top:10px">
+  <div class="wrap">
+    <h2>Trusted by students and teachers</h2>
+    <p class="sub">Teachers assign Fieldnotes lessons as homework and review, and students use it to prepare for unit tests and finals.</p>
+    <div class="quotes">
+      <blockquote>“The practice sets explain every wrong answer. My students actually read the explanations instead of guessing.”<cite>— 9th grade biology teacher</cite></blockquote>
+      <blockquote>“I used the algebra review pack the week before finals and went from a C to a B+.”<cite>— 10th grade student</cite></blockquote>
+      <blockquote>“Short lessons I can assign in class without a login or ads. It just works on our Chromebooks.”<cite>— Middle school science teacher</cite></blockquote>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div class="cols">
+      <div><a class="logo" href="#top" style="color:#fff"><i>F</i>Fieldnotes</a><p style="max-width:300px">Free courses, practice and study tools for middle and high school. Built by teachers, for students.</p></div>
+      <div><h4>Subjects</h4><a href="#courses">Math</a><a href="#courses">Science</a><a href="#courses">History</a><a href="#courses">English</a></div>
+      <div><h4>Study</h4><a href="#practice">Practice quizzes</a><a href="#practice">Flashcards</a><a href="#tools">Calculator</a><a href="#planner">Planner</a></div>
+      <div><h4>About</h4><a href="#teachers">For teachers</a><a href="#top">Accessibility</a><a href="#top">Privacy</a><a href="#top">Terms of use</a></div>
+    </div>
+    <div class="legal"><span>© 2026 Fieldnotes Learning. Content may be used for personal and classroom study.</span><span>Made for students everywhere</span></div>
+  </div>
+</footer>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+// Everything stays inside this function: after the swap the real app's scripts share this window.
+(function () {
+  if (window.__fnSwapped) return;
+  var $ = function (id) { return document.getElementById(id); };
+  var store = {
+    get: function (k, d) { try { var v = localStorage.getItem("fieldnotes:" + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set: function (k, v) { try { localStorage.setItem("fieldnotes:" + k, JSON.stringify(v)); } catch (e) {} }
+  };
+  var toastTimer;
+  function toast(msg) { var t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.classList.remove("show"); }, 2200); }
+
+  // Weekly streak and goal from completed lessons.
+  var days = store.get("days", []);
+  var today = new Date().toISOString().slice(0, 10);
+  function renderWeek() {
+    var cells = $("streak").children, now = new Date(), monday = new Date(now); monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+    var count = 0;
+    for (var i = 0; i < 7; i++) {
+      var d = new Date(monday); d.setDate(monday.getDate() + i);
+      var on = days.indexOf(d.toISOString().slice(0, 10)) >= 0;
+      cells[i].classList.toggle("on", on); if (on) count++;
+    }
+    var done = store.get("lessons", []).length;
+    $("goal-label").textContent = Math.min(done, 5) + " of 5 lessons";
+    $("goal-bar").style.width = Math.min(done / 5, 1) * 100 + "%";
+    $("streak-label").textContent = count ? count + " day" + (count > 1 ? "s" : "") + " studied this week. Keep it going!" : "Study a little every day to build a streak.";
+    document.querySelector('.course[data-id=bio] .goal i').style.width = Math.min(30 + done * 10, 100) + "%";
+  }
+  function studied() { if (days.indexOf(today) < 0) { days.push(today); store.set("days", days.slice(-60)); } renderWeek(); }
+
+  $("complete").addEventListener("click", function () {
+    var lessons = store.get("lessons", []);
+    var cur = document.querySelector("#toc li.cur");
+    if (lessons.indexOf(cur.dataset.l) < 0) lessons.push(cur.dataset.l);
+    store.set("lessons", lessons);
+    cur.classList.remove("cur"); cur.classList.add("done");
+    var next = cur.nextElementSibling; if (next) next.classList.add("cur");
+    studied(); toast("Lesson " + cur.dataset.l + " complete. Nice work!");
+  });
+
+  // Course search: live filter, also from ?q= on load.
+  var cards = document.querySelectorAll(".course");
+  function filter(q) {
+    q = q.trim().toLowerCase(); var shown = 0;
+    cards.forEach(function (c) { var hit = !q || c.textContent.toLowerCase().indexOf(q) >= 0; c.style.display = hit ? "" : "none"; if (hit) shown++; });
+    $("empty").style.display = shown ? "none" : "block";
+  }
+  $("q").addEventListener("input", function () { $("f-all").checked = true; filter(this.value); });
+  $("search").addEventListener("submit", function (e) { e.preventDefault(); filter($("q").value); location.hash = "courses"; });
+  var initial = new URLSearchParams(location.search).get("q"); if (initial) { $("q").value = initial; filter(initial); }
+
+  // Quiz scoring.
+  $("quiz").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var qs = this.querySelectorAll(".q"), right = 0;
+    qs.forEach(function (q) { if (q.querySelector("input[data-c]:checked")) right++; });
+    var best = Math.max(store.get("best", 0), right); store.set("best", best);
+    $("score").textContent = right + " / " + qs.length + " correct · best " + best;
+    studied();
+  });
+  $("quiz").addEventListener("reset", function () { $("score").textContent = ""; });
+
+  // Flashcards.
+  var deck = [
+    ["ATP", "Adenosine triphosphate: the molecule cells use to store and transfer energy."],
+    ["Glycolysis", "Splitting glucose into two pyruvate in the cytoplasm. Net 2 ATP."],
+    ["Krebs cycle", "Breaks down pyruvate in the mitochondrial matrix, releasing CO₂ and making NADH, FADH₂."],
+    ["Electron transport chain", "Uses electrons from NADH/FADH₂ to pump H⁺ and make ~32–34 ATP."],
+    ["Fermentation", "Anaerobic pathway that regenerates NAD⁺ so glycolysis can continue."],
+    ["Photosynthesis", "6CO₂ + 6H₂O + light → C₆H₁₂O₆ + 6O₂, in chloroplasts."],
+    ["Enzyme", "A protein that speeds up a reaction by lowering activation energy."],
+    ["Chlorophyll", "Green pigment that absorbs light energy for photosynthesis."],
+    ["Aerobic", "Requiring oxygen."],
+    ["Mitochondrion", "Organelle where most ATP is made: the 'powerhouse' of the cell."]
+  ];
+  var pos = 0;
+  function showCard() { $("flip").checked = false; $("card-front").textContent = deck[pos][0]; $("card-back").textContent = deck[pos][1]; $("card-pos").textContent = "Card " + (pos + 1) + " of " + deck.length + " · click the card to flip"; }
+  $("next").addEventListener("click", function () { pos = (pos + 1) % deck.length; showCard(); });
+  $("prev").addEventListener("click", function () { pos = (pos + deck.length - 1) % deck.length; showCard(); });
+  $("shuffle").addEventListener("click", function () { for (var i = deck.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), t = deck[i]; deck[i] = deck[j]; deck[j] = t; } pos = 0; showCard(); toast("Deck shuffled"); });
+
+  // Calculator: only digits, operators, parentheses and the listed functions are evaluated.
+  var expr = "";
+  function evaluate(s) {
+    var js = s.replace(/π/g, "(Math.PI)").replace(/√\(/g, "Math.sqrt(").replace(/(sin|cos|tan)\(/g, "Math.$1(");
+    if (!/^(?:[\d.+\-*/() ]|Math\.(?:PI|sqrt|sin|cos|tan))*$/.test(js)) throw 0;
+    var v = Function('"use strict";return (' + js + ")")();
+    if (typeof v !== "number" || !isFinite(v)) throw 0;
+    return +v.toPrecision(12);
+  }
+  $("keys").addEventListener("click", function (e) {
+    var k = e.target.closest("button"); if (!k) return;
+    var key = k.textContent;
+    if (key === "C") { expr = ""; $("calc-hist").textContent = ""; }
+    else if (key === "⌫") expr = expr.slice(0, -1);
+    else if (key === "=") { try { var r = evaluate(expr); $("calc-hist").textContent = expr + " ="; expr = String(r); } catch (err) { $("calc-hist").textContent = "Error"; } }
+    else expr += key;
+    $("calc-out").textContent = expr || "0";
+  });
+
+  // Unit converter.
+  var units = {
+    len: { m: 1, km: 1000, cm: 0.01, mm: 0.001, mi: 1609.344, yd: 0.9144, ft: 0.3048, in: 0.0254 },
+    mass: { kg: 1, g: 0.001, mg: 1e-6, lb: 0.45359237, oz: 0.028349523 },
+    temp: { "°C": 0, "°F": 0, K: 0 }
+  };
+  function fill() {
+    var k = $("u-kind").value, names = Object.keys(units[k]);
+    ["u-from", "u-to"].forEach(function (id, n) { var s = $(id); s.innerHTML = ""; names.forEach(function (u) { s.add(new Option(u, u)); }); s.selectedIndex = Math.min(n, names.length - 1); });
+    convert();
+  }
+  function toC(v, u) { return u === "°F" ? (v - 32) * 5 / 9 : u === "K" ? v - 273.15 : v; }
+  function fromC(v, u) { return u === "°F" ? v * 9 / 5 + 32 : u === "K" ? v + 273.15 : v; }
+  function convert() {
+    var k = $("u-kind").value, v = parseFloat($("u-val").value), a = $("u-from").value, b = $("u-to").value;
+    if (isNaN(v)) { $("u-out").textContent = "—"; return; }
+    var r = k === "temp" ? fromC(toC(v, a), b) : v * units[k][a] / units[k][b];
+    $("u-out").textContent = v + " " + a + " = " + +r.toPrecision(6) + " " + b;
+  }
+  $("u-kind").addEventListener("change", fill);
+  ["u-val", "u-from", "u-to"].forEach(function (id) { $(id).addEventListener("input", convert); });
+  fill();
+
+  // Periodic table details.
+  $("ptable").addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b) return;
+    var all = Array.prototype.slice.call(this.children), parts = b.title.split(", ");
+    $("el-info").innerHTML = "";
+    var strong = document.createElement("b"); strong.textContent = parts[0] + " (" + b.textContent + ")";
+    $("el-info").append(strong, document.createElement("br"), "Atomic number " + (all.indexOf(b) + 1) + " · atomic mass " + parts[1] + " u");
+  });
+
+  // Planner.
+  var todos = store.get("todos", []);
+  function renderTodos() {
+    var ul = $("todo"); ul.innerHTML = "";
+    if (!todos.length) { var li = document.createElement("li"); li.style.color = "var(--muted)"; li.textContent = "No assignments yet. Add one above."; ul.append(li); }
+    todos.forEach(function (t, i) {
+      var li = document.createElement("li"), box = document.createElement("input"), span = document.createElement("span"), del = document.createElement("button");
+      box.type = "checkbox"; box.checked = t.done; span.textContent = t.text; del.textContent = "×"; del.title = "Remove";
+      li.classList.toggle("done", t.done);
+      box.addEventListener("change", function () { t.done = box.checked; store.set("todos", todos); renderTodos(); if (t.done) toast("Assignment checked off"); });
+      del.addEventListener("click", function () { todos.splice(i, 1); store.set("todos", todos); renderTodos(); });
+      li.append(box, span, del); ul.append(li);
+    });
+  }
+  $("todo-form").addEventListener("submit", function (e) { e.preventDefault(); var v = $("todo-in").value.trim(); if (!v) return; todos.push({ text: v, done: false }); store.set("todos", todos); $("todo-in").value = ""; renderTodos(); });
+  renderTodos();
+
+  // Focus timer.
+  var length = 25 * 60, left = length, tick = null;
+  var sessions = store.get("sessions", {}); $("sessions").textContent = sessions[today] || 0;
+  function draw() { $("clock").textContent = String(Math.floor(left / 60)).padStart(2, "0") + ":" + String(left % 60).padStart(2, "0"); }
+  function stop() { clearInterval(tick); tick = null; $("timer-go").textContent = "Start"; }
+  $("timer-go").addEventListener("click", function () {
+    if (tick) return stop();
+    $("timer-go").textContent = "Pause";
+    tick = setInterval(function () {
+      if (window.__fnSwapped) return stop();
+      left--; draw();
+      if (left <= 0) { stop(); left = length; draw(); if (length >= 25 * 60) { sessions[today] = (sessions[today] || 0) + 1; store.set("sessions", sessions); $("sessions").textContent = sessions[today]; studied(); } toast("Time's up!"); }
+    }, 1000);
+  });
+  $("timer-reset").addEventListener("click", function () { stop(); left = length; draw(); });
+  document.querySelectorAll(".modes button").forEach(function (b) { b.addEventListener("click", function () { stop(); length = left = +b.dataset.min * 60; draw(); }); });
+
+  renderWeek();
+})();
+</script>
+</body>
+</html>
