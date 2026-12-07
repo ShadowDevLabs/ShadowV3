@@ -42,7 +42,7 @@ export const CLOAK_PRESETS = {
     siteName: "Khan Academy", url: "https://www.khanacademy.org", favicon: "/assets/imgs/icons/cloaks/Khan Academy.ico", lang: "en" },
   canvas: { title: "Dashboard", description: "Canvas by Instructure.",
     siteName: "Canvas", url: "https://canvas.instructure.com", favicon: "/assets/imgs/icons/cloaks/Canvas.ico", lang: "en" },
-  drive: { title: "My Drive - Google Drive", description: "Sign in to continue to Google Drive.",
+  drive: { title: "My Drive · Google Drive", description: "Sign in to continue to Google Drive.",
     siteName: "Google Drive", url: "https://drive.google.com", favicon: "/assets/imgs/icons/cloaks/Google Drive.png", lang: "en" },
 };
 
@@ -77,8 +77,6 @@ export function applyCloak(html, cloak) {
   <meta name="description" content="${escapeHtml(cloak.description)}" />
   <meta property="og:title" content="${escapeHtml(cloak.title)}" />
   <meta property="og:description" content="${escapeHtml(cloak.description)}" />
-  <meta property="og:site_name" content="${escapeHtml(cloak.siteName)}" />
-  <meta property="og:url" content="${escapeHtml(cloak.url)}" />
   <meta property="og:type" content="website" />
   <link rel="icon" href="${escapeHtml(cloak.favicon)}" />
 `;
