@@ -836,8 +836,10 @@ export function installObfuscation(app, { publicPath, runtime = new Map() }) {
     const asset = site(req.hostname).served.get(path);
     if (!asset) return next();
     if (path.endsWith(".html")) {
-      res.vary(DECOY_HEADER);
-      if (req.get(DECOY_HEADER) !== "XMLHttpRequest") return res.set("Cache-Control", "no-cache").type("html").send(DECOY);
+      res.vary(DECOY_HEADER).vary("Sec-Fetch-Dest").vary("Sec-Fetch-Site");
+      // Shadow's own tabs frame its pages: those skip the decoy, a direct visit never does.
+      const ownFrame = req.get("Sec-Fetch-Dest") === "iframe" && req.get("Sec-Fetch-Site") === "same-origin";
+      if (req.get(DECOY_HEADER) !== "XMLHttpRequest" && !ownFrame) return res.set("Cache-Control", "no-cache").type("html").send(DECOY);
     }
     res.set("Cache-Control", asset.cache);
     if (asset.worker) res.set("Service-Worker-Allowed", "/"); // registered with scope "/" from outside its folder

@@ -249,7 +249,7 @@ test("shell pages answer with the decoy unless asked with X-Requested-With; asse
   for (const name of ["SHADOW_UI_SEED", "SHADOW_OBFUSCATE"]) delete process.env[name];
   const serve = (path, headers = {}) => new Promise((resolve, reject) => {
     const req = { method: "GET", path, hostname: "localhost", get: (h) => headers[h], acceptsEncodings: () => false };
-    const res = { headers: {}, set(k, v) { this.headers[k] = v; return this; }, vary() {}, type() { return this; }, send: (b) => resolve({ body: String(b), headers: res.headers }) };
+    const res = { headers: {}, set(k, v) { this.headers[k] = v; return this; }, vary() { return this; }, type() { return this; }, send: (b) => resolve({ body: String(b), headers: res.headers }) };
     middleware(req, res, () => reject(new Error(`not served: ${path}`)));
   });
   const decoy = await serve("/");
@@ -260,5 +260,8 @@ test("shell pages answer with the decoy unless asked with X-Requested-With; asse
   assert.match(real.body, /<script/);
   assert.match(real.body, /<div aria-hidden="true"[^>]*clip-path[^>]*>\s*<article>\s*<h2>Fieldnotes Learning/, "real pages carry hidden study text, not run through the font cipher");
   assert.match(real.body, /Photosynthesis takes place in the chloroplasts/);
+  const framed = await serve("/", { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin" });
+  assert.doesNotMatch(framed.body, /<title>Fieldnotes/, "Shadow tabs framing its own pages skip the decoy");
+  assert.match((await serve("/", { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "cross-site" })).body, /<title>Fieldnotes/, "another site framing a page still gets the decoy");
   assert.doesNotMatch((await serve("/sw.js")).body, /<title>Fieldnotes/, "non-HTML files are never swapped");
 });
