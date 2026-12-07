@@ -20,7 +20,7 @@ import { clientKey, rateLimit } from "./src/server/ratelimit.js";
 import { loadSignupGuard } from "./src/server/accounts/signup-guard.mjs";
 import { dusqRouter } from "./src/server/dusq.mjs";
 import { faviconRoute } from "./src/server/favicons.mjs";
-import { AI_MODELS, aiClient, aiKeyPool, aiLimiter, checkAiMessages, hasFiles, hasImages } from "./src/server/ai.mjs";
+import { AI_MODELS, AI_TIERS, aiClient, aiKeyPool, aiLimiter, aiTierOf, checkAiMessages, hasFiles, hasImages, tierAllows } from "./src/server/ai.mjs";
 import { patchRuntime, PATCHES as RUNTIME_PATCHES } from "./src/server/runtime-patches.mjs";
 import { readFileSync } from "node:fs";
 import { deflateRawSync } from "node:zlib";
@@ -525,15 +525,12 @@ const aiKeys = aiKeyPool((process.env.WAVEAI_KEYS ?? "").split(",").map((k) => k
 if (!aiKeys.order().length) console.warn("[ai] WAVEAI_KEYS is not set: the AI page will answer 503");
 // Messages per user: per client (account, else IP or IPv6 /64) plus a server-wide daily budget that bounds the bill
 // however many clients a caller fakes. Counts are per process (per worker with SHADOW_WORKERS).
-// "Shadow AI Pro" (the aiPlus role permission, set in the accounts admin panel) gets the elevated caps and Pro models.
-// Free: a hard 10 messages per 24 hours, screen questions included (they're /ask requests too).
-// Pro: 100 messages or 300k tokens (as WaveAI counts them: prompt, uploads and answer), whichever runs
-// out first; then it waits for the same 24-hour reset. Tokens keep long chats and PDFs from costing a fortune.
-const AI_PRO_TOKENS = 300_000;
+// Each plan's caps live in AI_TIERS (src/server/ai.mjs): Free is a hard daily message count (screen
+// questions included, they're /ask requests too); Booster, Plus and Premium add a token allowance.
 const aiLimits = aiLimiter({
-  perMinute: 3,
-  perDay: 10,
-  elevated: { perMinute: 15, perDay: 100, tokensPerDay: AI_PRO_TOKENS },
+  perMinute: AI_TIERS.free.perMinute,
+  perDay: AI_TIERS.free.perDay,
+  tiers: AI_TIERS,
   globalPerDay: 5000,
   perClientInFlight: 3,
   globalInFlight: 24,
@@ -560,30 +557,43 @@ const csrfProtection = (req, res, next) =>
 // generous because a whole school can share one address. Fair use per person is aiLimits' job.
 const aiFlood = rateLimit(300, "Too many requests from your network; wait a minute.");
 
-// The AI page's first call; `pro` only decides what it shows (the upload button), /ask enforces it.
+/** The visitor's Shadow AI plan (a key of AI_TIERS), from their account's perks. Shadow
+ * administrators get Premium's. */
+const aiTier = async (req) => {
+  if (!accountService) return "free";
+  if (await accountService.isAdmin(req).catch(() => false)) return "premium";
+  return aiTierOf((feature) => accountService.allowed(req, feature));
+};
+
+// The AI page's first call. The plan only decides what the page shows (locks, the upload button,
+// the usage card); /ask enforces it.
 app.get("/csrf-token", aiFlood, cookieParser(), async (req, res) => {
-  const pro = !!accountService && (await accountService.allowed(req, "aiPlus").catch(() => false));
+  const tier = await aiTier(req);
   // A cookie from an earlier secret (CSRF_SECRET unset, then a restart) gets replaced instead of throwing.
-  res.json({ csrfToken: generateToken(req, res, false, false), pro, usage: aiLimits.usage(aiClient(req.ip, accountService?.userId(req)), pro) });
+  res.json({
+    csrfToken: generateToken(req, res, false, false),
+    tier,
+    uploads: AI_TIERS[tier].uploads,
+    usage: aiLimits.usage(aiClient(req.ip, accountService?.userId(req)), tier),
+  });
 });
 
-// Screenshots are sent inline (a 1280px JPEG is well under 2 MB as base64). Pro uploads (PDFs and
-// images, inline too) get more room; the page keeps each PDF under 4 MB.
+// Screenshots are sent inline (a 1280px JPEG is well under 2 MB as base64). Plans with uploads (PDFs
+// and images, inline too) get more room; the page keeps each PDF under 4 MB.
 const aiJson = express.json({ limit: "2mb" });
-const aiJsonPro = express.json({ limit: "16mb" });
+const aiJsonUploads = express.json({ limit: "16mb" });
 app.post(
   "/ask",
   aiFlood, // cheap first line, before any parsing
   cookieParser(),
   csrfProtection,
   async (req, res, next) => {
-    const elevated = !!accountService && (await accountService.allowed(req, "aiPlus").catch(() => false));
-    res.locals.elevated = elevated;
-    res.locals.maxTokens = elevated ? 4096 : 1536; // caps cost per request
+    const tier = await aiTier(req);
+    res.locals.tier = tier;
     const client = aiClient(req.ip, accountService?.userId(req));
-    const release = aiLimits.take(client, elevated);
-    if (typeof release === "string") return res.status(429).json({ error: release, usage: aiLimits.usage(client, elevated) });
-    res.locals.usage = () => aiLimits.usage(client, elevated); // after the answer: what the usage card shows
+    const release = aiLimits.take(client, tier);
+    if (typeof release === "string") return res.status(429).json({ error: release, usage: aiLimits.usage(client, tier) });
+    res.locals.usage = () => aiLimits.usage(client, tier); // after the answer: what the usage card shows
     // Fires on finish, error and client abort alike. An answer that never came doesn't use up the day's messages.
     res.on("close", () => {
       if (res.statusCode !== 200) release.refund();
@@ -593,26 +603,30 @@ app.post(
     next();
   },
   (req, res, next) =>
-    (res.locals.elevated ? aiJsonPro : aiJson)(req, res, (err) =>
+    (AI_TIERS[res.locals.tier].uploads ? aiJsonUploads : aiJson)(req, res, (err) =>
       err
         ? res.status(err.status === 413 ? 413 : 400).json({ error: err.status === 413 ? "That's too much to send at once; try fewer or smaller files." : "Invalid request." })
         : next(),
     ),
   async (req, res) => {
-    const pro = res.locals.elevated;
-    const messages = checkAiMessages(req.body?.messages, pro);
+    const tier = res.locals.tier;
+    const uploads = AI_TIERS[tier].uploads;
+    const messages = checkAiMessages(req.body?.messages, uploads);
     if (!messages) {
-      // Fine with Pro's allowance: it's an upload from someone without Pro.
-      if (!pro && checkAiMessages(req.body?.messages, true)) return res.status(403).json({ error: "Uploading files is a Shadow Pro feature." });
+      // Fine with an upload plan's allowance: it's an upload from someone whose plan has none.
+      if (!uploads && checkAiMessages(req.body?.messages, true)) return res.status(403).json({ error: "Uploading files needs Shadow Plus or Shadow Premium." });
       // Most likely a rejected upload: say what's allowed rather than "invalid".
       const raw = JSON.stringify(req.body?.messages ?? "");
-      if (pro && /"type":"(file|image_url)"/.test(raw))
+      if (uploads && /"type":"(file|image_url)"/.test(raw))
         return res.status(400).json({ error: "That file can't be sent. Images and PDFs must be real ones, under 3 MB and 4 MB, and PDFs can't contain scripts or attached files." });
       return res.status(400).json({ error: "Invalid messages." });
     }
     const model = req.body.model;
     if (!Object.hasOwn(AI_MODELS, model)) return res.status(400).json({ error: "Unknown model." });
-    if (AI_MODELS[model].pro && !pro) return res.status(403).json({ error: "That's a Shadow Pro model. Pick a free one, or get Pro for it." });
+    if (!tierAllows(tier, model)) {
+      const needs = AI_TIERS[AI_MODELS[model].tier].name;
+      return res.status(403).json({ error: `That model needs the ${needs} plan or higher. Pick another one.` });
+    }
     if (!AI_MODELS[model].vision && hasImages(messages)) return res.status(400).json({ error: "This model can't see images; pick another one." });
     if (!AI_MODELS[model].files && hasFiles(messages)) return res.status(400).json({ error: "This model can't read PDFs; pick another one." });
     const keys = aiKeys.order();
@@ -622,7 +636,7 @@ app.post(
       const body = JSON.stringify({
         model,
         messages: [{ role: "system", content: AI_SYSTEM }, ...messages],
-        max_tokens: res.locals.maxTokens,
+        max_tokens: AI_TIERS[tier].maxTokens, // caps cost per request
         // Thinking models otherwise spend the whole max_tokens reasoning and return no answer.
         reasoning_effort: "low",
       });

@@ -51,17 +51,17 @@ test("limits per client, per day, in flight, and server-wide", () => {
   assert.equal(typeof l.take("c"), "function");
 });
 
-test("elevated clients get their own caps", () => {
+test("a named tier gets its own caps", () => {
   let t = 0;
-  const l = aiLimiter({ perMinute: 1, perDay: 1, elevated: { perMinute: 3, perDay: 3 }, globalPerDay: 100, perClientInFlight: 5, globalInFlight: 10, now: () => t });
+  const l = aiLimiter({ perMinute: 1, perDay: 1, tiers: { plus: { perMinute: 3, perDay: 3 } }, globalPerDay: 100, perClientInFlight: 5, globalInFlight: 10, now: () => t });
   l.take("a")();
   assert.match(l.take("a"), /minute/);
-  const r = l.take("b", true);
+  const r = l.take("b", "plus");
   assert.equal(r.left, 2);
   r();
-  l.take("b", true)();
-  l.take("b", true)();
-  assert.match(l.take("b", true), /minute/);
+  l.take("b", "plus")();
+  l.take("b", "plus")();
+  assert.match(l.take("b", "plus"), /minute/);
 });
 
 test("drops a key after 3 refusals in a row, not for 429s", () => {
@@ -82,10 +82,10 @@ test("only vision models take screenshots", () => {
 });
 
 test("the free models stay free and the paid ones are Pro", () => {
-  const free = Object.keys(AI_MODELS).filter((m) => !AI_MODELS[m].pro);
+  const free = Object.keys(AI_MODELS).filter((m) => !AI_MODELS[m].tier);
   assert.deepEqual(free.sort(), ["anthropic/claude-haiku-5.5", "deepseek/deepseek-v4.1-flash-1017", "qwen/qwen4-35b-a3b", "zhipu/glm-5.3-flash"]);
-  assert.equal(AI_MODELS["openai/gpt-6.2-sol"].pro, true);
-  assert.equal(AI_MODELS["x-ai/grok-4.3"].pro, true);
+  assert.equal(AI_MODELS["openai/gpt-6.2-sol"].tier, "premium");
+  assert.equal(AI_MODELS["x-ai/grok-4.3"].tier, "plus");
 });
 
 test("a refunded request gives back the day's message, not the minute's", () => {
@@ -118,35 +118,35 @@ test("uploads (PDFs, extra images, long text) are Shadow AI Pro only", () => {
 
 test("Pro has a daily token budget as well as a message cap", () => {
   let t = 0;
-  const l = aiLimiter({ perMinute: 99, perDay: 10, elevated: { perMinute: 99, perDay: 100, tokensPerDay: 1000 }, globalPerDay: 999, perClientInFlight: 5, globalInFlight: 10, now: () => t });
-  const r = l.take("p", true);
+  const l = aiLimiter({ perMinute: 99, perDay: 10, tiers: { plus: { perMinute: 99, perDay: 100, tokensPerDay: 1000 } }, globalPerDay: 999, perClientInFlight: 5, globalInFlight: 10, now: () => t });
+  const r = l.take("p", "plus");
   assert.equal(r.tokensLeft, 1000);
   r.spend(600);
   r();
   t += 1000;
-  const r2 = l.take("p", true);
+  const r2 = l.take("p", "plus");
   assert.equal(r2.tokensLeft, 400);
   r2.spend(500);
   r2();
   // Over the budget with 98 messages still left: wait for the reset.
-  assert.match(l.take("p", true), /today's AI allowance\. It resets in 24h 0m/);
+  assert.match(l.take("p", "plus"), /today's AI allowance\. It resets in 24h 0m/);
   assert.equal(l.take("f").tokensLeft, undefined); // free: messages only
   t = 86_400_000;
-  assert.equal(l.take("p", true).tokensLeft, 1000);
+  assert.equal(l.take("p", "plus").tokensLeft, 1000);
 });
 
 test("usage reports today's counts without using anything", () => {
   let t = 0;
-  const l = aiLimiter({ perMinute: 99, perDay: 10, elevated: { perMinute: 99, perDay: 100, tokensPerDay: 1000 }, globalPerDay: 999, perClientInFlight: 5, globalInFlight: 10, now: () => t });
+  const l = aiLimiter({ perMinute: 99, perDay: 10, tiers: { plus: { perMinute: 99, perDay: 100, tokensPerDay: 1000 } }, globalPerDay: 999, perClientInFlight: 5, globalInFlight: 10, now: () => t });
   assert.deepEqual(l.usage("a"), { messages: 0, perDay: 10, tokens: 0, tokensPerDay: null, resetsIn: null });
-  const r = l.take("p", true);
+  const r = l.take("p", "plus");
   r.spend(250);
   r();
   t = 1000;
-  assert.deepEqual(l.usage("p", true), { messages: 1, perDay: 100, tokens: 250, tokensPerDay: 1000, resetsIn: 86_399_000 });
-  assert.equal(l.usage("p", true).messages, 1); // peeking twice changes nothing
+  assert.deepEqual(l.usage("p", "plus"), { messages: 1, perDay: 100, tokens: 250, tokensPerDay: 1000, resetsIn: 86_399_000 });
+  assert.equal(l.usage("p", "plus").messages, 1); // peeking twice changes nothing
   t = 86_400_000;
-  assert.equal(l.usage("p", true).messages, 0);
+  assert.equal(l.usage("p", "plus").messages, 0);
 });
 
 test("uploads must really be what they claim, small enough, and inert", () => {

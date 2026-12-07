@@ -32,7 +32,7 @@ const STORAGE_KEY = "shadow-ai-sessions-v1";
 const MODEL_KEY = "shadow-ai-model";
 const CONTEXT_LIMIT = 12;
 const CONTEXT_CHARS = 32_000; // under the server's 40k, so a long chat drops its oldest turns instead of failing
-const CONTEXT_CHARS_PRO = 110_000; // under the server's 120k for Shadow AI Pro (pasted-in text files)
+const CONTEXT_CHARS_UPLOADS = 110_000; // under the server's 120k for plans with uploads (pasted-in text files)
 // Uploads (Shadow AI Pro). The server allows 4 PDFs and 5 images (4 + a screenshot) per request.
 const MAX_UPLOADS = 4;
 const MAX_PDF_BYTES = 4 * 1024 * 1024;
@@ -55,7 +55,18 @@ const ICONS = {
 };
 
 let csrfToken = null;
-let pro = false; // Shadow AI Pro, as the server reported it: shows the upload button
+// Shadow AI plans, for display: names, order and what to suggest next. The server (AI_TIERS in
+// src/server/ai.mjs) decides what each plan gets and enforces it.
+const PLANS = {
+  free: { rank: 0, name: "Free plan", next: "Boost the server or get Shadow Plus for more messages and models." },
+  booster: { rank: 1, name: "Booster", next: "Shadow Plus adds file uploads, Grok 4.3 and more messages." },
+  plus: { rank: 2, name: "Shadow Plus", next: "Shadow Premium adds GPT 6.2 Sol and double the messages." },
+  premium: { rank: 3, name: "Shadow Premium", next: "Long chats and files use more allowance." },
+};
+let tier = "free"; // this visitor's plan, as the server reported it
+let canUpload = false; // shows the upload button
+/** Whether this visitor's plan is below the one `option` (a model) needs. */
+const lockedFor = (option) => PLANS[option.dataset.tier ?? "free"].rank > PLANS[tier].rank;
 let pending = []; // uploads waiting for the next message: { name, part }
 // A sent message's uploads, for this visit only: too big to save or sync, so saved chats keep just the names.
 const uploads = new WeakMap();
@@ -423,7 +434,14 @@ function renderModelButton() {
 }
 
 function setModel(value) {
-  if (!modelOptions().some((o) => o.value === value)) return;
+  const option = modelOptions().find((o) => o.value === value);
+  if (!option) return;
+  // Clicked or picked with the keyboard: say which plan it needs instead of choosing it.
+  if (lockedFor(option)) {
+    composerHint.classList.add("warn");
+    composerHint.textContent = `${option.text} needs the ${PLANS[option.dataset.tier].name} plan.`;
+    return;
+  }
   modelSelector.value = value;
   try {
     localStorage.setItem(MODEL_KEY, value);
@@ -457,7 +475,17 @@ function openModelList() {
       item.setAttribute("aria-selected", String(option.selected));
       item.innerHTML = `${logoFor(option)}<span class="text"><div class="title"></div><div class="note"></div></span>${ICONS.tick}`;
       item.querySelector(".title").textContent = option.text;
-      if (option.hasAttribute("data-pro")) item.querySelector(".title").insertAdjacentHTML("beforeend", ' <span class="pro-badge">PRO</span>');
+      if (option.dataset.tier) {
+        const badge = document.createElement("span");
+        badge.className = `tier-badge ${option.dataset.tier}`;
+        badge.textContent = option.dataset.tier.toUpperCase();
+        item.querySelector(".title").append(" ", badge);
+      }
+      if (lockedFor(option)) {
+        item.classList.add("locked");
+        item.setAttribute("aria-disabled", "true");
+        item.title = `Needs the ${PLANS[option.dataset.tier].name} plan`;
+      }
       item.querySelector(".note").textContent = option.dataset.note || "";
       item.addEventListener("click", () => {
         setModel(option.value);
@@ -563,8 +591,8 @@ function renderUsage() {
   const head = document.createElement("div");
   head.className = "usage-head";
   head.innerHTML = '<span class="plan"></span><span class="reset"></span>';
-  head.querySelector(".plan").textContent = pro ? "Shadow AI Pro" : "Free plan";
-  head.querySelector(".plan").classList.toggle("pro", pro);
+  head.querySelector(".plan").textContent = PLANS[tier].name;
+  head.querySelector(".plan").classList.toggle("paid", tier !== "free");
   head.querySelector(".reset").textContent = fresh ? "Resets daily" : `Resets in ${resetText(msLeft)}`;
 
   const rows = [usageRow("Messages", fresh ? 0 : messages, perDay, `${fresh ? 0 : messages} / ${perDay}`)];
@@ -574,9 +602,7 @@ function renderUsage() {
   note.className = "usage-note";
   note.textContent = out
     ? "You're out for now. Come back when it resets."
-    : pro
-      ? "Long chats and files use more allowance."
-      : "Pro: 10× messages, top models and file uploads.";
+    : PLANS[tier].next;
   usageCard.classList.toggle("out", out);
   usageCard.replaceChildren(head, ...rows, note);
   usageCard.hidden = false;
@@ -716,8 +742,15 @@ async function getCsrfToken() {
   try {
     const response = await fetch("/csrf-token", { credentials: "include" });
     const data = await response.json();
-    pro = data.pro === true;
-    attachBtn.hidden = !pro;
+    tier = Object.hasOwn(PLANS, data.tier) ? data.tier : "free";
+    canUpload = data.uploads === true;
+    attachBtn.hidden = !canUpload;
+    if (!canUpload && pending.length) {
+      pending = [];
+      renderAttachments();
+    }
+    // A model saved from a higher plan (or picked before the plan was known): back to the default.
+    if (lockedFor(modelSelector.selectedOptions[0])) setModel(modelOptions()[0].value);
     showUsage(data.usage);
     return data.csrfToken;
   } catch {
@@ -769,7 +802,7 @@ async function buildOutboundMessages(sessionId) {
   for (const m of session.messages.slice(-CONTEXT_LIMIT).reverse()) {
     const parts = (uploads.get(m) ?? []).filter(keep);
     chars += m.content.length + parts.reduce((n, p) => n + (p.text?.length ?? 0), 0);
-    if (context.length && chars > (pro ? CONTEXT_CHARS_PRO : CONTEXT_CHARS)) break;
+    if (context.length && chars > (canUpload ? CONTEXT_CHARS_UPLOADS : CONTEXT_CHARS)) break;
     context.unshift({ role: m.role, content: parts.length ? [{ type: "text", text: m.content }, ...parts] : m.content });
   }
   const latest = context.at(-1);
