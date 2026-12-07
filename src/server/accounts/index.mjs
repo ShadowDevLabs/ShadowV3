@@ -743,6 +743,12 @@ export function accounts(
     allowed,
     /** The signed-in member's id on this site, if any. */
     userId: (req) => memberSession(req)?.uid,
+    /** Whether the signed-in member is a Shadow administrator (SHADOW_ADMIN_DISCORD_IDS). */
+    async isAdmin(req) {
+      const uid = memberSession(req)?.uid;
+      if (!uid || !discord || !(await approved("https://" + req.headers.host))) return false;
+      return admins.has(sql("SELECT discord FROM users WHERE id=?").get(uid)?.discord);
+    },
     survey: {
       async status(req) {
         const uid = memberSession(req)?.uid;

@@ -1,11 +1,11 @@
 import { clientKey } from "./ratelimit.js";
 
 const AI_ROLES = new Set(["user", "assistant"]); // no client system prompts: the server's is fixed
-// Free: typed text and one screenshot. Pro: also uploads (more images, PDFs, and text files the page
-// pastes in as text, hence the bigger text budget).
+// Without uploads: typed text and one screenshot. With them (plans with `uploads`): more images, PDFs,
+// and text files the page pastes in as text, hence the bigger text budget.
 const LIMITS = {
-  free: { text: 40_000, images: 1, files: 0 }, // text in characters across all messages (~10k tokens)
-  pro: { text: 120_000, images: 5, files: 4 }, // screenshot + 4 uploaded images; files are PDFs
+  basic: { text: 40_000, images: 1, files: 0 }, // text in characters across all messages (~10k tokens)
+  uploads: { text: 120_000, images: 5, files: 4 }, // screenshot + 4 uploaded images; files are PDFs
 };
 const IMAGE_URL = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/;
 const PDF_URL = /^data:application\/pdf;base64,([A-Za-z0-9+/=]+)$/;
@@ -47,17 +47,37 @@ const cleanFilename = (name) => name.replace(/^.*[\\/]/, "").replace(/[^\w .()+-
 // `vision`: takes screenshots. Checked against WaveAI with a coloured test image: GLM 5.4 can't see
 // it (it guesses), every other model here names the colour.
 // `files`: reads PDFs (WaveAI says GLM 5.3 Flash takes no file input). Both checked with test files.
-// `pro`: only for accounts with the "Shadow AI Pro" perk (aiPlus).
+// `tier`: the lowest plan (AI_TIERS) that may use it; none means everyone.
 export const AI_MODELS = {
   "deepseek/deepseek-v4.1-flash-1017": { vision: true, files: true },
   "zhipu/glm-5.3-flash": { vision: true, files: false },
   "qwen/qwen4-35b-a3b": { vision: true, files: true },
   "anthropic/claude-haiku-5.5": { vision: true, files: true },
-  "openai/gpt-6.2-sol": { vision: true, files: true, pro: true },
-  "x-ai/grok-4.3": { vision: true, files: true, pro: true },
-  "moonshotai/kimi-k3": { vision: true, files: true, pro: true },
-  "zhipu/glm-5.4": { vision: false, files: true, pro: true },
+  "zhipu/glm-5.4": { vision: false, files: true, tier: "booster" },
+  "moonshotai/kimi-k3": { vision: true, files: true, tier: "booster" },
+  "x-ai/grok-4.3": { vision: true, files: true, tier: "plus" },
+  "openai/gpt-6.2-sol": { vision: true, files: true, tier: "premium" },
 };
+
+// Shadow AI plans, lowest first. `feature`: the account perk that grants it (set per Discord role in
+// the accounts admin panel); someone with several gets the highest. Reaching either `perDay` or
+// `tokensPerDay` (tokens as WaveAI counts them: prompt, uploads and answer) waits for the reset.
+// `maxTokens` caps one answer. `uploads`: images and PDFs, and the bigger text budget for files.
+export const AI_TIERS = {
+  free: { rank: 0, name: "Free", perMinute: 3, perDay: 10, tokensPerDay: null, maxTokens: 1536, uploads: false },
+  booster: { rank: 1, name: "Booster", feature: "aiBoost", perMinute: 6, perDay: 20, tokensPerDay: 30_000, maxTokens: 2048, uploads: false },
+  plus: { rank: 2, name: "Shadow Plus", feature: "aiPlus", perMinute: 10, perDay: 40, tokensPerDay: 80_000, maxTokens: 4096, uploads: true },
+  premium: { rank: 3, name: "Shadow Premium", feature: "aiPremium", perMinute: 15, perDay: 70, tokensPerDay: 175_000, maxTokens: 4096, uploads: true },
+};
+
+/** Whether `tier` (a key of AI_TIERS) may use `model` (a key of AI_MODELS). */
+export const tierAllows = (tier, model) => AI_TIERS[tier].rank >= AI_TIERS[AI_MODELS[model].tier ?? "free"].rank;
+
+/** The highest plan `allowed(feature)` grants. */
+export async function aiTierOf(allowed) {
+  for (const tier of ["premium", "plus", "booster"]) if (await allowed(AI_TIERS[tier].feature).catch(() => false)) return tier;
+  return "free";
+}
 
 const hasPart = (messages, type) => messages.some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === type));
 /** Whether any message carries a screenshot or uploaded image. */
@@ -65,12 +85,12 @@ export const hasImages = (messages) => hasPart(messages, "image_url");
 /** Whether any message carries an uploaded PDF. */
 export const hasFiles = (messages) => hasPart(messages, "file");
 
-/** A clean copy of `messages` (only role, text, inline images and, for `pro`, inline PDFs) if it is a
+/** A clean copy of `messages` (only role, text, inline images and, with `uploads`, inline PDFs) if it is a
  * safe chat for the AI provider, else null. Attachments must be inline: a remote URL would have the
  * provider fetch anything for whoever calls us. Rebuilding drops any extra fields a script adds. */
-export function checkAiMessages(messages, pro = false) {
+export function checkAiMessages(messages, uploads = false) {
   if (!Array.isArray(messages) || messages.length === 0 || messages.length > 30) return null;
-  const max = pro ? LIMITS.pro : LIMITS.free;
+  const max = uploads ? LIMITS.uploads : LIMITS.basic;
   let text = 0, images = 0, files = 0;
   const clean = [];
   for (const m of messages) {
@@ -113,18 +133,18 @@ const resetsIn = (ms) => {
   return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
 };
 
-/** Per-client and server-wide limits on AI requests. `take(client, elevated)` reserves one request
+/** Per-client and server-wide limits on AI requests. `take(client, tier)` reserves one request
  * and returns a release function (its `left` is the client's remaining messages today, `tokensLeft`
  * its remaining tokens if the tier has a token budget), or an error message when a limit is hit.
- * `elevated` clients (the "Shadow AI Pro" permission) get the `elevated` caps instead, which can add
- * `tokensPerDay`: hitting either it or `perDay` waits for the client's 24-hour window to reset, and
- * `release.spend(tokens)` counts what a request used. The server-wide daily budget
+ * `perMinute`/`perDay` are the base caps; `tiers` (name -> caps) override them for a named tier,
+ * and can add `tokensPerDay`: hitting either it or `perDay` waits for the client's 24-hour window
+ * to reset, and `release.spend(tokens)` counts what a request used. The server-wide daily budget
  * holds however many accounts or addresses a caller cycles through. */
-export function aiLimiter({ perMinute, perDay, elevated = {}, globalPerDay, perClientInFlight, globalInFlight, now = Date.now }) {
-  const tiers = [
-    { perMinute, perDay, tokensPerDay: Infinity },
-    { perMinute: elevated.perMinute ?? perMinute, perDay: elevated.perDay ?? perDay, tokensPerDay: elevated.tokensPerDay ?? Infinity },
-  ];
+export function aiLimiter({ perMinute, perDay, tiers = {}, globalPerDay, perClientInFlight, globalInFlight, now = Date.now }) {
+  const capsOf = (tier) => {
+    const t = (tier && Object.hasOwn(tiers, tier) && tiers[tier]) || {};
+    return { perMinute: t.perMinute ?? perMinute, perDay: t.perDay ?? perDay, tokensPerDay: t.tokensPerDay ?? Infinity };
+  };
   const minute = new Map(), day = new Map(), inFlight = new Map(); // client -> [windowStart, count, tokens] / count
   let global = [0, 0], running = 0;
   const bump = (map, client, windowMs, max) => {
@@ -143,8 +163,8 @@ export function aiLimiter({ perMinute, perDay, elevated = {}, globalPerDay, perC
   return {
     /** Today's usage for the page's usage card, without reserving anything. `tokensPerDay` is null
      * without a token budget; `resetsIn` (ms) is null until the client's first message of the window. */
-    usage(client, isElevated = false) {
-      const { perDay, tokensPerDay } = tiers[isElevated ? 1 : 0];
+    usage(client, tier) {
+      const { perDay, tokensPerDay } = capsOf(tier);
       const t = now(), e = day.get(client);
       const live = e && t - e[0] < DAY;
       return {
@@ -155,8 +175,8 @@ export function aiLimiter({ perMinute, perDay, elevated = {}, globalPerDay, perC
         resetsIn: live ? e[0] + DAY - t : null,
       };
     },
-    take(client, isElevated = false) {
-      const { perMinute, perDay, tokensPerDay } = tiers[isElevated ? 1 : 0];
+    take(client, tier) {
+      const { perMinute, perDay, tokensPerDay } = capsOf(tier);
       if (running >= globalInFlight) return "AI is busy; try again shortly.";
       if ((inFlight.get(client) ?? 0) >= perClientInFlight) return "Wait for your last answer first.";
       const t = now();

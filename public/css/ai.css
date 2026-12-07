@@ -301,7 +301,7 @@ select:focus-visible {
   font-weight: 600;
 }
 
-.usage-head .plan.pro {
+.usage-head .plan.paid {
   color: var(--accent-light, var(--accent));
 }
 
@@ -496,7 +496,8 @@ select:focus-visible {
   font-weight: 500;
 }
 
-.model-option .pro-badge {
+/* The plan a model needs: Booster pink (Discord's boost colour), Plus the accent, Premium gold. */
+.model-option .tier-badge {
   margin-left: 4px;
   padding: 1px 6px;
   border-radius: 999px;
@@ -506,6 +507,31 @@ select:focus-visible {
   font-weight: 700;
   letter-spacing: 0.05em;
   vertical-align: 1px;
+}
+
+.model-option .tier-badge.booster {
+  background: color-mix(in srgb, #f47fff 20%, transparent);
+  color: #f47fff;
+}
+
+.model-option .tier-badge.premium {
+  background: color-mix(in srgb, #f5b942 22%, transparent);
+  color: #f5b942;
+}
+
+/* Above this visitor's plan: shown, so they know it exists, but can't be picked. */
+.model-option.locked {
+  cursor: not-allowed;
+}
+
+.model-option.locked > .model-logo,
+.model-option.locked .title,
+.model-option.locked .note {
+  opacity: 0.45;
+}
+
+.model-option.locked .tier-badge {
+  opacity: 1;
 }
 
 .model-option .note {
@@ -1100,6 +1126,7 @@ select:focus-visible {
 .input-container textarea {
   flex: 1;
   align-self: center;
+  box-sizing: border-box; /* ai.js sets height to scrollHeight, which already includes the padding */
   max-height: 200px;
   padding: 6px 0;
   background: transparent;
@@ -1151,10 +1178,10 @@ select:focus-visible {
   display: grid;
   place-items: center;
   flex: none;
-  align-self: center;
+  align-self: flex-end; /* sits on the bottom row like the send button when the message wraps */
   width: 32px;
   height: 32px;
-  margin-left: -10px;
+  margin: 0 0 2px -10px; /* (36px send button - 32px) / 2 */
   padding: 0;
   border: none;
   border-radius: 50%;
