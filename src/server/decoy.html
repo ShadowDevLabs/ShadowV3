@@ -8,12 +8,15 @@
   if (window.__fn) return;
   window.__fn = 1;
   // The decoy stays up at least this long (fetched in parallel), so quick JS crawlers see it too.
-  var shown = new Promise(function (r) { setTimeout(r, 500); });
+  // Inside a frame (a Shadow tab, in browsers without Sec-Fetch headers) it swaps at once, unseen.
+  var framed = window !== window.top;
+  if (framed) document.documentElement.style.visibility = "hidden";
+  var shown = new Promise(function (r) { setTimeout(r, framed ? 0 : 500); });
   fetch(location.href, { headers: { "X-Requested-With": "XMLHttpRequest" }, credentials: "same-origin" })
     .then(function (r) { if (!r.ok) throw r.status; return r.text(); })
     .then(function (html) { return shown.then(function () { return html; }); })
     .then(function (html) { window.__fnSwapped = 1; document.open(); document.write(html); document.close(); })
-    .catch(function () {});
+    .catch(function () { document.documentElement.style.visibility = ""; });
 })();
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
