@@ -241,3 +241,24 @@ const id="tab-"+n;`],
   assert.ok(js.includes(`" ${map.get("active")}"`), "class added in a className expression");
   for (const data of ['"Remove from list"', 'visibility="hidden"', 'addEventListener("tab"', 'get("theme")', '"tab-"']) assert.ok(js.includes(data), `data left alone: ${data}`);
 });
+
+test("shell pages answer with the decoy unless asked with X-Requested-With; assets don't", async () => {
+  Object.assign(process.env, { SHADOW_UI_SEED: "decoy", SHADOW_OBFUSCATE: "on" });
+  let middleware;
+  installObfuscation({ get() {}, use: (fn) => (middleware = fn) }, { publicPath: fileURLToPath(new URL("../public", import.meta.url)) });
+  for (const name of ["SHADOW_UI_SEED", "SHADOW_OBFUSCATE"]) delete process.env[name];
+  const serve = (path, headers = {}) => new Promise((resolve, reject) => {
+    const req = { method: "GET", path, hostname: "localhost", get: (h) => headers[h], acceptsEncodings: () => false };
+    const res = { headers: {}, set(k, v) { this.headers[k] = v; return this; }, vary() {}, type() { return this; }, send: (b) => resolve({ body: String(b), headers: res.headers }) };
+    middleware(req, res, () => reject(new Error(`not served: ${path}`)));
+  });
+  const decoy = await serve("/");
+  assert.match(decoy.body, /Fieldnotes/);
+  assert.equal(decoy.headers["Cache-Control"], "no-cache");
+  const real = await serve("/", { "X-Requested-With": "XMLHttpRequest" });
+  assert.doesNotMatch(real.body, /<title>Fieldnotes/);
+  assert.match(real.body, /<script/);
+  assert.match(real.body, /<div aria-hidden="true"[^>]*clip-path[^>]*>\s*<article>\s*<h2>Fieldnotes Learning/, "real pages carry hidden study text, not run through the font cipher");
+  assert.match(real.body, /Photosynthesis takes place in the chloroplasts/);
+  assert.doesNotMatch((await serve("/sw.js")).body, /<title>Fieldnotes/, "non-HTML files are never swapped");
+});

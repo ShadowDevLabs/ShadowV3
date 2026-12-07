@@ -17,6 +17,18 @@ import { cipherTable, createFontCipher } from "./fontcipher.mjs";
 import { patchRuntime } from "./runtime-patches.mjs";
 import { markHtmlScripts, markUiStrings, marked } from "./uistrings.mjs";
 
+// Shell pages answer with this study-guide page unless asked with X-Requested-With (its own script and
+// the service worker ask). Scrapers that skip JS read the decoy; browsers swap to the real page.
+const DECOY = readFileSync(new URL("./decoy.html", import.meta.url));
+const DECOY_HEADER = "X-Requested-With";
+// Plain study text added to every shell page after the font cipher, so it stays readable. Hidden from sight
+// and screen readers, but still part of the page text (innerText) that filters read.
+const STUDY_TEXT = readFileSync(new URL("./study-text.html", import.meta.url), "utf8");
+const withStudyText = (html) => {
+  const end = html.lastIndexOf("</body>");
+  return end < 0 ? html : html.slice(0, end) + STUDY_TEXT + html.slice(end);
+};
+
 // Placeholders: replace with the sites you want the shell to pass as.
 export const CLOAK_PRESETS = {
   off: null,
@@ -476,7 +488,7 @@ function referenceSite(seed, shell, reserved) {
     const body = (path === "/sw.js" ? minifyAsset(path, render(path, swSource)) : render(path, source)) // the rest was minified once
       .replace(marked, (m, run) => cipherRun(cipher, run)).replaceAll(PAGES_MARKER, () => pagesJson);
     if (path.endsWith(".html")) {
-      const html = cipher.render(body, fontUrl, linkedCss(path, source));
+      const html = withStudyText(cipher.render(body, fontUrl, linkedCss(path, source)));
       add(path, html, "public, max-age=0, must-revalidate");
       const seeded = pages[PAGE_FILE.exec(path)?.[1]]?.[0];
       if (seeded) add(seeded, html, "public, max-age=0, must-revalidate");
@@ -751,7 +763,7 @@ function buildSite(seed, shell, reserved) {
   const page = (path, { parts, css, bytes }) => {
     if (path.endsWith(".html")) {
       const seeded = pages[PAGE_FILE.exec(path)?.[1]]?.[0];
-      add([[path, REVALIDATE], ...(seeded ? [[seeded, REVALIDATE]] : [])], Buffer.from(cipher.render(fill(parts, value), fontUrl, css)), REVALIDATE, path);
+      add([[path, REVALIDATE], ...(seeded ? [[seeded, REVALIDATE]] : [])], Buffer.from(withStudyText(cipher.render(fill(parts, value), fontUrl, css))), REVALIDATE, path);
     }
     // The path changes whenever the file does; the original URL gets the same renamed copy, never a mismatched one.
     else add([[assetPath(path), LONG], [path, REVALIDATE]], fillBytes(bytes, value), LONG, path);
@@ -823,6 +835,10 @@ export function installObfuscation(app, { publicPath, runtime = new Map() }) {
     if (path === "/privacy") path = "/privacy.html";
     const asset = site(req.hostname).served.get(path);
     if (!asset) return next();
+    if (path.endsWith(".html")) {
+      res.vary(DECOY_HEADER);
+      if (req.get(DECOY_HEADER) !== "XMLHttpRequest") return res.set("Cache-Control", "no-cache").type("html").send(DECOY);
+    }
     res.set("Cache-Control", asset.cache);
     if (asset.worker) res.set("Service-Worker-Allowed", "/"); // registered with scope "/" from outside its folder
     res.set("ETag", asset.etag);
