@@ -889,13 +889,9 @@ class Tab {
       }
     })();
 
-    if (this.maskText) {
-      try {
-        maskDocument(win);
-      } catch (e) {
-        console.warn("[shadow] text masking failed", e);
-      }
-    }
+    // No text masking here: it rewrites every text node and adds decoy elements, live, under the
+    // page's own scripts. STomp is on these tabs for HUMAN's challenge, which works as STomp's demo
+    // shows it, and the demo changes nothing in the page.
     if (this.debugLeaks) {
       try {
         watchResources(win, null, page);
@@ -993,6 +989,8 @@ class Tab {
     } catch (e) {
       console.error("[PROXY] STomp failed to start; Roblox goes through Scramjet:", e);
       this.stompFailed = true;
+      // Said out loud: on Scramjet, Roblox's sign-in fails the way STomp is here to avoid.
+      toast("Roblox's engine didn't start, so this tab uses the standard one. Reload Shadow to try again.", { timeout: 8000 });
       return false;
     }
     if (!this.tabsArr.includes(tab) || tab.navToken !== token) return true;
