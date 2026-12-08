@@ -59,8 +59,8 @@ let csrfToken = null;
 // src/server/ai.mjs) decides what each plan gets and enforces it.
 const PLANS = {
   free: { rank: 0, name: "Free plan", next: "Boost the server or get Shadow Plus for more messages and models." },
-  booster: { rank: 1, name: "Booster", next: "Shadow Plus adds file uploads, Grok 4.3 and more messages." },
-  plus: { rank: 2, name: "Shadow Plus", next: "Shadow Premium adds GPT 6.2 Sol and double the messages." },
+  booster: { rank: 1, name: "Booster", next: "Shadow Plus adds file uploads, GLM 5.4 and more messages." },
+  plus: { rank: 2, name: "Shadow Plus", next: "Shadow Premium adds GPT 6.2 Sol and more messages." },
   premium: { rank: 3, name: "Shadow Premium", next: "Long chats and files use more allowance." },
 };
 let tier = "free"; // this visitor's plan, as the server reported it
