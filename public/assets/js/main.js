@@ -13,7 +13,7 @@ const $ = (id) => document.getElementById(id);
 const builtinShortcuts = [
   { name: "Games", url: "shadow://books", icon: "/assets/imgs/icons/shortcuts/games.svg" },
   { name: "AI", url: "shadow://ai", icon: "/assets/imgs/icons/shortcuts/ai.svg" },
-  { name: "Roblox", url: "shadow://roblox", icon: "/v1/api/favicon?host=roblox.com&sz=64", soon: true },
+  { name: "Roblox", url: "https://www.roblox.com/home", icon: "/v1/api/favicon?host=roblox.com&sz=64" }, // STomp
 ];
 const builtinUrls = new Set(builtinShortcuts.map((s) => s.url));
 // One row out of the box (five sites and the Add button).

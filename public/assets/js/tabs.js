@@ -1,13 +1,8 @@
 import { threadedTransport } from "/assets/js/transport-thread.js";
 import { StompEngine, isStompUrl, applyStompConfig } from "/assets/js/stomp-engine.js";
-// import { RobloxBridge, wasmJoinId } from "/assets/js/roblox.js";
 import { directFetch } from "/assets/js/direct-cdn.js";
 import { gameDisplayUrl, resolveGameUrl, GAMES_PREFIX } from "/assets/js/game-urls.js";
 import { guardWebRtc, watchResources, noteLeak, leaks, watchHuman, humanLog, scrubBotReports, noteHuman, isBotUrl } from "/assets/js/privacy-guard.js";
-import { installWebTransport, wtWorkerPreamble } from "/assets/js/webtransport-shim.js";
-// import { hookRobloxSite, fixPlayLaunch } from "/assets/js/roblox-site.js";
-// import { isJoinRequest, nativeJoinFor, robloxRequest, watchWebJoin } from "/assets/js/roblox-join.js";
-// import { confirmDesktopJoin, DESKTOP_JOIN_KEY, REFUSED_TITLE } from "/assets/js/roblox-risk.js";
 import { HistoryHelper } from "/assets/js/history_helper.js";
 import { SettingsManager } from "/assets/js/settings_manager.js";
 import { ExtensionUI } from "/assets/js/extension_ui.js";
@@ -216,7 +211,9 @@ const SHADOW_PAGES = [
   { name: "privacy" },
 ];
 // shadow:// names that are real pages (public/pages) or handled in load().
-const SHADOW_PAGE_FILES = new Set([...SHADOW_PAGES.map((p) => p.name), "games", "roblox", "extensions", "in", "youtube", "account", "accounts"]);
+const SHADOW_PAGE_FILES = new Set([...SHADOW_PAGES.map((p) => p.name), "games", "extensions", "in", "youtube", "account", "accounts"]);
+// Roblox is roblox.com itself, through STomp (stomp-engine.js); shadow://roblox (the old launcher) goes there.
+const ROBLOX_HOME = "https://www.roblox.com/home";
 // Shadow's own Invidious (/in/) when it can play videos right now, else a public instance.
 const PUBLIC_INVIDIOUS = "https://invidious.tiekoetter.com";
 let invidiousHealth = null;
@@ -282,7 +279,6 @@ class Tab {
     this.settings = new SettingsManager();
     this.siteSettings = new SiteSettings(this.settings);
     this.downloads = new Downloads(this);
-    // this.roblox = new RobloxBridge(this); // shadow://roblox (roblox.js)
     this.workspaces = new Workspaces(this);
     /** Split view: {left, right} tab objects while two tabs share the window, else null. */
     this.split = null;
@@ -359,29 +355,25 @@ class Tab {
     this.searchSuggestions = await this.settings.get("search-suggestions");
     this.searchEngine = await this.settings.get("search-engine");
     await this.settings.default("panic-url", "https://classroom.google.com");
-    const [userAgent, panicKey, forceDark, maskText, autoSave, verticalTabs, webTransport] = await Promise.all([
+    const [userAgent, panicKey, forceDark, maskText, autoSave, verticalTabs] = await Promise.all([
       this.settings.get("user-agent"),
       this.settings.get("panic-key"),
       this.settings.get("force-dark"),
       this.settings.get("mask-text"),
       this.settings.get("downloads-autosave"),
       this.settings.get("vertical-tabs"),
-      this.settings.get("webtransport-mode"),
       this.siteSettings.ready,
     ]);
-    // this.robloxDesktopJoin = (await this.settings.get("roblox-desktop-join")) === true;
     this.webRtcGuard = (await this.settings.get("webrtc-guard")) !== false;
     this.debugLeaks = (await this.settings.get("debug-leaks")) === true;
     // slop-test: on unless switched off (setting "debug-human" = false).
     this.debugHuman = (await this.settings.get("debug-human")) !== false;
     this.humanLog = humanLog;
-    this.probeH3Relay();
     this.userAgent = userAgent || null;
     this.panicKey = panicKey || null;
     this.panicUrl = (await this.settings.get("panic-url")) || "https://www.google.com";
     this.forceDark = !!forceDark;
     this.maskText = maskText !== false;
-    this.webTransportMode = ["auto", "direct", "relay"].includes(webTransport) ? webTransport : "auto";
     this.downloads.autoSave = autoSave !== false;
     this.setVerticalTabs(!!verticalTabs, false);
 
@@ -562,41 +554,11 @@ class Tab {
         },
         onNavigationResponse: (info) => this.onNavigationResponse(tab, info),
         onResponse: (info) => this.onProxyResponse(tab, info),
-        // Desktop join (opt-in): Roblox games not enabled for web. Off, every request goes as usual.
-        answerRequest: async (client, url, init) => {
-          // A play.roblox.com launch without roblox.com's launch id (roblox-site.js): add it.
-          const target = String(url);
+        answerRequest: async (client, url) => {
           // Consume only the registered callback for this private consent tab.
-          if (tab.accountCallback?.(target)) return new Response(null, {status:204});
-          /* Roblox launch handling, paused for this release.
-          if ((init?.method ?? "GET").toUpperCase() === "GET" && target.includes("play.roblox.com/games/start") && !target.includes("wasmJoinId=")) {
-            const me = await this.roblox.account().catch(() => null);
-            const fixed = await fixPlayLaunch(url, me?.id, wasmJoinId);
-            if (fixed) return new Response(null, { status: 302, headers: { location: fixed } });
-          }
-          if (this.robloxDesktopJoin) return robloxRequest(client, url, init);
-          // Off: the join goes out untouched, but a "not made for web" refusal offers to turn it on.
-          if (isJoinRequest(url, init)) return watchWebJoin(client, url, init, (place) => this.offerDesktopJoin(place, tab));
-          */
+          if (tab.accountCallback?.(String(url))) return new Response(null, { status: 204 });
           return null;
         },
-        // Roblox's engine connects to desktop-joined servers from its worker threads, out of the
-        // shell's reach (and the tab is isolated): give those workers the relay shim themselves.
-        /*
-        bodyPrefix: ({ url, destination }) => {
-          if (!this.robloxDesktopJoin || (destination !== "worker" && destination !== "sharedworker")) return null;
-          let host = "";
-          try {
-            host = new URL(url).hostname;
-          } catch {}
-          if (host !== "play.roblox.com" && !host.endsWith(".rbxcdn.com")) return null;
-          if (this.wtPreambleFor !== this.h3Relay) {
-            this.wtPreambleFor = this.h3Relay;
-            this.wtPreamble = wtWorkerPreamble(defaultWisp + "wt", this.h3Relay);
-          }
-          return this.wtPreamble;
-        },
-        */
       }),
     ];
     if (this.sapphire) plugins.unshift(this.sapphire.createPlugin(tab.id));
@@ -742,6 +704,7 @@ class Tab {
     this.hideSuggestions();
     const tab = this.tabsArr[i];
     if (!tab || typeof src !== "string" || !src.trim()) return false;
+    if (/^shadow:\/\/roblox\/?$/i.test(src.trim())) src = ROBLOX_HOME;
     if (history) {
       // Typed, clicked in the shell, or opened by it: a navigation the user asked for.
       tab.shellNav = true;
@@ -889,7 +852,7 @@ class Tab {
    * Shadow's hooks in a STomp document (stomp-engine.js realmBridge), as onDocument does for
    * Scramjet's. `pre`: before STomp's hooks; `post`: after them, before the page's first script.
    * Nothing of the page's is replaced (HUMAN reads functions' toString): Scramjet tabs' WebRTC
-   * guard and WebTransport shim are STomp's own stacks here (both over wisp), and STomp maps proxy
+   * guard is STomp's own stack here (over wisp, like its WebTransport), and STomp maps proxy
    * URLs in error stacks back to the real ones, which scrubBotReports does on Scramjet.
    */
   onStompRealm(phase, ctx) {
@@ -1591,32 +1554,6 @@ class Tab {
     if (this.debugLeaks) watchResources(win, client, page);
     if (this.debugHuman) watchHuman(win, client, page); // dev: what bot checks send (privacy-guard.js)
 
-    // roblox.com: Play starts the game in Shadow's player instead of asking for the desktop app.
-    /*
-    if (isTopLevel) {
-      try {
-        hookRobloxSite(win, { pageUrl: () => this.currentUrl(tab), play: (placeId) => this.roblox.play(placeId) });
-      } catch (e) {
-        console.warn("[shadow] roblox.com hook failed", e);
-      }
-    }
-    */
-
-    // WebTransport (games, live apps): the browser's own connection when it can reach the host,
-    // Shadow's relay when the network blocks it. Before the page's own scripts run.
-    try {
-      installWebTransport(win, {
-        mode: this.webTransportMode,
-        relayUrl: defaultWisp + "wt",
-        onStatus: (via) => (tab.transportVia = via),
-        // Desktop-joined Roblox servers: always through the relay, with the join script the bridge needs.
-        // nativeJoinFor: (url) => (this.robloxDesktopJoin ? nativeJoinFor(url) : null),
-        h3: () => this.h3Relay,
-      });
-    } catch (e) {
-      console.warn("[shadow] WebTransport setup failed", e);
-    }
-
     win.addEventListener(
       "keydown",
       (e) => {
@@ -1818,13 +1755,6 @@ class Tab {
         host = new URL(url).hostname;
       } catch {}
     }
-    // Roblox's web player needs SharedArrayBuffer: isolate that one document (roblox.js, play()).
-    // A tab's own page arrives here as "iframe" (tabs are frames), so go by the response's own host.
-    let ownHost = "";
-    try {
-      ownHost = new URL(url).hostname;
-    } catch {}
-    if (ownHost === "play.roblox.com") headers.set("document-isolation-policy", "isolate-and-credentialless");
     if (this.siteSettings.get(host).js === false) {
       // Scramjet strips the site's own CSP; this one switches scripts off entirely.
       headers.set("content-security-policy", "script-src 'none'");
@@ -2269,34 +2199,6 @@ class Tab {
     });
   }
 
-  /**
-   * Asks (with desktop join's own at-your-own-risk notice) whether to turn desktop join on, for a
-   * game Roblox won't run on web. Accepted, the setting goes on and `tab` (the player) reloads so the
-   * join is retried the desktop way. Declined, it doesn't ask again for that game this session.
-   * Resolves true when desktop join is on afterwards.
-   */
-  /*
-  async offerDesktopJoin(place, tab = null) {
-    if (this.robloxDesktopJoin) return true;
-    this.declinedDesktopJoin ??= new Set();
-    if (this.offeringDesktopJoin || this.declinedDesktopJoin.has(place)) return false;
-    this.offeringDesktopJoin = true;
-    try {
-      if (!(await confirmDesktopJoin(window.shadowUI, REFUSED_TITLE))) {
-        this.declinedDesktopJoin.add(place);
-        return false;
-      }
-      this.robloxDesktopJoin = true;
-      await this.settings.set(DESKTOP_JOIN_KEY, true);
-      const i = tab ? this.tabsArr.indexOf(tab) : -1;
-      if (i !== -1) this.refresh(i);
-      return true;
-    } finally {
-      this.offeringDesktopJoin = false;
-    }
-  }
-  */
-
   refresh(i = this.activeTabIndex) {
     const tab = this.tabsArr[i];
     if (!tab) return;
@@ -2448,39 +2350,6 @@ class Tab {
     showSitePanel(this, document.getElementById("site-button"));
   }
 
-  /**
-   * Whether Shadow's relay is reachable over HTTP/3 (UDP) from here: then relayed WebTransport keeps
-   * its datagrams unreliable end to end instead of riding the WebSocket (src/server/h3-relay.mjs).
-   * Checked once; a network that blocks UDP just keeps the WebSocket, without a wait per session.
-   */
-  async probeH3Relay() {
-    this.h3Relay = null;
-    if (typeof WebTransport !== "function") return;
-    try {
-      const info = await (await fetch("/v1/api/relay-h3", { cache: "no-store" })).json();
-      if (!info?.port) return;
-      const relay = { restrictRoblox: info.restrictRoblox, ticket: info.ticket, url: `https://${location.hostname}:${info.port}${info.path || "/relay"}`, hashes: info.hashes ?? [] };
-      const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-      const wt = new WebTransport(relay.url, relay.hashes.length ? { serverCertificateHashes: relay.hashes.map((h) => ({ algorithm: "sha-256", value: bytes(h) })) } : {});
-      wt.closed.catch(() => {});
-      const ok = await Promise.race([wt.ready.then(() => true, () => false), new Promise((r) => setTimeout(() => r(false), 3000))]);
-      try {
-        wt.close();
-      } catch {}
-      if (ok) this.h3Relay = relay;
-      // Renew the Roblox ticket before it lapses (it's checked when each session opens).
-      if (ok && info.ticket) {
-        clearInterval(this.h3TicketTimer);
-        this.h3TicketTimer = setInterval(async () => {
-          try {
-            const next = await (await fetch("/v1/api/relay-h3", { cache: "no-store" })).json();
-            if (this.h3Relay) this.h3Relay.ticket = next.ticket;
-          } catch {}
-        }, Math.max(60_000, (info.ticketTtl || 1_800_000) * 0.6));
-      }
-    } catch {}
-  }
-
   /** Console: everything the leak debug saw (tabs.debugLeaks = true, then reload the tab). */
   leakReport() {
     console.table(leaks);
@@ -2511,16 +2380,6 @@ class Tab {
       case "debug-leaks":
         this.debugLeaks = (await this.settings.get(key)) === true;
         break;
-      /*
-      case "roblox-desktop-join":
-        this.robloxDesktopJoin = (await this.settings.get(key)) === true;
-        break;
-      */
-      case "webtransport-mode": { // pages loaded from now on
-        const mode = await this.settings.get(key);
-        this.webTransportMode = ["auto", "direct", "relay"].includes(mode) ? mode : "auto";
-        break;
-      }
       case "vertical-tabs":
         this.setVerticalTabs(!!(await this.settings.get(key)), false);
         break;
@@ -2642,7 +2501,7 @@ class Tab {
   moreMenuItems() {
     const pwa = window.shadowPwa;
     return [
-      { label: "Roblox (coming soon)", onclick: () => this.createTab("shadow://roblox") },
+      { label: "Roblox", onclick: () => this.createTab(ROBLOX_HOME) }, // STomp (stomp-engine.js)
       { label: "Store", onclick: () => this.createTab("shadow://store") },
       { label: "Chat", onclick: () => toast("Coming in Shadow 3.1.1", { timeout: 2500 }) },
       { label: "Discord", onclick: () => this.createTab("discord.gg/goshadow") },

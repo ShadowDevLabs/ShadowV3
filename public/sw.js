@@ -106,7 +106,7 @@ const PRECACHE_PAGES = [
   "/pages/settings.html",
 ];
 const PRECACHE_ASSETS = [
-  ...["index", "loading", "themes", "shell", "features", "main", "home", "books", "history", "history-page", "roblox", "settings"].map((n) => `/css/${n}.css`),
+  ...["index", "loading", "themes", "shell", "features", "main", "home", "books", "history", "history-page", "settings"].map((n) => `/css/${n}.css`),
   ...[
     "autoblank", "settings", "debugger", "versioncheck", "search", "options", "themes", "tabs", "bookmarks", "sync", "pwa",
     "history_helper", "settings_manager", "extension_ui", "ui", "site-patches", "features", "downloads", "sitesettings",
@@ -122,12 +122,7 @@ const PRECACHE_ASSETS = [
   "/assets/imgs/icons/app/icon-192.png",
 ];
 
-// The Roblox shell has different isolation headers. Keep its offline response separate.
-const pageKey = (url) => {
-  const isolated = url.pathname === "/" &&
-    (url.searchParams.get("player") === "roblox" || url.searchParams.get("url") === "shadow://roblox");
-  return url.origin + url.pathname + (isolated ? "?player=roblox" : "");
-};
+const pageKey = (url) => url.origin + url.pathname;
 
 // With obfuscation on, the server fills this with its random CSS/JS paths, replacing the ones in
 // PRECACHE_ASSETS. Older cached CSS/JS is dropped on activate.
@@ -456,8 +451,7 @@ self.addEventListener("fetch", (event) => {
   }
   // Account-gated content must reach the server on every visit, including offline reloads.
   if (url.origin === self.location.origin &&
-      (/^\/(?:pages\/)?(?:ai|roblox)\.html$/i.test(url.pathname) || /^\/(?:in|webclient)(?:\/|$)/i.test(url.pathname) ||
-       url.searchParams.get("player") === "roblox" || url.searchParams.get("url") === "shadow://roblox")) return;
+      (/^\/(?:pages\/)?ai\.html$/i.test(url.pathname) || /^\/in(?:\/|$)/i.test(url.pathname))) return;
   if (isCacheableStatic(url, event.request)) {
     event.respondWith(staleWhileRevalidate(event.request));
     return;
