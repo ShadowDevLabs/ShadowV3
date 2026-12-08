@@ -53,9 +53,9 @@ export const AI_MODELS = {
   "zhipu/glm-5.3-flash": { vision: true, files: false },
   "qwen/qwen4-35b-a3b": { vision: true, files: true },
   "anthropic/claude-haiku-5.5": { vision: true, files: true },
-  "zhipu/glm-5.4": { vision: false, files: true, tier: "booster" },
+  "x-ai/grok-4.3": { vision: true, files: true, tier: "booster" },
   "moonshotai/kimi-k3": { vision: true, files: true, tier: "booster" },
-  "x-ai/grok-4.3": { vision: true, files: true, tier: "plus" },
+  "zhipu/glm-5.4": { vision: false, files: true, tier: "plus" },
   "openai/gpt-6.2-sol": { vision: true, files: true, tier: "premium" },
 };
 

@@ -85,7 +85,7 @@ test("the free models stay free and the paid ones are Pro", () => {
   const free = Object.keys(AI_MODELS).filter((m) => !AI_MODELS[m].tier);
   assert.deepEqual(free.sort(), ["anthropic/claude-haiku-5.5", "deepseek/deepseek-v4.1-flash-1017", "qwen/qwen4-35b-a3b", "zhipu/glm-5.3-flash"]);
   assert.equal(AI_MODELS["openai/gpt-6.2-sol"].tier, "premium");
-  assert.equal(AI_MODELS["x-ai/grok-4.3"].tier, "plus");
+  assert.equal(AI_MODELS["x-ai/grok-4.3"].tier, "booster");
 });
 
 test("a refunded request gives back the day's message, not the minute's", () => {
