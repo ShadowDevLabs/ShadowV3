@@ -58,7 +58,6 @@ const PRECACHE_PAGES = [
   "/pages/new.html",
   "/pages/home.html",
   "/pages/books.html",
-  "/pages/games.html",
   "/pages/history.html",
   "/pages/downloads.html",
   "/pages/settings.html",
