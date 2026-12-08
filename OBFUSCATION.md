@@ -16,6 +16,7 @@ It does six things:
 | Font cipher | The pages' text is served as gibberish (`Tuoh Oporqvb`) that a per-deploy font draws as the real text (`Khan Academy`) |
 | Proxy URLs | Proxied pages live under a random prefix (`/i7qu2c/…` instead of `/~/s/…`) and use a per-deploy codec |
 | Proxy runtime | Scramjet, its controller, the epoxy and libcurl transports, eruda, our bundles and the Wisp endpoint answer only at random paths, with per-deploy bytes, and the globals they put in proxied pages get random names |
+| STomp (Roblox) | STomp, the engine Roblox's sites go through (`src/server/stomp.mjs`), lives in its own seeded directory and every file it serves has a seeded name, which STomp is told through `init.assets`; its globals are minted per origin by STomp, its error page's global is seeded. Plain `/stomp/` with obfuscation off |
 
 ## Settings
 
@@ -29,6 +30,9 @@ Set these before starting Node, and restart after changing them.
 | `SHADOW_DOMAINS` | none | Comma-separated domains (`a.com,b.org`). Each one gets its own site: its own names, asset paths, cloak, font cipher, prefix and codec, built from `SHADOW_UI_SEED` and the domain on its first request (about 0.2 s, once per worker). Its subdomains share that site, so made-up subdomains can't make the server build more. Any other `Host` gets the default site. It's also the list Caddy may get certificates for (below) |
 | `SHADOW_SITE_CACHE` | 300 | How many domains' sites each process keeps in memory (about 3 MB each, stored gzipped), most recently used first. Others are rebuilt when visited again |
 | `SHADOW_WORKERS` | 1 | Processes `npm start` runs (`start.js`), sharing one port. Each keeps its own site cache |
+| `SHADOW_STOMP` | on | `off` sends Roblox through Scramjet like every other site |
+| `SHADOW_STOMP_HOSTS` | `roblox.com,ro.blox.com` | Domains (subdomains included) shown through STomp instead of Scramjet |
+| `SHADOW_STOMP_DIAL` | on | `0` shows STomp tabs as classic frames instead of dialing (STomp's demo default) |
 
 Edit `CLOAK_PRESETS` in `src/server/obfuscation.mjs` to the sites you want the
 shell to pass as.

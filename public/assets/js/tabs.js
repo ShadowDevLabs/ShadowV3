@@ -1,4 +1,5 @@
 import { threadedTransport } from "/assets/js/transport-thread.js";
+import { StompEngine, isStompUrl, applyStompConfig } from "/assets/js/stomp-engine.js";
 // import { RobloxBridge, wasmJoinId } from "/assets/js/roblox.js";
 import { directFetch } from "/assets/js/direct-cdn.js";
 import { gameDisplayUrl, resolveGameUrl, GAMES_PREFIX } from "/assets/js/game-urls.js";
@@ -135,6 +136,8 @@ const uvCodec = {
   },
 };
 const proxyConfig = { prefix: "/~/s/", codec: uvCodec };
+// STomp's layout for this site (src/server/stomp.mjs), from /v1/api/config.
+let stompConfig = null;
 
 /** XORs character i by key digit i (0-7). The key is inlined to stay self-contained. */
 function keyedCodec(key) {
@@ -148,7 +151,9 @@ function keyedCodec(key) {
 /** Takes this deployment's proxy prefix and codec from the server; keeps the built-in ones if it has none. */
 async function loadProxyConfig() {
   try {
-    const { prefix, codecKey } = await fetch("/v1/api/config", { cache: "no-store" }).then((r) => r.json());
+    const { prefix, codecKey, stomp } = await fetch("/v1/api/config", { cache: "no-store" }).then((r) => r.json());
+    stompConfig = stomp ?? null;
+    applyStompConfig(stomp);
     // Validated: the key is pasted into function source above.
     if (/^\/[a-z0-9]+\/$/.test(prefix ?? "")) proxyConfig.prefix = prefix;
     if (/^[0-7]{4,64}$/.test(codecKey ?? "")) proxyConfig.codec = keyedCodec(codecKey);
@@ -544,7 +549,7 @@ class Tab {
 
   /** Attaches a Scramjet frame (and the extension + Shadow plugins) to a tab's iframe. */
   ensureFrame(tab) {
-    if (tab.frame || !this.controller) return;
+    if (tab.frame || !this.controller || tab.engine === "stomp") return;
     const plugins = [
       new ShadowPlugin({
         onDocument: (ctx) => this.onDocument(tab, ctx),
@@ -698,6 +703,7 @@ class Tab {
       url = defaultWisp;
     }
 
+    this.wispUrl = url; // STomp's transport rides the same relay (stomp-engine.js)
     const key = `${transport}|${url}`;
     if (key !== this.transportKey) {
       let instance;
@@ -805,20 +811,114 @@ class Tab {
       if (!this.tabsArr.includes(tab) || tab.navToken !== token) return false;
     }
 
+    // A STomp tab going anywhere but Roblox gets its Scramjet/plain iframe back first.
+    if (tab.engine === "stomp" && !(proxied && isStompUrl(url) && !this.stompFailed)) this.leaveStomp(tab);
     // srcdoc (the "proxy unavailable" notice) wins over src for as long as it's set.
     tab.iframe.removeAttribute("srcdoc");
     if (isInternal(url)) {
       tab.iframe.src = internalPath(url);
     } else if (!proxied) {
       tab.iframe.src = url;
+    } else if (isStompUrl(url) && !this.stompFailed && (await this.loadStomp(tab, url, token))) {
+      // Roblox: STomp (stomp-engine.js)
+    } else if (!this.tabsArr.includes(tab) || tab.navToken !== token) {
+      return false;
     } else if (!this.controller) {
+      this.leaveStomp(tab);
       this.showProxyError(tab, url);
     } else {
+      this.leaveStomp(tab); // STomp failed to start after the check above
       this.ensureFrame(tab);
       tab.frame.go(this.sapphire.resolveUrl(url));
     }
     this.saveTabs();
     return true;
+  }
+
+  // ---------------------------------------------------------------- STomp (Roblox)
+
+  /** Boots STomp once, on the first Roblox page. */
+  ensureStomp() {
+    this.stomp ??= new StompEngine({
+      config: stompConfig,
+      wisp: () => this.wispUrl ?? defaultWisp,
+      onNavigate: (info, frame) => this.onStompNavigate(info, frame),
+      // A page's window.open / target=_blank: a tab of Shadow's, routed like any other.
+      onOpen: (url) => void this.createTab(url),
+    });
+    return this.stomp.ready();
+  }
+
+  /**
+   * Shows `url` in `tab` through STomp. False (the caller uses Scramjet) when STomp can't start;
+   * then Roblox stays on Scramjet until the shell reloads.
+   */
+  async loadStomp(tab, url, token) {
+    try {
+      await this.ensureStomp();
+    } catch (e) {
+      console.error("[PROXY] STomp failed to start; Roblox goes through Scramjet:", e);
+      this.stompFailed = true;
+      return false;
+    }
+    if (!this.tabsArr.includes(tab) || tab.navToken !== token) return true;
+    if (tab.engine !== "stomp") {
+      // A fresh iframe: the Scramjet frame (if any) keeps the old one, and goes with it.
+      this.swapIframe(tab);
+      if (tab.frame && this.controller) {
+        const at = this.controller.frames.indexOf(tab.frame);
+        if (at !== -1) this.controller.frames.splice(at, 1);
+      }
+      tab.frame = null;
+      tab.engine = "stomp";
+      tab.sframe = this.stomp.createFrame(tab.iframe);
+      (this.stompTabs ??= new WeakMap()).set(tab.sframe, tab);
+      // Dialing puts a fresh iframe in the tab's for every document (stomp-engine.js).
+      tab.sframe.addEventListener("element", ({ detail }) => {
+        if (tab.engine === "stomp" && detail !== tab.iframe) this.adoptIframe(tab, detail);
+      });
+      tab.sframe.addEventListener("stayed", () => this.setLoading(tab, false));
+    }
+    tab.stompUrl = null;
+    tab.stompTitle = null;
+    this.stomp.go(tab.sframe, url, `shadow-tab-${tab.id}`).catch((e) => {
+      console.error("[PROXY] STomp navigation failed:", e);
+      if (tab.navToken === token) this.setLoading(tab, false);
+    });
+    return true;
+  }
+
+  /** Back to Scramjet: the tab gets a fresh iframe (ensureFrame attaches Scramjet to it). */
+  leaveStomp(tab) {
+    if (tab.engine !== "stomp") return;
+    this.stomp?.dropFrame(tab.sframe);
+    tab.engine = null;
+    tab.sframe = null;
+    tab.stompUrl = tab.stompTitle = null;
+    this.swapIframe(tab);
+  }
+
+  /** Puts a new iframe, with the old one's attributes (classes, style, allow), in the tab's. */
+  swapIframe(tab) {
+    const old = tab.iframe;
+    const fresh = document.createElement("iframe");
+    for (const { name, value } of [...old.attributes]) if (name !== "src" && name !== "srcdoc") fresh.setAttribute(name, value);
+    old.replaceWith(fresh);
+    this.adoptIframe(tab, fresh);
+  }
+
+  adoptIframe(tab, iframe) {
+    tab.iframe = iframe;
+    iframe.addEventListener("load", () => this.onFrameLoad(tab));
+  }
+
+  /** STomp's report of a page (load, pushState, title): what Scramjet's onDocument gives the shell. */
+  onStompNavigate(info, frame) {
+    const tab = this.stompTabs?.get(frame);
+    if (!tab || tab.sframe !== frame || !this.tabsArr.includes(tab)) return;
+    tab.stompUrl = info.url || tab.stompUrl;
+    tab.stompTitle = info.title || null;
+    this.noteNavigation(tab);
   }
 
   /** The URL of the extension page that replaces the new tab page, if an enabled extension asks to. */
@@ -1028,6 +1128,7 @@ class Tab {
     tab.iframe.remove();
     tab.tab.remove();
     this.tabsArr.splice(i, 1);
+    if (tab.engine === "stomp") this.stomp?.dropFrame(tab.sframe);
     if (tab.frame && this.controller) {
       const at = this.controller.frames.indexOf(tab.frame);
       if (at !== -1) this.controller.frames.splice(at, 1);
@@ -1460,8 +1561,9 @@ class Tab {
     this.setLoading(tab, false);
     try {
       const win = tab.iframe.contentWindow;
-      // Internal pages aren't run through Scramjet, so wire their shortcuts here.
-      if (win && !this.isProxied(tab) && !win.__shadowWired) {
+      // Internal pages (and STomp's, which Scramjet's hooks never see) get their shortcuts here.
+      const stomp = tab.engine === "stomp";
+      if (win && (stomp || !this.isProxied(tab)) && !win.__shadowWired) {
         win.__shadowWired = true;
         win.addEventListener(
           "keydown",
@@ -1483,7 +1585,7 @@ class Tab {
         // Our page menu here too, as on proxied pages. The browser's own menu over the shell eats
         // the click that dismisses it, so the next click (often on ⋮) did nothing. Bubble phase:
         // a page's own right-click menu (shortcuts on the new tab page) calls preventDefault first.
-        win.addEventListener("contextmenu", (e) => {
+        if (!stomp) win.addEventListener("contextmenu", (e) => {
           if (e.defaultPrevented || e.shiftKey) return;
           e.preventDefault();
           this.focusPane(tab);
@@ -1563,6 +1665,12 @@ class Tab {
   noteNavigation(tab, how) {
     if (!this.tabsArr.includes(tab)) return;
     const raw = this.rawUrl(tab);
+    // A Scramjet page went to Roblox (a link, a redirect): show it again through STomp.
+    if (tab.engine !== "stomp" && !this.stompFailed && tab.frame && isStompUrl(raw) && this.isProxied(tab)) {
+      // (No history entry yet: STomp's report of the page records it, as a click or a redirect.)
+      void this.load(raw, this.tabsArr.indexOf(tab), { history: false });
+      return;
+    }
     if (raw && raw !== "about:blank") tab.url = raw;
     const url = gameDisplayUrl(raw) ?? raw;
     this.recordHistory(tab, url, how);
@@ -1715,6 +1823,7 @@ class Tab {
   // ---------------------------------------------------------------- tab state
 
   isProxied(tab) {
+    if (tab.engine === "stomp") return true;
     try {
       return !!tab.frame && tab.iframe.contentWindow.location.pathname.startsWith(tab.frame.prefix);
     } catch {
@@ -1732,6 +1841,7 @@ class Tab {
   /** What the tab actually loaded (a game is its /pages/embed/ URL). */
   rawUrl(tab) {
     if (tab.pendingUrl) return tab.pendingUrl;
+    if (tab.engine === "stomp") return tab.stompUrl ?? tab.url;
     let loc;
     try {
       loc = tab.iframe.contentWindow.location;
@@ -1765,6 +1875,7 @@ class Tab {
 
   titleFor(tab) {
     if (tab.title) return tab.title;
+    if (tab.engine === "stomp" && tab.stompTitle && !tab.pendingUrl) return tab.stompTitle;
     // Fixed names: the cloak rewrites these pages' <title>.
     const start = (tab.pendingUrl ?? tab.url ?? "").match(/^shadow:\/\/(home|new|login)$/)?.[1];
     if (start) return { home: "Home", new: "New Tab", login: "My Account" }[start];
@@ -1788,7 +1899,7 @@ class Tab {
     if (tab.icon) return tab.icon;
     const url = tab.pendingUrl ?? this.currentUrl(tab) ?? "";
     if (isInternal(url) && !url.startsWith(GAMES_PREFIX)) return internalIcon(url);
-    if (!tab.pendingUrl && this.isProxied(tab)) {
+    if (!tab.pendingUrl && this.isProxied(tab) && tab.engine !== "stomp") {
       try {
         const doc = tab.iframe.contentDocument;
         const link = doc && qs(doc, 'link[rel~="icon" i], link[rel="shortcut icon" i], link[rel="apple-touch-icon" i]');
@@ -2022,6 +2133,13 @@ class Tab {
     this.hideSuggestions();
     const url = this.currentUrl(tab);
     if (tab.pendingUrl || tab.proxyFailed) return this.load(url, i, { history: false });
+    if (tab.engine === "stomp") {
+      this.setLoading(tab, true);
+      return void tab.sframe.reload().then(
+        (done) => done === false && this.load(url, i, { history: false }),
+        () => this.load(url, i, { history: false }),
+      );
+    }
     this.setLoading(tab, true);
     try {
       const frame = tab.iframe.contentWindow;

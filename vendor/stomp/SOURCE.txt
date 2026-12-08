@@ -1,0 +1,18 @@
+STomp (Fracital/powerMouse), used for Roblox and HUMAN (PerimeterX) pages: see src/server/stomp.mjs.
+
+sysce-stomp-4.2.0-nightly.202612072306.gcaca173.tgz
+  npm @sysce/stomp@4.2.0-nightly.202612072306.gcaca173, CI-built from
+  https://github.com/Fracital/powerMouse commit caca17392f9e2ba541867975bc5eca1ae78a5f25 (master, 2026-12-07).
+  Includes 12cf4e8 (about:blank children opened by a dialed document: Roblox's PerimeterX captcha).
+  sha256:972535ad14f703a43bc6396b93fbd20a4530c6c43703878cf0caf77f01970df5
+  GPL-3.0.
+
+epoxy-transport-3.0.2-fracital.1.tgz
+  The epoxy build STomp pins (its devDependency github:Fracital/EpoxyTransport#75741326b5a4c78bc4495c214073a4023256a150),
+  repacked with only dist/index.mjs, its two wasm files and types. STomp's README: the npm epoxy holds WebSocket
+  frames until the next write and loses one of two concurrent cold requests; this build patches both.
+  sha256:10e52b5a21a6899651fdef8642b021e3f445a06adc8ade90dd0f6f108f57f95a
+  AGPL-3.0-only.
+
+Update: npm pack @sysce/stomp@<nightly>, then the epoxy commit from that nightly's
+devDependencies["@mercuryworkshop/epoxy-transport"]; run npm test (test/stomp*.test.mjs).
