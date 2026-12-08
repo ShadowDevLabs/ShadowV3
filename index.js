@@ -27,10 +27,6 @@ import { installStomp, stompLayout } from "./src/server/stomp.mjs";
 import { readFileSync } from "node:fs";
 import { deflateRawSync } from "node:zlib";
 import { installDev } from "./src/server/dev.mjs";
-import { createWebTransportRelay } from "./src/server/webtransport-relay.mjs";
-// import { registerNativeJoin } from "./src/server/native-joins.mjs";
-import { startH3Relay } from "./src/server/h3-relay.mjs";
-// import { relayTickets } from "./src/server/relay-ticket.mjs";
 import { storeListing, storeIcon } from "./src/server/webstore.mjs";
 import { invidiousHealth, invidiousProxy, startInvidious } from "./src/server/invidious.mjs";
 import cluster from "node:cluster";
@@ -71,12 +67,11 @@ app.use(compression());
 const accountService = process.env.SHADOW_ACCOUNT_ORIGIN
   ? (await import("./src/server/accounts/index.mjs")).accounts(process.env, fetch, fetch, await loadSignupGuard())
   : null;
-// Older shells can still ask for access or submit a join after the player is paused.
-app.all(["/v1/api/account/access/roblox", "/v1/api/native-join"], (_req, res) =>
-  res.set("Cache-Control", "no-store").status(503).json({ error: "Roblox is coming soon." }),
+// Older shells' Roblox player asks these; Roblox is roblox.com through STomp now (stomp.mjs).
+app.all(["/v1/api/account/access/roblox", "/v1/api/native-join", "/v1/api/relay-h3"], (_req, res) =>
+  res.set("Cache-Control", "no-store").status(404).json({}),
 );
 if (accountService) app.use(accountService.middleware);
-// app.get("/v1/api/account/access/roblox", async (req,res) => res.set("Cache-Control","no-store").sendStatus(!accountService || await accountService.allowed(req,"roblox") ? 204 : 403));
 app.get("/v1/api/account/ads", (_req,res) => res.set("Cache-Control","no-store").json({ showAds:true }));
 app.get("/v1/api/account/enabled", (_req,res) => res.set("Cache-Control","no-store").json({enabled:false}));
 app.get("/v1/api/account/start", (_req,res) => res.status(503).type("text").send("Accounts are not configured on this mirror."));
@@ -138,14 +133,9 @@ app.use((req, res, next) => {
   }
   next();
 });
-// Roblox's web player (shadow://roblox → play.roblox.com) needs SharedArrayBuffer, so it gets a
-// cross-origin-isolated window of its own. Ordinary Shadow windows keep their embed policy.
+// Links to the old Roblox player window: the shell sends shadow://roblox on to roblox.com (STomp).
 app.use((req, res, next) => {
-  if (req.path === "/" && req.query.player === "roblox") {
-    // res.set("Cross-Origin-Opener-Policy", "same-origin");
-    // res.set("Cross-Origin-Embedder-Policy", "credentialless");
-    return res.set("Cache-Control", "no-store").redirect("/?url=shadow%3A%2F%2Froblox");
-  }
+  if (req.path === "/" && req.query.player === "roblox") return res.set("Cache-Control", "no-store").redirect("/?url=shadow%3A%2F%2Froblox");
   next();
 });
 // Local engine probe (prototype/webclient), for development only: never streams the ~100 MB engine
@@ -287,44 +277,6 @@ app.use("/books/files/", (req, res) => {
   // The visitor left: stop downloading on their behalf.
   res.on("close", () => upstream.destroy());
 });
-
-// Tells the page whether this browser honours Document-Isolation-Policy (roblox.js, play()).
-app.get("/v1/api/isolation-probe", (req, res) => {
-  res.set("Document-Isolation-Policy", "isolate-and-credentialless");
-  res.set("Cache-Control", "no-store");
-  res.type("html").send("<!doctype html><script>parent.postMessage({ isolationProbe: true, isolated: self.crossOriginIsolated }, location.origin)</script>");
-});
-
-// Where the HTTP/3 (UDP) relay listens, for webtransport-shim.js; 404 when it isn't running.
-// When Roblox is limited to a Discord role, members get a signed ticket to carry over UDP, where
-// the relay can't read cookies (relay-ticket.mjs).
-let h3Relay = null;
-// const tickets = relayTickets({ dataDir: join(dirname(fileURLToPath(import.meta.url)), "data") });
-app.get("/v1/api/relay-h3", async (req, res) => {
-  res.set("Cache-Control", "no-store");
-  if (!h3Relay) return res.status(404).json({});
-  res.json({ ...h3Relay.info(), restrictRoblox: true });
-  /* Roblox relay tickets, paused for this release.
-  const restrictRoblox = accountService ? !accountService.publicRoblox() : false;
-  let ticket;
-  if (restrictRoblox) {
-    try {
-      if (await accountService.allowed(req, "roblox")) ticket = tickets.issue();
-    } catch {}
-  }
-  res.json({ ...h3Relay.info(), restrictRoblox, ticket, ticketTtl: ticket ? tickets.ttl : undefined });
-  */
-});
-
-// A desktop join for the relay to find by server name (roblox-join.js; native-joins.mjs).
-/* Roblox desktop join, paused for this release.
-app.post("/v1/api/native-join", rateLimit(30), express.json({ limit: "80kb" }), (req, res) => {
-  if (req.get("sec-fetch-site") && req.get("sec-fetch-site") !== "same-origin") return res.status(403).end();
-  if (process.env.SHADOW_NATIVE_JOIN === "off") return res.status(404).end();
-  const host = registerNativeJoin(req.body?.joinScript);
-  res.status(host ? 204 : 400).end();
-});
-*/
 
 app.get("/v1/api/version", (req, res) => {
   if (req.query.v && req.query.v != version) {
@@ -673,46 +625,11 @@ if (process.env.WISP_ALLOW_PRIVATE === "1") {
   wisp.options.allow_private_ips = true;
 }
 
-// WebTransport for proxied pages whose network blocks the real host (public/assets/js/webtransport-shim.js).
-// The same client-IP rule as Express's: Caddy's X-Forwarded-For, trusted only from loopback.
-const relayWebTransport = createWebTransportRelay({
-  allowRoblox: () => false,
-  /*
-  allowRoblox: async (req, ticket) => {
-    if (!accountService || accountService.publicRoblox()) return true;
-    if (tickets.verify(ticket)) return true;
-    try {
-      return !!req && !!(await accountService.allowed(req, "roblox"));
-    } catch {
-      return false;
-    }
-  },
-  */
-  allowPrivate: process.env.WISP_ALLOW_PRIVATE === "1",
-  perIp: Number(process.env.SHADOW_WT_PER_IP) || 4,
-  max: Number(process.env.SHADOW_WT_MAX) || 2000,
-  ipOf: (req) => {
-    const peer = req.socket.remoteAddress ?? "";
-    const loopback = peer === "::1" || peer.startsWith("127.") || peer === "::ffff:127.0.0.1";
-    return (loopback && req.headers["x-forwarded-for"]?.split(",").pop().trim()) || peer;
-  },
-});
-
-// The same relay over HTTP/3 (UDP), so game datagrams aren't held up behind TCP (src/server/h3-relay.mjs).
-// Pages ask /v1/api/relay-h3 where it is and fall back to the WebSocket above when UDP doesn't get through.
-server.once("listening", () => {
-  startH3Relay({ relay: relayWebTransport, port: server.address().port })
-    .then((r) => (h3Relay = r))
-    .catch((e) => console.warn("[h3-relay] off:", e.message));
-});
-
 server.on("upgrade", (req, socket, head) => {
   if (accountService?.isLoginHost(req.headers.host)) return socket.end();
   // The Host header without its port (also for [ipv6]:port).
   const wispPath = obfuscation?.wispPath(req.headers.host?.replace(/:\d+$/, "")) ?? "/g4n8q2x/";
-  const path = req.url.split("?")[0];
-  if (path.endsWith(wispPath + "wt")) relayWebTransport(req, socket, head);
-  else if (req.url.endsWith(wispPath)) wisp.routeRequest(req, socket, head);
+  if (req.url.endsWith(wispPath)) wisp.routeRequest(req, socket, head);
   else socket.end();
 });
 

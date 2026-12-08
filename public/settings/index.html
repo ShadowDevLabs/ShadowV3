@@ -256,36 +256,13 @@
       <div class="settings-section">
         <h2 class="section-title">WebRTC Guard</h2>
         <div class="section-content">
-          <p class="section-text">Stops proxied pages from learning your real network through WebRTC (calls and peer connections only use relays). Some bot checks, like the one on Roblox's sign-in, may score you worse with it on. Turn it off if a sign-in keeps asking you to prove you're human. Applies to pages you open after changing it.</p>
+          <p class="section-text">Stops proxied pages from learning your real network through WebRTC (calls and peer connections only use relays). Some bot checks may score you worse with it on: turn it off if a sign-in keeps asking you to prove you're human. Roblox tabs don't use it (their WebRTC already goes through Shadow). Applies to pages you open after changing it.</p>
           <div class="switch">
             <input type="checkbox" class="switch" id="webRtcGuardSwitch" />
             <label for="webRtcGuardSwitch" class="slider"></label>
           </div>
         </div>
       </div>
-      <div class="settings-section">
-        <h2 class="section-title">Game Connections</h2>
-        <div class="section-content">
-          <p class="section-text">Fast-paced games (like Roblox) use WebTransport. Automatic connects straight from your browser when your network allows, and through Shadow when it blocks the game's servers. Applies to pages you open after changing it.</p>
-          <select id="webTransportMode" class="input-field" aria-label="Game connections">
-            <option value="auto">Automatic (recommended)</option>
-            <option value="relay">Always through Shadow</option>
-            <option value="direct">Only straight from this browser</option>
-          </select>
-        </div>
-      </div>
-      <!-- Roblox desktop join, paused for this release.
-      <div class="settings-section">
-        <h2 class="section-title">Roblox games not made for web</h2>
-        <div class="section-content">
-          <p class="section-text">Joins Roblox games that aren't enabled for web play the way Roblox's desktop app does. At your own risk: some games crash, Roblox's terms don't allow unofficial clients, and these games' traffic runs through Shadow's server.</p>
-          <div class="switch">
-            <input type="checkbox" class="switch" id="robloxDesktopJoinSwitch" />
-            <label for="robloxDesktopJoinSwitch" class="slider"></label>
-          </div>
-        </div>
-      </div>
-      -->
     </div>
 
     <!-- Themes -->

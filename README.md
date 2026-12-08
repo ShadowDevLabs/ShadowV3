@@ -181,9 +181,9 @@ The game library (`/books/files/`, ~200 GB) moves over gradually instead of in o
 
 Server B serves the games it already has from `public/books/files`; anything missing is streamed from server A and saved as it's played, and a background crawl (`scripts/game-assets-mirror.mjs`) pulls the rest. Progress: `curl -s 127.0.0.1:8090/__mirror/status` on server B. Once the crawl is done, server A can go.
 
-## UDP for games
+## Roblox
 
-The WebTransport relay (games, desktop-joined Roblox) also listens for HTTP/3 on UDP, on the same port number as the site, so game packets aren't held up behind TCP. Open that UDP port in the firewall; pages fall back to the WebSocket when it's blocked. Settings in `src/server/h3-relay.mjs`.
+Roblox (roblox.com and its subdomains) goes through STomp instead of Scramjet: see `src/server/stomp.mjs` and `SHADOW_STOMP*` in `OBFUSCATION.md`. Everything rides the same Wisp connection as other sites; there is no separate relay or UDP port.
 
 ## Building
 `npm install` builds `public/dist/` automatically (and `npm start` rebuilds it if it's missing). To rebuild by hand: `npm run build`.

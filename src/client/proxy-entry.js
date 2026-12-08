@@ -45,7 +45,7 @@ export class ShadowPlugin extends ManagedPlugin {
     });
 
     // Public CDNs the browser may be able to reach itself (handlers.directFetch decides): fetched
-    // there, so big downloads (Roblox's 100 MB engine) don't run through the server. Scramjet
+    // there, so big downloads don't run through the server. Scramjet
     // still rewrites and serves the response as if it had come through the proxy.
     this.tap(frame.hooks.fetch.request, async (ctx, props) => {
       const direct = this.handlers.directFetch;
@@ -67,7 +67,7 @@ export class ShadowPlugin extends ManagedPlugin {
       else headers.push(["user-agent", ua]);
     });
 
-    // Requests a handler answers itself (desktop join for Roblox: public/assets/js/roblox-join.js).
+    // Requests a handler answers itself (the private account-consent tab's callback, tabs.js).
     // After the user-agent tap, so a handler's own headers win. ctx.client sends with the page's cookies.
     this.tap(frame.hooks.fetch.request, async (ctx, props) => {
       const handler = this.handlers.answerRequest;

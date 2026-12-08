@@ -14,7 +14,17 @@ import http from "node:http";
 import https from "node:https";
 import { lookup as dnsLookup } from "node:dns";
 import { isIP } from "node:net";
-import { privateAddress } from "./webtransport-relay.mjs";
+
+// Same rule as Wisp's: no private, loopback, link-local or reserved targets.
+function privateAddress(ip) {
+  if (isIP(ip) === 4) {
+    const [a, b] = ip.split(".").map(Number);
+    return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224;
+  }
+  const v = ip.toLowerCase();
+  if (v.startsWith("::ffff:")) return privateAddress(v.slice(7));
+  return v === "::" || v === "::1" || v.startsWith("fc") || v.startsWith("fd") || v.startsWith("fe8") || v.startsWith("fe9") || v.startsWith("fea") || v.startsWith("feb") || v.startsWith("ff");
+}
 
 const DESTS = new Set(["script", "style", "image", "font", "audio", "video", "track"]);
 const MAX_BYTES = 25 * 1024 * 1024;
