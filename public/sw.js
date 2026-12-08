@@ -10,6 +10,47 @@ importScripts("/assets/js/history_helper_sw.js");
 self.settings = new SettingsManager();
 self.history = new HistoryHelper();
 
+// ---------------------------------------------------------------- STomp
+// STomp, the engine for Roblox's sites (src/server/stomp.mjs, public/assets/js/stomp-engine.js),
+// runs in this worker: one service worker for the origin. Its script registers listeners like a
+// worker of its own; they're kept aside here and given only what is STomp's: requests in its
+// directory, every message (it ignores what isn't its own), install and activate. Its directory and
+// script are this site's (obfuscation.mjs fills them in; plain /stomp/ without it).
+const STOMP_SW = ["/stomp/", "serviceWorker.js"];
+const stompListeners = { fetch: [], message: [], install: [], activate: [] };
+self.__shadowStompScope = new URL(STOMP_SW[0], self.location.origin).href; // its scope (stomp.mjs)
+{
+  const own = Object.getOwnPropertyDescriptor(self, "addEventListener");
+  self.addEventListener = function (type, listener, options) {
+    if (Object.hasOwn(stompListeners, type) && typeof listener === "function") stompListeners[type].push(listener);
+    else EventTarget.prototype.addEventListener.call(this, type, listener, options);
+  };
+  try {
+    importScripts(STOMP_SW[0] + STOMP_SW[1]);
+  } catch (e) {
+    // The shell's STomp then fails its handshake and Roblox goes through Scramjet.
+    console.error("[sw] STomp's worker didn't load", e);
+    for (const type of Object.keys(stompListeners)) stompListeners[type].length = 0;
+  } finally {
+    if (own) Object.defineProperty(self, "addEventListener", own);
+    else delete self.addEventListener;
+  }
+}
+function toStomp(type, event) {
+  for (const listener of stompListeners[type]) {
+    try {
+      listener.call(self, event);
+    } catch (e) {
+      console.error(`[sw] STomp's ${type} listener threw`, e);
+    }
+  }
+}
+/** A request for STomp: same origin, in its directory (its routes, call pages and files). */
+function isStompRequest(url) {
+  return stompListeners.fetch.length > 0 && url.origin === self.location.origin && url.pathname.startsWith(STOMP_SW[0]);
+}
+self.addEventListener("message", (event) => toStomp("message", event));
+
 // Bump to invalidate the static cache when a change can't wait for the background refresh.
 const STATIC_CACHE = "shadow-static-v3";
 // Shadow's own HTML pages, kept for offline use (network first, see pageRequest()).
@@ -124,11 +165,13 @@ async function pageRequest(request, url) {
 }
 
 self.addEventListener("install", (event) => {
+  toStomp("install", event);
   self.skipWaiting();
   event.waitUntil(precache());
 });
 
 self.addEventListener("activate", (event) => {
+  toStomp("activate", event); // claims clients, keeps or drops its rewrite cache
   event.waitUntil(
     (async () => {
       const keys = await caches.keys();
@@ -390,6 +433,7 @@ async function faviconRequest(event) {
 }
 
 self.addEventListener("fetch", (event) => {
+  if (isStompRequest(new URL(event.request.url))) return toStomp("fetch", event);
   if ($sapphireRouter.shouldRoute(event)) {
     event.respondWith($sapphireRouter.route(event));
     return;

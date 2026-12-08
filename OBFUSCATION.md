@@ -16,7 +16,7 @@ It does six things:
 | Font cipher | The pages' text is served as gibberish (`Tuoh Oporqvb`) that a per-deploy font draws as the real text (`Khan Academy`) |
 | Proxy URLs | Proxied pages live under a random prefix (`/i7qu2c/…` instead of `/~/s/…`) and use a per-deploy codec |
 | Proxy runtime | Scramjet, its controller, the epoxy and libcurl transports, eruda, our bundles and the Wisp endpoint answer only at random paths, with per-deploy bytes, and the globals they put in proxied pages get random names |
-| STomp (Roblox) | STomp, the engine Roblox's sites go through (`src/server/stomp.mjs`), lives in its own seeded directory and every file it serves has a seeded name, which STomp is told through `init.assets`; its globals are minted per origin by STomp, its error page's global is seeded. Plain `/stomp/` with obfuscation off |
+| STomp (Roblox) | STomp, the engine Roblox's sites go through (`src/server/stomp.mjs`), lives in its own seeded directory and every file it serves has a seeded name, which STomp is told through `init.assets`; its globals are minted per origin by STomp, its error page's global is seeded. Its service worker runs inside Shadow's (`/sw.js` imports it from the site's directory: one worker for the origin). Plain `/stomp/` with obfuscation off |
 
 ## Settings
 

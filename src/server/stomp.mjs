@@ -68,6 +68,35 @@ function epoxyModule(wasm, simd) {
   return text;
 }
 
+// STomp's worker and controller as Shadow serves them: STomp's worker runs inside Shadow's own
+// (public/sw.js imports it), one service worker for the origin.
+let workerSource;
+/**
+ * STomp's worker, reading its scope from the host worker. It takes `self.registration.scope` as its
+ * directory everywhere; inside Shadow's worker that is "/", so it reads self.__shadowStompScope
+ * (set by sw.js to STomp's directory) first.
+ */
+function stompWorker() {
+  workerSource ??= readFileSync(diskFile("serviceWorker"), "utf8");
+  const parts = workerSource.split("self.registration.scope");
+  if (parts.length < 6) throw new Error("[stomp] serviceWorker.js: fewer self.registration.scope reads than expected; check it after updating vendor/stomp/");
+  return parts.join("(self.__shadowStompScope||self.registration.scope)");
+}
+let controllerSource;
+/**
+ * STomp's controller, taking Shadow's worker as its own. It only listens to a worker whose script is
+ * in its directory: a revive (the worker was stopped while idle and lost its controllers) from
+ * Shadow's /sw.js would be ignored and STomp's pages would stop loading. Any worker of this origin
+ * is Shadow's (the shell unregisters STomp's old one of its own).
+ */
+function stompController() {
+  controllerSource ??= readFileSync(diskFile("controller"), "utf8");
+  const ours = /\{return ([A-Za-z_$][\w$]*)\.scriptURL\.startsWith\(this\.directory\.href\)\}/g;
+  const found = controllerSource.match(ours) ?? [];
+  if (found.length !== 1) throw new Error(`[stomp] controller.mjs: expected one worker ownership test, found ${found.length}; check it after updating vendor/stomp/`);
+  return controllerSource.replace(ours, (_, w) => `{return ${w}.scriptURL.startsWith(this.directory.href)||new URL(${w}.scriptURL).origin===location.origin}`);
+}
+
 /**
  * Server settings the page follows:
  *   SHADOW_STOMP=off        Roblox goes through Scramjet like every other site.
@@ -88,8 +117,9 @@ function stompSettings() {
 /**
  * Where STomp lives for one site. `name(label, length)` is the site's seeded word maker (null with
  * obfuscation off); `taken` holds first path segments already in use.
- * Returns { directory, client, files } where `client` goes to the page in /v1/api/config and
- * `files` maps a name inside the directory to { key, file, type, body? }.
+ * Returns { directory, client, files, worker } where `client` goes to the page in /v1/api/config,
+ * `files` maps a name inside the directory to { key, file, type, body? } and `worker` is the
+ * [directory, script] Shadow's sw.js imports.
  */
 export function stompLayout(name = null, taken = new Set()) {
   let directory = "/stomp/";
@@ -113,6 +143,8 @@ export function stompLayout(name = null, taken = new Set()) {
     if (key === "callPage") continue; // the service worker's, never the server's
     const entry = { key, file: diskFile(key), type: TYPES[extOf(ASSETS[key] ?? HOST_FILES[key])] };
     if (key === "transport") entry.body = () => epoxyModule(names.epoxyWasm, names.epoxySimd);
+    if (key === "serviceWorker") entry.body = stompWorker;
+    if (key === "controller") entry.body = stompController;
     files.set(names[key], entry);
     // The dist names too, inside the same (seeded) directory: STomp falls back to them where a
     // code path has no init.assets at hand, and a 404 there would break a page.
@@ -123,7 +155,7 @@ export function stompLayout(name = null, taken = new Set()) {
   if (name) for (const key of Object.keys(ASSETS)) assets[key] = names[key];
   const client = { dir: directory, assets, controller: names.controller, transport: names.transport, ...stompSettings() };
   if (name) client.error = `$${name("stomp:error", 9)}`;
-  return { directory, client, files };
+  return { directory, client, files, worker: [directory, names.serviceWorker] };
 }
 
 /**

@@ -396,6 +396,13 @@ function prepareShell(publicPath, runtime) {
  * `shell` is prepareShell(). Its `runtime` (Scramjet, transports, eruda, public/dist) moves
  * to seeded paths, and all references to the well-known paths are rewritten to match.
  */
+/** The site's STomp layout (stomp.mjs): the same in referenceSite() and buildSite(). */
+function siteStomp(seed, taken) {
+  return stompLayout((label, length) => word(derive(seed, label), length), taken);
+}
+// sw.js imports STomp's worker from this site's directory (public/sw.js STOMP_SW).
+const STOMP_SW_LINE = 'const STOMP_SW = ["/stomp/", "serviceWorker.js"];';
+
 function referenceSite(seed, shell, reserved) {
   const { runtime } = shell;
   const config = proxyConfig(seed, reserved);
@@ -434,7 +441,11 @@ function referenceSite(seed, shell, reserved) {
   const { render, assetPath } = buildUiRewrite(sources, seed, new Set([...reserved, runtimeDir, config.prefix.slice(1, -1)]), shell.names);
   const assets = [...sources.keys()].filter((path) => /\.(?:css|m?js)$/.test(path));
   // The worker precaches every current CSS/JS path and drops older ones.
-  const swSource = sources.get("/sw.js")?.replace("const UI_ASSETS = null;", () => `const UI_ASSETS = ${JSON.stringify(assets.map(assetPath))};`);
+  const assetDir = assetPath("/sw.js").split("/")[1];
+  const stomp = siteStomp(seed, new Set([...reserved, runtimeDir, assetDir, config.prefix.slice(1, -1), wispPath.slice(1, -1)]));
+  const swSource = sources.get("/sw.js")
+    ?.replace("const UI_ASSETS = null;", () => `const UI_ASSETS = ${JSON.stringify(assets.map(assetPath))};`)
+    .replace(STOMP_SW_LINE, () => `const STOMP_SW = ${JSON.stringify(stomp.worker)};`);
 
   // Stored gzipped only: nearly every browser accepts it, and a site drops from ~8 MB to ~3 MB.
   const served = new Map(); // request path -> { gzip, etag, cache, worker }
@@ -583,11 +594,15 @@ function compileShell(shell) {
   // The worker, minified once here (the reference minifies it per site) with a stand-in for the
   // list of files it precaches. A string literal survives minification wherever it ends up.
   const UI_ASSETS = '"__shadow_ui_assets__"';
+  const STOMP_MARK = '"__shadow_stomp_sw__"'; // STomp's [directory, script], per site
   let sw;
   if (sources.has("/sw.js")) {
-    const minified = minifyAsset("/sw.js", sources.get("/sw.js").replace("const UI_ASSETS = null;", () => `const UI_ASSETS = ${UI_ASSETS};`));
+    const source = sources.get("/sw.js");
+    if (!source.includes(STOMP_SW_LINE)) throw new Error("[obfuscation] sw.js has no STOMP_SW line to fill in");
+    const minified = minifyAsset("/sw.js", source.replace("const UI_ASSETS = null;", () => `const UI_ASSETS = ${UI_ASSETS};`).replace(STOMP_SW_LINE, () => `const STOMP_SW = ${STOMP_MARK};`));
     if (!minified.includes(UI_ASSETS)) throw new Error("[obfuscation] sw.js lost its UI_ASSETS marker in minification");
-    sw = encodeParts(compile(render("/sw.js", moveRuntime(minified)).replace(UI_ASSETS, () => slot("!ui"))));
+    if (minified.split(STOMP_MARK).length !== 2) throw new Error("[obfuscation] sw.js lost its STOMP_SW marker in minification");
+    sw = encodeParts(compile(render("/sw.js", moveRuntime(minified)).replace(UI_ASSETS, () => slot("!ui")).replace(STOMP_MARK, () => slot("!stomp"))));
   }
   // The CSS/JS the worker precaches, by original path (assetPath() of each, per site).
   const assets = [...sources.keys()].filter((path) => /\.(?:css|m?js)$/.test(path));
@@ -678,8 +693,7 @@ function buildSite(seed, shell, reserved) {
   const assetPath = (path) => `/${assetDir}/${word(derive(build, path), 10)}.${path.endsWith(".css") ? "css" : "js"}`;
   const basename = (url) => moved.has(url) && posix.basename(moved.get(url));
   // STomp (stomp.mjs): its own seeded directory and file names, served from disk.
-  const stomp = stompLayout((label, length) => word(derive(seed, label), length),
-    new Set([...reserved, runtimeDir, assetDir, config.prefix.slice(1, -1), wispPath.slice(1, -1)]));
+  const stomp = siteStomp(seed, new Set([...reserved, runtimeDir, assetDir, config.prefix.slice(1, -1), wispPath.slice(1, -1)]));
   const virtualWasm = `${word(derive(seed, "virtualwasm"), 8)}.js`;
 
   const values = new Map();
@@ -700,6 +714,7 @@ function buildSite(seed, shell, reserved) {
         else if (rest === "ap") v = word(derive(seed, "attr"), 6); // scramjet-attr-*: attributes on proxied pages' elements
         else if (rest === "ia") v = word(derive(seed, "injected"), 9);
         else if (rest === "ui") v = JSON.stringify(t.assets.map(assetPath));
+        else if (rest === "stomp") v = JSON.stringify(stomp.worker);
         else if (rest === "vw") v = virtualWasm;
         else if (rest === "mf") v = JSON.stringify([basename("/controller/controller.inject.js"), virtualWasm, basename("/scramjet/scramjet.js")].filter(Boolean));
     }
