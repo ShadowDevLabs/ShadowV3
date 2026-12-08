@@ -102,8 +102,12 @@ function applyMute(tab, el) {
   } catch {}
 }
 
-/** Hooks one document (top level or a subframe) of a tab. */
-export function watchAudio(tabs, tab, win) {
+/**
+ * Hooks one document (top level or a subframe) of a tab. `passive` (STomp documents): only event
+ * listeners, no replaced play()/connect(), whose source a bot check can read; Web Audio isn't
+ * muted there.
+ */
+export function watchAudio(tabs, tab, win, { passive = false } = {}) {
   if (!win || patchedWindows.has(win)) return;
   patchedWindows.add(win);
   const audio = stateOf(tab);
@@ -134,6 +138,7 @@ export function watchAudio(tabs, tab, win) {
         true,
       );
     }
+    if (!passive) {
     const mediaProto = win.HTMLMediaElement.prototype;
     const play = mediaProto.play;
     mediaProto.play = function (...args) {
@@ -142,12 +147,13 @@ export function watchAudio(tabs, tab, win) {
       } catch {}
       return play.apply(this, args);
     };
+    }
   } catch {}
 
   try {
     const nodeProto = win.AudioNode?.prototype;
     const Destination = win.AudioDestinationNode;
-    if (nodeProto && Destination) {
+    if (!passive && nodeProto && Destination) {
       const connect = nodeProto.connect;
       const disconnect = nodeProto.disconnect;
       const records = new WeakMap();

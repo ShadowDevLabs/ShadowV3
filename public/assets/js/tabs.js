@@ -3,7 +3,7 @@ import { StompEngine, isStompUrl, applyStompConfig } from "/assets/js/stomp-engi
 // import { RobloxBridge, wasmJoinId } from "/assets/js/roblox.js";
 import { directFetch } from "/assets/js/direct-cdn.js";
 import { gameDisplayUrl, resolveGameUrl, GAMES_PREFIX } from "/assets/js/game-urls.js";
-import { guardWebRtc, watchResources, noteLeak, leaks, watchHuman, humanLog, scrubBotReports } from "/assets/js/privacy-guard.js";
+import { guardWebRtc, watchResources, noteLeak, leaks, watchHuman, humanLog, scrubBotReports, noteHuman, isBotUrl } from "/assets/js/privacy-guard.js";
 import { installWebTransport, wtWorkerPreamble } from "/assets/js/webtransport-shim.js";
 // import { hookRobloxSite, fixPlayLaunch } from "/assets/js/roblox-site.js";
 // import { isJoinRequest, nativeJoinFor, robloxRequest, watchWebJoin } from "/assets/js/roblox-join.js";
@@ -36,7 +36,7 @@ import {
 } from "/assets/js/pagetools.js";
 
 // The proxy stack (Scramjet, Sapphire, ShadowPlugin) only loads on the first proxied page. See bootProxy().
-let Controller, Sapphire, ShadowPlugin;
+let Controller, Sapphire, ShadowPlugin, sapphireDocumentHooks;
 
 function loadScript(src) {
   return new Promise((resolve, reject) => {
@@ -493,7 +493,7 @@ class Tab {
       if (typeof $scramjet === "undefined" || typeof $scramjetController === "undefined") {
         throw new Error("Scramjet failed to load.");
       }
-      ({ Controller, Sapphire, ShadowPlugin } = await import(bundleUrl));
+      ({ Controller, Sapphire, ShadowPlugin, sapphireDocumentHooks } = await import(bundleUrl));
     } finally {
       apiPreload.remove();
       bundlePreload.remove();
@@ -844,9 +844,180 @@ class Tab {
       wisp: () => this.wispUrl ?? defaultWisp,
       onNavigate: (info, frame) => this.onStompNavigate(info, frame),
       // A page's window.open / target=_blank: a tab of Shadow's, routed like any other.
-      onOpen: (url) => void this.createTab(url),
+      onOpen: (url, frame) => {
+        const from = this.stompTabs?.get(frame);
+        void this.createTab(url, undefined, from ? { index: this.tabsArr.indexOf(from) + 1, private: from.private } : {});
+      },
+      onRealm: (phase, ctx) => this.onStompRealm(phase, ctx),
+      // Debug only (settings "debug-human"): what bot checks were sent, from STomp's own request
+      // reports instead of wrapped fetch/XHR (no bodies).
+      ...((this.debugHuman || this.debugLeaks) && {
+        onRequest: (info) => {
+          if (!this.debugHuman || !isBotUrl(info.url)) return;
+          const tab = info.frame ? this.stompTabs?.get(info.frame) : null;
+          noteHuman(tab ? this.currentUrl(tab) : "", "request (stomp)", { url: info.url, method: info.method, destination: info.destination, status: info.status, ms: info.ms, error: info.error });
+        },
+      }),
+      userAgent: () => {
+        const host = (stompConfig?.hosts ?? ["roblox.com"])[0];
+        return this.siteSettings.userAgentFor(`www.${host}`) ?? this.siteSettings.userAgentFor(host) ?? this.userAgent;
+      },
     });
-    return this.stomp.ready();
+    return this.stomp.ready().then(() => {
+      this.stompDirectory = this.stomp.controller.directory ? new URL(this.stomp.controller.directory, location.href).pathname : null;
+    });
+  }
+
+  /** The tab a STomp realm belongs to: its window, or the nearest ancestor that is a tab's. */
+  tabOfRealm(win) {
+    for (let w = win, i = 0; w && i < 32; i++) {
+      const tab = this.tabsArr.find((t) => t.engine === "stomp" && t.iframe.contentWindow === w);
+      if (tab) return tab;
+      let up;
+      try {
+        up = w.parent;
+      } catch {
+        return null;
+      }
+      if (!up || up === w) return null;
+      w = up;
+    }
+    return null;
+  }
+
+  /**
+   * Shadow's hooks in a STomp document (stomp-engine.js realmBridge), as onDocument does for
+   * Scramjet's. `pre`: before STomp's hooks; `post`: after them, before the page's first script.
+   * Nothing of the page's is replaced (HUMAN reads functions' toString): Scramjet tabs' WebRTC
+   * guard and WebTransport shim are STomp's own stacks here (both over wisp), and STomp maps proxy
+   * URLs in error stacks back to the real ones, which scrubBotReports does on Scramjet.
+   */
+  onStompRealm(phase, ctx) {
+    if (ctx?.kind !== "document" || !ctx.window) return;
+    const win = ctx.window;
+    const tab = this.tabOfRealm(win);
+    if (!tab) return;
+    const isTopLevel = !!ctx.isTop;
+    const sapphire = this.sapphire && sapphireDocumentHooks ? (tab.sapphireHooks ??= sapphireDocumentHooks(this.sapphire, tab.id)) : null;
+    if (phase === "pre") {
+      // Content scripts' worlds go in before the page's hooks, as on Scramjet tabs.
+      try {
+        sapphire?.pre({ window: win, isTopLevel, client: { url: ctx.url } });
+      } catch (e) {
+        console.error("[EXT] STomp frame init (pre) failed", e);
+      }
+      return;
+    }
+    if (phase !== "post") return;
+    // The page's URL as the page has it: document.URL is STomp's getter (location, from here, is
+    // the frame's real address, a route or dialing's call page).
+    const urlNow = () => {
+      try {
+        return String(win.document.URL);
+      } catch {
+        return ctx.url;
+      }
+    };
+    const page = (() => {
+      try {
+        return this.currentUrl(tab) || ctx.url;
+      } catch {
+        return ctx.url;
+      }
+    })();
+
+    if (this.maskText) {
+      try {
+        maskDocument(win);
+      } catch (e) {
+        console.warn("[shadow] text masking failed", e);
+      }
+    }
+    if (this.debugLeaks) {
+      try {
+        watchResources(win, null, page);
+      } catch {}
+    }
+    if (this.debugHuman) {
+      try {
+        watchHuman(win, null, page); // listeners only on STomp; requests come from onRequest
+      } catch {}
+    }
+
+    win.addEventListener(
+      "keydown",
+      (e) => {
+        tab.userActed = true;
+        this.handleKey(e);
+      },
+      true,
+    );
+    win.addEventListener(
+      "mousedown",
+      () => {
+        tab.userActed = true;
+        this.dismissOverlays();
+        this.focusPane(tab);
+      },
+      true,
+    );
+    try {
+      watchAudio(this, tab, win, { passive: true });
+    } catch {}
+    win.addEventListener(
+      "contextmenu",
+      (e) => {
+        if (e.shiftKey) return;
+        e.preventDefault();
+        const ext = this.pendingExtMenu; // parked by Sapphire's listener, which runs first
+        this.pendingExtMenu = null;
+        this.focusPane(tab);
+        showPageMenu(this, tab, win, e, ext ? this.extensions.menuItems(ext) : []);
+      },
+      true,
+    );
+    const dark = () => {
+      let topDoc = null;
+      try {
+        topDoc = tab.iframe.contentDocument;
+      } catch {}
+      setDarkMode(win, isTopLevel, this.darkModeFor(tab) && (isTopLevel || (!!topDoc && !!byId(topDoc, "__shadow-dark"))));
+    };
+    try {
+      dark();
+      win.addEventListener("DOMContentLoaded", dark);
+      win.addEventListener("load", dark);
+    } catch {}
+    // <a download> into Shadow's downloads, Ctrl/Cmd-click into a background tab next to this one.
+    // (target=_blank and window.open reach onOpen.)
+    win.addEventListener("click", (e) => {
+      if (e.defaultPrevented || e.button !== 0) return;
+      const link = e.target?.closest?.("a[href]");
+      if (!link) return;
+      const href = link.href; // STomp's getter: the real URL
+      if (link.hasAttribute("download") && /^(https?|blob|data):/i.test(href)) {
+        e.preventDefault();
+        this.downloads.start({ url: href, win, name: link.getAttribute("download") || "" });
+        return;
+      }
+      if (!(e.ctrlKey || e.metaKey) || !/^https?:/i.test(href)) return;
+      e.preventDefault();
+      this.createTab(href, undefined, { active: false, index: this.tabsArr.indexOf(tab) + 1, private: tab.private });
+    });
+
+    if (isTopLevel) {
+      win.addEventListener("beforeunload", () => this.setLoading(tab, true));
+      try {
+        applySitePatches(win, ctx.url);
+      } catch (e) {
+        console.debug("[site-patch]", e);
+      }
+    }
+    try {
+      sapphire?.post({ window: win, isTopLevel, client: { get url() { return urlNow(); } } });
+    } catch (e) {
+      console.error("[EXT] STomp frame init (post) failed", e);
+    }
   }
 
   /**
@@ -1561,9 +1732,8 @@ class Tab {
     this.setLoading(tab, false);
     try {
       const win = tab.iframe.contentWindow;
-      // Internal pages (and STomp's, which Scramjet's hooks never see) get their shortcuts here.
-      const stomp = tab.engine === "stomp";
-      if (win && (stomp || !this.isProxied(tab)) && !win.__shadowWired) {
+      // Internal pages aren't run through Scramjet (or STomp: onStompRealm), so wire their shortcuts here.
+      if (win && !this.isProxied(tab) && !win.__shadowWired) {
         win.__shadowWired = true;
         win.addEventListener(
           "keydown",
@@ -1585,7 +1755,7 @@ class Tab {
         // Our page menu here too, as on proxied pages. The browser's own menu over the shell eats
         // the click that dismisses it, so the next click (often on ⋮) did nothing. Bubble phase:
         // a page's own right-click menu (shortcuts on the new tab page) calls preventDefault first.
-        if (!stomp) win.addEventListener("contextmenu", (e) => {
+        win.addEventListener("contextmenu", (e) => {
           if (e.defaultPrevented || e.shiftKey) return;
           e.preventDefault();
           this.focusPane(tab);

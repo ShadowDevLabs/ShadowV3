@@ -35,9 +35,45 @@ export function applyStompConfig(config) {
     hosts = config.hosts.map((h) => h.toLowerCase());
 }
 
+/**
+ * Shadow's per-document hooks in STomp's realms. STomp runs host code in every proxied realm (the
+ * page, nested frames, the about:blank children HUMAN writes into, popups) at two points: `pre`,
+ * before STomp installs its own hooks, and `post`, after them and before the page's first script
+ * (init.hooks). That code travels as text, so it calls back into the shell: in `pre` the realm's
+ * `top` is still the real one, which is this shell (same origin), and the function found there is
+ * kept on the realm under a one-off name until `post` takes it back and deletes it, before any of
+ * the page's code runs. The shell's function name is random per load and not enumerable.
+ */
+function realmBridge(onRealm) {
+  const hex = () => [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const key = `_${hex()}`;
+  const stash = `_${hex()}`;
+  Object.defineProperty(window, key, {
+    configurable: true,
+    enumerable: false,
+    writable: false,
+    value: (phase, ctx) => {
+      try {
+        onRealm(phase, ctx);
+      } catch (e) {
+        console.error(`[stomp] Shadow's ${phase} hook failed`, e);
+      }
+    },
+  });
+  const k = JSON.stringify(key);
+  const s = JSON.stringify(stash);
+  return {
+    init: {
+      pre: { source: `try{var w=stomp.window,f=w.top[${k}];if(typeof f==="function"){w[${s}]=f;f("pre",stomp)}}catch(e){}` },
+      post: { source: `try{var w=stomp.window,f=w[${s}];delete w[${s}];if(typeof f==="function")f("post",stomp)}catch(e){}` },
+    },
+  };
+}
+
 export class StompEngine {
   /**
-   * @param {{ wisp: () => string, onNavigate: (info, frame) => void, onOpen: (url, frame) => void, config?: object }} host
+   * @param {{ wisp: () => string, onNavigate: (info, frame) => void, onOpen: (url, frame) => void, config?: object,
+   *   onRealm?: (phase: "pre" | "post", ctx: object) => void, onRequest?: (info) => void, userAgent?: () => string | null }} host
    */
   constructor(host) {
     this.host = host;
@@ -79,6 +115,7 @@ export class StompEngine {
         return made;
       });
     this.dial = cfg.dial !== false && "navigation" in globalThis && "NavigateEvent" in globalThis;
+    const userAgent = this.host.userAgent?.();
     const controller = new StompController({
       serviceworker: registration,
       transport: {
@@ -93,6 +130,11 @@ export class StompEngine {
       ...(this.dial && { dialing: true }),
       onNavigate: (info, frame) => this.host.onNavigate(info, frame),
       onOpen: (url, frame) => this.host.onOpen(url, frame),
+      ...(this.host.onRealm && { hooks: realmBridge(this.host.onRealm) }),
+      ...(this.host.onRequest && { onRequest: (info) => this.host.onRequest(info) }),
+      // Shadow's user-agent setting (the site's own, else the global one). STomp takes one per
+      // controller, so a change applies from the next shell load.
+      ...(typeof userAgent === "string" && userAgent && { userAgent }),
     });
     await controller.wait();
     this.StompController = StompController;

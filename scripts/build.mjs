@@ -81,7 +81,21 @@ SAPPHIRE_FRAMES.push([
   `const icon = doc.querySelector<HTMLLinkElement>('link[rel~="icon"]')?.href;`,
   `const icon = (Document.prototype.querySelector.call(doc, 'link[rel~="icon"]') as HTMLLinkElement | null)?.href;`,
 ]);
-const SAPPHIRE_PATCHES = { ...SAPPHIRE_FILE_STORE, "frames.ts": SAPPHIRE_FRAMES };
+// Sapphire's per-document hooks (content scripts, webNavigation, keyboard commands), for frames that
+// aren't Scramjet's: STomp tabs call them from its own hooks (public/assets/js/stomp-engine.js).
+const SAPPHIRE_INDEX = [
+  [
+    'export { SapphirePlugin, SapphireContentScriptPlugin, type SapphirePluginOptions } from "./SapphirePlugin";',
+    'export { SapphirePlugin, SapphireContentScriptPlugin, type SapphirePluginOptions } from "./SapphirePlugin";\nexport { onInitPre, onInitPost } from "./frames";',
+  ],
+];
+// A frame whose history the proxy keeps itself (STomp: info.ownHistory) keeps it: shieldHistory's
+// own back/forward/go would step the frame's real (call page) history around STomp's.
+SAPPHIRE_FRAMES.push([
+  "  if (tabId !== null || parsed) shieldHistory(win);",
+  "  if ((tabId !== null || parsed) && !(info as { ownHistory?: boolean }).ownHistory) shieldHistory(win);",
+]);
+const SAPPHIRE_PATCHES = { ...SAPPHIRE_FILE_STORE, "frames.ts": SAPPHIRE_FRAMES, "index.ts": SAPPHIRE_INDEX };
 
 /** Patches Sapphire's sources as esbuild loads them; records each file it patched in `applied`. */
 function sapphirePatch(sapphireRoot, applied) {

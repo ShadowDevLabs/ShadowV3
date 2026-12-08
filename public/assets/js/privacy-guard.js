@@ -115,12 +115,27 @@ const redact = (text) => {
   } catch {}
   return text.replace(/((?:^|&)[^=&]*(?:pass|secret|token|otp)[^=&]*=)[^&]*/gi, "$1<redacted>");
 };
+/** One "[human]" entry (STomp tabs: its request reports, tabs.js). */
+export function noteHuman(page, kind, data) {
+  const e = { t: Math.round(performance.now()), page, kind, ...data };
+  humanLog.push(e);
+  if (humanLog.length > 3000) humanLog.shift();
+  console.log("[human]", kind, data);
+}
+export const isBotUrl = (url) => BOT.test(String(url));
+
+/** `client` null (a STomp document): only the window listeners, nothing of the page's wrapped. */
 export function watchHuman(win, client, page = "") {
-  const note = (kind, data) => {
-    const e = { t: Math.round(performance.now()), page, kind, ...data };
-    humanLog.push(e);
-    if (humanLog.length > 3000) humanLog.shift();
-    console.log("[human]", kind, data);
+  const note = (kind, data) => noteHuman(page, kind, data);
+  const listen = () => {
+    win.addEventListener("error", (e) => note("error", { message: e.message, source: e.filename, line: e.lineno, col: e.colno, stack: e.error?.stack }), true);
+    win.addEventListener("unhandledrejection", (e) => note("rejection", { reason: String(e.reason), stack: e.reason?.stack }));
+    win.addEventListener("message", (e) => {
+      try {
+        const s = typeof e.data === "string" ? e.data : JSON.stringify(e.data);
+        if (s && BOT.test(s + e.origin)) note("message", { origin: e.origin, data: s.slice(0, 2000) });
+      } catch {}
+    });
   };
   const decode = (body) => {
     if (typeof body !== "string") return undefined;
@@ -137,7 +152,7 @@ export function watchHuman(win, client, page = "") {
     return out;
   };
   const bodyText = (b) => redact(typeof b === "string" ? b : b instanceof win.URLSearchParams ? String(b) : b == null ? "" : `[${b.constructor?.name}]`);
-  if (!client?.Proxy) return;
+  if (!client?.Proxy) return listen();
   client.Proxy("fetch", {
     apply(ctx) {
       const [input, init] = ctx.args;
@@ -201,14 +216,7 @@ export function watchHuman(win, client, page = "") {
       if (BOT.test(url)) note("beacon", { url, body: bodyText(ctx.args[1]), decoded: decode(bodyText(ctx.args[1])) });
     },
   });
-  win.addEventListener("error", (e) => note("error", { message: e.message, source: e.filename, line: e.lineno, col: e.colno, stack: e.error?.stack }), true);
-  win.addEventListener("unhandledrejection", (e) => note("rejection", { reason: String(e.reason), stack: e.reason?.stack }));
-  win.addEventListener("message", (e) => {
-    try {
-      const s = typeof e.data === "string" ? e.data : JSON.stringify(e.data);
-      if (s && BOT.test(s + e.origin)) note("message", { origin: e.origin, data: s.slice(0, 2000) });
-    } catch {}
-  });
+  listen();
 }
 
 
