@@ -246,6 +246,22 @@ for (const dial of [true, false]) {
     assert.ok(stompPaths.length > 3, "STomp files were loaded");
     for (const p of stompPaths) assert.doesNotMatch(p, /stomp|serviceWorker|core\.wasm|inject|epoxy|transportWorker|k3v9/i, p);
 
+    // One service worker for the origin: Shadow's at /, with STomp's inside it.
+    const registrations = await evaluate(`navigator.serviceWorker.getRegistrations().then((all) => all.map((r) => new URL(r.scope).pathname))`);
+    assert.deepEqual(registrations, ["/"], "only Shadow's worker is registered");
+
+    // Chrome stops an idle worker; STomp's part starts again knowing no controller and asks the
+    // shell to shake hands again (a revive). The tab must still load after that.
+    await chrome.send("ServiceWorker.enable", {}, sessionId);
+    await chrome.send("ServiceWorker.stopAllWorkers", {}, sessionId);
+    await new Promise((r) => setTimeout(r, 300));
+    const reloaded = new Promise((res, rej) => ((resolveResult = res), (rejectResult = rej)));
+    const reloadTimer = setTimeout(() => rejectResult(new Error("no report after the worker was stopped; errors: " + JSON.stringify(errors))), 30000);
+    await evaluate(`tabs.load(${JSON.stringify(site + "/start")}, tabs.tabsArr.length - 1)`);
+    const afterStop = await reloaded.finally(() => clearTimeout(reloadTimer));
+    assert.equal(afterStop.open0.href, native.open0.href, "loads through STomp after the worker restarted");
+    assert.equal((await evaluate(`tabs.tabsArr.at(-1).engine`)), "stomp");
+
     // Leaving Roblox puts the tab back on Scramjet.
     await evaluate(`tabs.load("shadow://new", tabs.tabsArr.length - 1)`);
     const back = await evaluate(`(() => { const t = tabs.tabsArr.at(-1); return { engine: t.engine ?? null, url: tabs.currentUrl(t) }; })()`);

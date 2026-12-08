@@ -3,8 +3,9 @@
 // under Scramjet's rewriter. The server side (paths, file names, which hosts) is
 // src/server/stomp.mjs; it hands this page its layout in /v1/api/config as `stomp`.
 //
-// Set up as STomp's own demo is, which is where the challenge was seen working: STomp's service
-// worker in its own directory (its scope, apart from Shadow's at /), the epoxy build STomp pins in
+// Set up as STomp's own demo is, which is where the challenge was seen working, except for the
+// service worker: STomp's runs inside Shadow's (public/sw.js), one worker for the origin, given
+// the requests in STomp's directory. Then the epoxy build STomp pins in
 // STomp's transport worker over Shadow's wisp relay, the xor codec with a per-controller key, and
 // dialing (each document written into a fresh frame of STomp's call page) where the browser has
 // the Navigation API. Server env SHADOW_STOMP_DIAL=0 shows tabs the classic way instead.
@@ -106,14 +107,12 @@ export class StompEngine {
     for (const [key, value] of Object.entries(cfg.assets ?? {})) if (name(value)) assets[key] = value;
 
     const { StompController } = await import(dir + name(cfg.controller, "controller.mjs"));
-    // As STomp's demo registers it: its own scope, never served from the HTTP cache, and an
-    // update asked for at once so a worker from before a deploy doesn't stay in charge.
-    const registration = navigator.serviceWorker
-      .register(dir + (assets.serviceWorker ?? "serviceWorker.js"), { scope: dir, updateViaCache: "none" })
-      .then((made) => {
-        if (made.active && !made.installing && !made.waiting) made.update().catch(() => {});
-        return made;
-      });
+    // Shadow's worker, which has STomp's in it (the shell registered it before any proxying).
+    // A build before that registered STomp's own in its directory: it goes, or it would keep
+    // answering that directory's requests in place of Shadow's.
+    const own = new URL(dir, location.href).href;
+    for (const old of await navigator.serviceWorker.getRegistrations().catch(() => [])) if (old.scope === own) await old.unregister().catch(() => {});
+    const registration = navigator.serviceWorker.ready;
     this.dial = cfg.dial !== false && "navigation" in globalThis && "NavigateEvent" in globalThis;
     const userAgent = this.host.userAgent?.();
     const controller = new StompController({
@@ -136,7 +135,13 @@ export class StompEngine {
       // controller, so a change applies from the next shell load.
       ...(typeof userAgent === "string" && userAgent && { userAgent }),
     });
-    await controller.wait();
+    // A worker that couldn't load STomp's part never answers the handshake: give up, and Roblox
+    // goes through Scramjet (tabs.js loadStomp).
+    let timer;
+    await Promise.race([
+      controller.wait(),
+      new Promise((_, reject) => (timer = setTimeout(() => reject(new Error("STomp's service worker didn't answer")), 15000))),
+    ]).finally(() => clearTimeout(timer));
     this.StompController = StompController;
     this.controller = controller;
   }
