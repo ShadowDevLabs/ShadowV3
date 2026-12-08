@@ -113,7 +113,7 @@ for (const dial of [true, false]) {
       const resource = documents()[request.url.split("?")[0]];
       if (!resource) return response.writeHead(404).end();
       response.setHeader("content-type", "text/html");
-      response.end(resource.body.replace("<body>", "<title>Fixture Login</title><body>"));
+      response.end(resource.body.replace("<body>", "<title>Fixture Login</title><body><p id=hold>Press and Hold</p>"));
     });
     await new Promise((r) => fixture.listen(0, "127.0.0.1", r));
     t.after(() => fixture.close());
@@ -220,6 +220,10 @@ for (const dial of [true, false]) {
       await new Promise((r) => setTimeout(r, 200));
     }
     assert.deepEqual(shown, { engine: "stomp", url: site + "/login?ReturnUrl=%2Fhome", title: "Fixture Login", scramjet: false });
+
+    // Text masking (on by default) leaves STomp's pages alone: their text and DOM stay the page's.
+    const masked = await evaluate(`(() => { const d = tabs.tabsArr.at(-1).iframe.contentDocument; return { on: tabs.maskText, text: d.getElementById("hold")?.textContent, extra: d.querySelectorAll("funmathlesson,lessonnotes").length }; })()`);
+    assert.deepEqual(masked, { on: true, text: "Press and Hold", extra: 0 });
 
     // The hooks ran in the page and in every child it wrote, pre and post.
     const realms = await evaluate("__realms");

@@ -1,10 +1,10 @@
 STomp (Fracital/powerMouse), used for Roblox and HUMAN (PerimeterX) pages: see src/server/stomp.mjs.
 
-sysce-stomp-4.2.0-nightly.202612072306.gcaca173.tgz
-  npm @sysce/stomp@4.2.0-nightly.202612072306.gcaca173, CI-built from
-  https://github.com/Fracital/powerMouse commit caca17392f9e2ba541867975bc5eca1ae78a5f25 (master, 2026-12-07).
+sysce-stomp-4.2.0-nightly.202612080258.ga05f964.tgz
+  npm @sysce/stomp@4.2.0-nightly.202612080258.ga05f964, CI-built from
+  https://github.com/Fracital/powerMouse commit a05f96455e9efe3ec57ad347364d544e86fc6c40 (master, 2026-12-07).
   Includes 12cf4e8 (about:blank children opened by a dialed document: Roblox's PerimeterX captcha).
-  sha256:972535ad14f703a43bc6396b93fbd20a4530c6c43703878cf0caf77f01970df5
+  sha256:df83c464b96eff098daad89840f6079ae7a76ddf8deb700dd448d64160e62915
   GPL-3.0.
 
 epoxy-transport-3.0.2-fracital.1.tgz
