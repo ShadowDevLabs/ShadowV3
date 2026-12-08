@@ -197,7 +197,7 @@ fetch("/v1/api/account/enabled", { cache: "no-store" })
 const isInternal = (url) => url.startsWith("shadow://");
 // Address-bar autocomplete for shadow:// (most useful first; the bar shows five).
 const SHADOW_PAGES = [
-  { name: "games", aliases: ["books", "arcade"] },
+  { name: "books", aliases: ["games", "arcade"] },
   { name: "ai", aliases: ["chat"] },
   { name: "settings" },
   { name: "invidious", aliases: ["in", "youtube", "yt", "video"] },
@@ -232,7 +232,7 @@ const isLocalPath = (url) => /^\/[^/\\]/.test(url) || url.startsWith(`blob:${loc
 // Pages that talk to the extension runtime, so they need the proxy booted first.
 const needsProxy = (url) => /^shadow:\/\/(extensions|store)\b/.test(url);
 // With obfuscation on, the server swaps the marker for this deploy's Shadow pages (obfuscation.mjs):
-// { games: ["/abcde/k3j9x0q2mw.html", "shadow://games" in the font cipher] }. Object() keeps
+// { books: ["/abcde/k3j9x0q2mw.html", "shadow://books" in the font cipher] }. Object() keeps
 // esbuild from folding it away; unobfuscated it stays a String and pages keep their /pages/ paths.
 const SEEDED = Object("__shadow_pages__");
 const seededPages = SEEDED instanceof String ? {} : SEEDED;
@@ -1772,7 +1772,7 @@ class Tab {
     // Before its redirect, a page sits at its seeded path (internalPath).
     const pathname = pageAtPath.has(loc.pathname) ? `/pages/${pageAtPath.get(loc.pathname)}.html` : loc.pathname;
     const page = pathname.replace(".html", "").replace("/pages/", "").replace(/\//g, "");
-    return "shadow://" + (page === "books" ? "games" : page || "home");
+    return "shadow://" + (page || "home");
   }
 
   // Kept for pages/bookmarks that call tabs.parseUrl().
