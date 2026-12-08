@@ -35,6 +35,8 @@ function loadableUrl(tabs, tab, value) {
     const url = new URL(value, tab.iframe.contentWindow.location.href);
     if (url.protocol === "data:" || url.protocol === "blob:") return url.href;
     if (url.origin === location.origin && tab.frame && url.pathname.startsWith(tab.frame.prefix)) return url.href; // already proxied
+    // A STomp tab: its routes are made by its service worker (async), so only what is already one.
+    if (tab.engine === "stomp") return url.origin === location.origin && tabs.stompDirectory && url.pathname.startsWith(tabs.stompDirectory) ? url.href : "";
     if (!/^https?:$/.test(url.protocol) || !tab.frame) return "";
     return $scramjet.rewriteUrl(url.href, tab.frame.context, { origin: new URL(location.href), base: new URL(location.href) });
   } catch {
@@ -99,7 +101,9 @@ function copyReadable(tabs, tab, source, target, out) {
     if (tag !== "ARTICLE" && READER_JUNK.test(`${typeof node.className === "string" ? node.className : ""} ${node.id}`)) continue;
 
     if (tag === "IMG") {
-      const real = node.currentSrc || node.src || node.getAttribute("data-src") || "";
+      // STomp keeps the routed URL in the attribute and shows the page the real one: read it with
+      // this window's getAttribute (the frame's is STomp's).
+      const real = tab.engine === "stomp" ? Element.prototype.getAttribute.call(node, "src") || "" : node.currentSrc || node.src || node.getAttribute("data-src") || "";
       const src = loadableUrl(tabs, tab, real);
       const width = Number(node.getAttribute("width")) || node.naturalWidth || 0;
       if (!src || (width && width < 60)) continue; // tracking pixels, icons

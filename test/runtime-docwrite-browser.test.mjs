@@ -104,9 +104,11 @@ test("document.open()/write() into about:blank children matches Chromium (HUMAN 
   t.after(async () => {
     if (chrome.child.exitCode === null) {
       const exited = new Promise(resolve => chrome.child.once("exit", resolve));
-      chrome.child.kill();await exited;
+      chrome.child.kill("SIGKILL");await exited;
     }
-    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    // Chrome's helpers can outlive it for a moment: let go of its pipes, and of the profile if it's still busy.
+    for (const stream of chrome.child.stdio) stream?.destroy?.();
+    try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch {}
   });
   const server = createServer((request, response) => {
     const path = request.url.split("?")[0];

@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import JSZip from "jszip";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const scriptJSON = (value) => JSON.stringify(value).replaceAll("<", "\\u003c");
@@ -31,6 +32,10 @@ const probe = `
   t('parentHref',()=>parent['location'].href);t('topHref',()=>top.location.href);
   t('sameParent',()=>parent===window.parent&&parent.document===window.parent['document']);
   t('referrer',()=>document.referrer);t('cookie',()=>document.cookie.includes('pxMarker=1'));
+  // Shadow's hooks (onStompRealm) leave nothing the page can see: no globals, no own history
+  // methods, no replaced media or audio functions.
+  t('traces',()=>[Object.getOwnPropertyNames(window).filter(k=>/^_[0-9a-f]{16}$/.test(k)).length,Object.getOwnPropertyNames(history).join(),
+    [HTMLMediaElement.prototype.play,AudioNode.prototype.connect,history.back,history.pushState,window.fetch].map(f=>/^function [\\w ]*\\(\\) \\{ \\[native code\\] \\}$/.test(Function.prototype.toString.call(f))).join()].join('|'));
   t('nested',()=>{const f=document.createElement('iframe');document.body.appendChild(f);const d=f.contentDocument;d.open();d.write('<p>');d.close();return f.contentWindow.location.href});
   r.errors=errors;
 `;
@@ -142,10 +147,14 @@ for (const dial of [true, false]) {
     t.after(async () => {
       if (chrome.child.exitCode === null) {
         const exited = new Promise((resolve) => chrome.child.once("exit", resolve));
-        chrome.child.kill();
+        chrome.child.kill("SIGKILL");
         await exited;
       }
-      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      // Chrome's helpers can outlive it for a moment: let go of its pipes, and of the profile if it's still busy.
+      for (const stream of chrome.child.stdio) stream?.destroy?.();
+      try {
+        rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      } catch {}
     });
 
     const { browserContextId } = await chrome.send("Target.createBrowserContext");
@@ -177,12 +186,22 @@ for (const dial of [true, false]) {
     // Native baseline first, then the shell.
     await chrome.send("Page.navigate", { url: site + "/start" }, sessionId);
     const native = await result;
+    assert.equal(native.open0.traces, "0||true,true,true,true,true", "the traces probe reads a clean page as clean");
     const proxiedResult = new Promise((res, rej) => ((resolveResult = res), (rejectResult = rej)));
     await chrome.send("Page.navigate", { url: origin + "/" }, sessionId);
     for (let i = 0; !(await evaluate("typeof window.tabs === 'object' && Array.isArray(window.tabs.tabsArr) && window.tabs.tabsArr.length > 0")); i++) {
       if (i > 100) throw new Error("the shell never set up its tabs");
       await new Promise((r) => setTimeout(r, 200));
     }
+    // A Chrome extension with a content script, installed in Sapphire: it must run on the STomp tab.
+    const zip = new JSZip();
+    zip.file("manifest.json", JSON.stringify({ manifest_version: 3, name: "stomp-cs-test", version: "1.0", content_scripts: [{ matches: ["<all_urls>"], js: ["cs.js"], run_at: "document_end" }] }));
+    zip.file("cs.js", "document.documentElement.setAttribute('data-cs', location.href)");
+    const extension = (await zip.generateAsync({ type: "nodebuffer" })).toString("base64");
+    await evaluate("tabs.ensureProxy()");
+    await evaluate(`tabs.sapphire.installExtension(Uint8Array.from(atob(${JSON.stringify(extension)}), (c) => c.charCodeAt(0)).buffer, "cs.zip")`);
+    // Count Shadow's realm hooks (tabs.onStompRealm is looked up per call).
+    await evaluate(`window.__realms = []; { const own = tabs.onStompRealm.bind(tabs); tabs.onStompRealm = (phase, ctx) => { __realms.push([phase, !!ctx.isTop, String(ctx.url)]); return own(phase, ctx); }; }`);
     await evaluate(`tabs.createTab(${JSON.stringify(site + "/start")})`);
     const timer = setTimeout(() => rejectResult(new Error("no report from the STomp tab; errors: " + JSON.stringify(errors) + "\n" + log)), 45000);
     const proxied = await proxiedResult.finally(() => clearTimeout(timer));
@@ -201,6 +220,26 @@ for (const dial of [true, false]) {
       await new Promise((r) => setTimeout(r, 200));
     }
     assert.deepEqual(shown, { engine: "stomp", url: site + "/login?ReturnUrl=%2Fhome", title: "Fixture Login", scramjet: false });
+
+    // The hooks ran in the page and in every child it wrote, pre and post.
+    const realms = await evaluate("__realms");
+    const count = (phase, top) => realms.filter(([p, t]) => p === phase && t === top).length;
+    assert.ok(count("pre", true) >= 1 && count("post", true) >= 1, JSON.stringify(realms));
+    assert.ok(count("pre", false) >= 10 && count("post", false) >= 10, "5 written children and their nested frames: " + JSON.stringify(realms));
+    assert.equal(count("pre", false), count("post", false));
+    // The shell's listeners are on the page: a mousedown in it counts as the user acting.
+    const acted = await evaluate(`(() => { const t = tabs.tabsArr.at(-1); t.userActed = false; const d = t.iframe.contentDocument; d.body.dispatchEvent(new d.defaultView.MouseEvent("mousedown", { bubbles: true })); return t.userActed; })()`);
+    assert.equal(acted, true, "mousedown reached the shell");
+    // Sapphire saw the frames (content scripts, webNavigation): the page and its written children.
+    const frames = await evaluate(`tabs.sapphire.registry.tab(tabs.tabsArr.at(-1).id).frames.size`);
+    assert.ok(frames >= 6, `Sapphire frames: ${frames}`);
+    // The content script ran in the page, and saw the page's real URL.
+    let ran;
+    for (let i = 0; i < 25 && !ran; i++) {
+      ran = await evaluate(`tabs.tabsArr.at(-1).iframe.contentDocument.documentElement.getAttribute("data-cs")`);
+      if (!ran) await new Promise((r) => setTimeout(r, 200));
+    }
+    assert.equal(ran, site + "/login?ReturnUrl=%2Fhome", "content script on the STomp tab");
 
     // Every STomp file came from the seeded directory under a seeded name.
     const stompPaths = requested.filter((p) => p.startsWith(config.stomp.dir));

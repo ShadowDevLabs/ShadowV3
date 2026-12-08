@@ -2,7 +2,7 @@
 //
 // Needs scramjet.js and controller.api.js loaded first as classic scripts; the imports below are stubs for their globals.
 import { Controller, ManagedPlugin } from "@mercuryworkshop/scramjet-controller";
-import { Sapphire } from "@x8r/sapphire";
+import { Sapphire, onInitPre, onInitPost } from "@x8r/sapphire";
 
 /**
  * One per tab frame. Hooks for tabs.js:
@@ -136,6 +136,19 @@ export class ShadowPlugin extends ManagedPlugin {
       }
     });
   }
+}
+
+/**
+ * Sapphire's document hooks for a frame that isn't Scramjet's (a STomp tab, tabs.js): content
+ * scripts, webNavigation, extension shortcuts and context menus. `init` is { window, isTopLevel,
+ * client: { url } }; `pre` before the page's hooks are in, `post` before its first script.
+ */
+export function sapphireDocumentHooks(sapphire, tabId) {
+  const info = { kind: "tab", tabId, ownHistory: true }; // STomp keeps the frame's history
+  return {
+    pre: (init) => onInitPre(sapphire, info, init),
+    post: (init) => onInitPost(sapphire, info, init),
+  };
 }
 
 export { Controller, Sapphire };
