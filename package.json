@@ -28,6 +28,7 @@
     "@mercuryworkshop/scramjet": "file:vendor/scramjet/mercuryworkshop-scramjet-3.0.0-alpha.1.tgz",
     "@mercuryworkshop/scramjet-controller": "file:vendor/scramjet/mercuryworkshop-scramjet-controller-0.2.0-alpha.1.tgz",
     "@mercuryworkshop/wisp-js": "^0.5.3",
+    "@sysce/stomp": "file:vendor/stomp/sysce-stomp-4.2.0-nightly.202612072306.gcaca173.tgz",
     "@x8r/sapphire": "0.1.4",
     "acorn": "^8.19.0",
     "cheerio": "^1.0.0-rc.12",
@@ -42,6 +43,7 @@
     "express-basic-auth": "^1.2.1",
     "jszip": "^3.10.1",
     "marked": "^18.2.1",
+    "stomp-epoxy": "file:vendor/stomp/epoxy-transport-3.0.2-fracital.1.tgz",
     "ws": "^8.16.0"
   },
   "devDependencies": {

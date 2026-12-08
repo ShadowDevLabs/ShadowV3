@@ -15,6 +15,7 @@ import { gunzipSync, gzip, gzipSync } from "node:zlib";
 import { transformSync } from "esbuild";
 import { cipherTable, createFontCipher } from "./fontcipher.mjs";
 import { patchRuntime } from "./runtime-patches.mjs";
+import { stompLayout } from "./stomp.mjs";
 import { markHtmlScripts, markUiStrings, marked } from "./uistrings.mjs";
 
 // Placeholders: replace with the sites you want the shell to pass as.
@@ -676,6 +677,9 @@ function buildSite(seed, shell, reserved) {
   for (let n = 0; !assetDir || reserved.has(assetDir) || assetDir === runtimeDir || assetDir === config.prefix.slice(1, -1); n++) assetDir = word(derive(seed, `assets${n}`), 5);
   const assetPath = (path) => `/${assetDir}/${word(derive(build, path), 10)}.${path.endsWith(".css") ? "css" : "js"}`;
   const basename = (url) => moved.has(url) && posix.basename(moved.get(url));
+  // STomp (stomp.mjs): its own seeded directory and file names, served from disk.
+  const stomp = stompLayout((label, length) => word(derive(seed, label), length),
+    new Set([...reserved, runtimeDir, assetDir, config.prefix.slice(1, -1), wispPath.slice(1, -1)]));
   const virtualWasm = `${word(derive(seed, "virtualwasm"), 8)}.js`;
 
   const values = new Map();
@@ -738,7 +742,7 @@ function buildSite(seed, shell, reserved) {
     // A custom section "x": still valid wasm.
     add([[moved.get(url), LONG]], Buffer.concat([fillBytes(parts, value, "latin1"), Buffer.from([0, 18, 1, 0x78]), tagBytes]), LONG, url);
   }
-  return { config, served, wispPath };
+  return { config, served, wispPath, stomp };
 }
 
 /**
@@ -775,7 +779,9 @@ export function installObfuscation(app, { publicPath, runtime = new Map() }) {
 
   app.get("/v1/api/config", (req, res) => {
     res.set("Cache-Control", "no-store");
-    res.json(enabled ? site(req.hostname).config : {});
+    if (!enabled) return res.json({ stomp: stompLayout().client });
+    const built = site(req.hostname);
+    res.json({ ...built.config, stomp: built.stomp.client });
   });
   if (!enabled) return;
   site(); // build the default site at startup, so a broken source fails now and not on a request
@@ -819,5 +825,6 @@ export function installObfuscation(app, { publicPath, runtime = new Map() }) {
     },
     wispPath: (host) => site(host).wispPath,
     proxyConfig: (host) => site(host).config,
+    stomp: (host) => site(host).stomp,
   };
 }

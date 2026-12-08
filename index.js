@@ -23,6 +23,7 @@ import { faviconRoute } from "./src/server/favicons.mjs";
 import { installEgress } from "./src/server/egress.mjs";
 import { AI_MODELS, aiClient, aiKeyPool, aiLimiter, checkAiMessages, hasImages } from "./src/server/ai.mjs";
 import { patchRuntime, PATCHES as RUNTIME_PATCHES } from "./src/server/runtime-patches.mjs";
+import { installStomp, stompLayout } from "./src/server/stomp.mjs";
 import { readFileSync } from "node:fs";
 import { deflateRawSync } from "node:zlib";
 import { installDev } from "./src/server/dev.mjs";
@@ -185,6 +186,9 @@ const runtime = new Map([
   ["/dist/markdown.js", join(publicPath, "dist", "markdown.js")],
 ]);
 const obfuscation = installObfuscation(app, { publicPath, runtime });
+// STomp, the engine for Roblox's sites (src/server/stomp.mjs): seeded paths with obfuscation on.
+const plainStomp = obfuscation ? null : stompLayout();
+installStomp(app, (host) => obfuscation?.stomp(host) ?? plainStomp);
 if (!obfuscation) {
   const runtimeStatic = { maxAge: 3600000 }; // 1 hour: these change whenever the packages are bumped
   // Runtime files with speed fixes (src/server/runtime-patches.mjs), patched once here.

@@ -38,7 +38,8 @@ async function staleWhileRevalidate(request) {
   const cached = await cache.match(request);
   const network = fetch(request)
     .then((res) => {
-      if (res && res.ok && res.type === "basic") cache.put(request, res.clone());
+      // "private": not for this cache (STomp's files, src/server/stomp.mjs, must match its own worker's build).
+      if (res && res.ok && res.type === "basic" && !/\bprivate\b|no-store/i.test(res.headers.get("cache-control") ?? "")) cache.put(request, res.clone());
       return res;
     })
     .catch(() => cached);
