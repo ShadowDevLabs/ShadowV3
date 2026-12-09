@@ -1,0 +1,41 @@
+// Ordinary site behaviour that has to work the same with the shield on.
+(async function () {
+  const r = {};
+  const d = new Date(2026, 5, 15, 13, 45, 30);
+  r.dateLocal = [d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()];
+  r.dateRoundTrip = new Date(d.getTime()).getTime() === d.getTime();
+  r.dateIdentity = d instanceof Date && typeof Date.now() === "number" && Date.UTC(2026, 0, 1) === 1767225600000 && Object.prototype.toString.call(d) === "[object Date]";
+  r.fmtExplicit = new Intl.DateTimeFormat("de-DE", { timeZone: "UTC", year: "numeric", month: "long" }).format(new Date(Date.UTC(2026, 2, 1)));
+  r.money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(1234.5);
+  r.intlIdentity = new Intl.DateTimeFormat() instanceof Intl.DateTimeFormat && Intl.DateTimeFormat.supportedLocalesOf(["fr"]).length === 1;
+  r.localeCompare = ["b", "a", "C"].sort((x, y) => x.localeCompare(y)).join("");
+
+  const c = document.getElementById("c");
+  const x = c.getContext("2d");
+  x.fillStyle = "#c00"; x.fillRect(0, 0, 60, 40); x.fillStyle = "#000"; x.font = "16px sans-serif"; x.fillText("Hi", 70, 25);
+  r.visibleCanvas = x.getImageData(10, 10, 1, 1).data.join();
+
+  const gl = document.createElement("canvas").getContext("webgl");
+  const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([10, 20, 30, 255]));
+  const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  const px = new Uint8Array(4); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  r.glCompute = px.join();
+
+  const ac = new OfflineAudioContext(1, 4410, 44100);
+  const buf = ac.createBuffer(1, 4410, 44100); buf.getChannelData(0).fill(0.25);
+  const src = ac.createBufferSource(); src.buffer = buf; src.connect(ac.destination); src.start();
+  const out = await ac.startRendering();
+  r.audioDecoded = out.getChannelData(0)[100];
+
+  r.mqWidth = matchMedia("(min-width: 100px)").matches && !matchMedia("(max-width: 50px)").matches;
+  const mql = matchMedia("(orientation: landscape)"); r.mqListener = typeof mql.addEventListener === "function";
+
+  const w = new Worker(URL.createObjectURL(new Blob(["self.onmessage = (e) => postMessage(e.data * 2)"], { type: "text/javascript" })));
+  r.worker = await new Promise((res) => { w.onmessage = (e) => res(e.data); w.postMessage(21); setTimeout(() => res("timeout"), 5000); });
+  // (A module worker from a URL: blob: module workers fail under Scramjet here with the shield off too.)
+  const mw = new Worker("/modworker.js", { type: "module" });
+  r.moduleWorker = await new Promise((res) => { mw.onmessage = (e) => res(e.data); mw.onerror = (e) => res("error"); setTimeout(() => res("timeout"), 5000); });
+  r.fetchOk = (await fetch("/collect?src=benign&q=hello")).status;
+  window.__benign = r;
+})().catch((e) => (window.__benign = { error: String(e && e.stack || e) }));

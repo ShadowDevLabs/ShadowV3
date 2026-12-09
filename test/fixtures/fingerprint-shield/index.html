@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>fingerprint shield fixture</title>
+<script>
+  // The site's own code: it should keep the user's real timezone.
+  window.__site = { tz: Intl.DateTimeFormat().resolvedOptions().timeZone, offset: new Date().getTimezoneOffset(), hours: new Date(0).getHours() };
+</script>
+<script src="/analytics.js"></script>
+<script src="/tracker.js" defer></script>
+</head>
+<body>
+<canvas id="visible" width="300" height="150"></canvas>
+</body>
+</html>

@@ -1,0 +1,68 @@
+// A FingerprintJS/CreepJS-style collector: touches every family, then checks for lies.
+(async function () {
+  const r = {};
+  const hash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); };
+  const n = navigator;
+  r.nav = { ua: n.userAgent, platform: n.platform, hw: n.hardwareConcurrency, mem: n.deviceMemory, langs: n.languages.join(), lang: n.language, vendor: n.vendor, touch: n.maxTouchPoints, dnt: n.doNotTrack };
+  try { r.uad = await n.userAgentData.getHighEntropyValues(["platform", "platformVersion", "architecture", "bitness", "model"]); } catch (e) { r.uad = String(e); }
+  r.screen = [screen.width, screen.height, screen.availWidth, screen.availHeight, screen.colorDepth, devicePixelRatio, outerWidth, outerHeight, screenX];
+  r.inner = [innerWidth, innerHeight];
+
+  const c = document.createElement("canvas"); c.width = 240; c.height = 60;
+  const x = c.getContext("2d"); x.textBaseline = "top"; x.font = "14px Arial"; x.fillStyle = "#f60"; x.fillRect(125, 1, 62, 20); x.fillStyle = "#069"; x.fillText("Cwm fjordbank glyphs vext quiz, \u{1F603}", 2, 15);
+  r.canvas = hash(c.toDataURL());
+  const vis = document.getElementById("visible").getContext("2d"); vis.fillText("visible", 10, 10);
+  r.visibleCanvasReal = c.toDataURL() !== document.getElementById("visible").toDataURL();
+
+  const gl = document.createElement("canvas").getContext("webgl");
+  const ext = gl.getExtension("WEBGL_debug_renderer_info");
+  r.gl = ext ? [gl.getParameter(ext.UNMASKED_VENDOR_WEBGL), gl.getParameter(ext.UNMASKED_RENDERER_WEBGL), gl.getParameter(gl.MAX_TEXTURE_SIZE), gl.getSupportedExtensions().length, gl.getExtension("EXT_disjoint_timer_query") === null] : "no ext";
+
+  const fonts = ["DejaVu Serif", "DejaVu Sans", "Carlito", "Caladea", "Anton", "Cardo", "Bitter", "Courier 10 Pitch", "Comic Relief", "Crimson Text", "DM Sans", "Archivo Black", "Anonymous Pro", "Agency FB", "Calibri"];
+  const holder = document.createElement("div"); holder.style.position = "absolute"; holder.style.left = "-9999px"; document.body.append(holder);
+  const span = (family) => { const s = document.createElement("span"); s.style.fontSize = "48px"; s.style.position = "absolute"; s.style.fontFamily = family; s.textContent = "mmMwWLliI0fiflO&1"; holder.append(s); return s; };
+  const bases = ["monospace", "sans-serif", "serif"];
+  const baseSize = bases.map((b) => { const s = span(b); return [s.offsetWidth, s.offsetHeight]; });
+  r.fonts = fonts.filter((f) => bases.some((b, i) => { const s = span(`'${f}',${b}`); return s.offsetWidth !== baseSize[i][0] || s.offsetHeight !== baseSize[i][1]; }));
+  const probe = new FontFace("probe", "local('DejaVu Serif')");
+  r.localFace = await probe.load().then(() => "loaded", () => "error");
+
+  const ac = new OfflineAudioContext(1, 5000, 44100);
+  const osc = ac.createOscillator(); osc.type = "triangle"; osc.frequency.value = 10000;
+  const comp = ac.createDynamicsCompressor(); comp.threshold.value = -50; comp.knee.value = 40; comp.ratio.value = 12; comp.attack.value = 0; comp.release.value = 0.25;
+  osc.connect(comp); comp.connect(ac.destination); osc.start(0);
+  const buf = await ac.startRendering(); const d = buf.getChannelData(0); let sum = 0; for (let i = 4500; i < 5000; i++) sum += Math.abs(d[i]);
+  r.audio = sum;
+  r.audioRate = new AudioContext().sampleRate;
+
+  r.tz = Intl.DateTimeFormat().resolvedOptions().timeZone; r.offset = new Date().getTimezoneOffset(); r.dateStr = String(new Date(0)); r.hours = new Date(0).getHours();
+  r.mq = [matchMedia("(device-width: 1920px)").matches, matchMedia("(prefers-color-scheme: dark)").matches, matchMedia("(min-resolution: 2dppx)").matches, matchMedia("(min-width: 1px)").matches, matchMedia("(prefers-color-scheme: dark)").media];
+  try { const b = await n.getBattery(); r.battery = [b.charging, b.level]; } catch (e) { r.battery = String(e); }
+  try { r.quota = (await n.storage.estimate()).quota; } catch (e) { r.quota = String(e); }
+  try { await n.keyboard.getLayoutMap(); r.keyboard = "map"; } catch (e) { r.keyboard = e.name; }
+  try { r.perm = (await n.permissions.query({ name: "notifications" })).state; } catch (e) { r.perm = String(e); }
+
+  // Lie checks (CreepJS-style)
+  const ts = Function.prototype.toString;
+  r.lies = {
+    uaGetter: ts.call(Object.getOwnPropertyDescriptor(Navigator.prototype, "userAgent").get),
+    hwGetter: ts.call(Object.getOwnPropertyDescriptor(Navigator.prototype, "hardwareConcurrency").get),
+    toDataURL: ts.call(HTMLCanvasElement.prototype.toDataURL),
+    getParameter: ts.call(WebGLRenderingContext.prototype.getParameter),
+    getTimezoneOffset: ts.call(Date.prototype.getTimezoneOffset),
+    toStringOfToString: ts.call(ts),
+    navOwnKeys: Object.getOwnPropertyNames(navigator).length,
+    toDataURLHasPrototype: "prototype" in HTMLCanvasElement.prototype.toDataURL,
+    getterName: Object.getOwnPropertyDescriptor(Navigator.prototype, "hardwareConcurrency").get.name,
+  };
+  const f = document.createElement("iframe"); document.body.append(f);
+  const fw = f.contentWindow;
+  r.iframe = [fw.navigator.hardwareConcurrency, fw.navigator.platform, fw.screen.width, fw.Intl.DateTimeFormat().resolvedOptions().timeZone, ts.call(Object.getOwnPropertyDescriptor(fw.Navigator.prototype, "platform").get)];
+  const src = "postMessage([navigator.hardwareConcurrency, navigator.platform, navigator.userAgent, navigator.languages.join(), Intl.DateTimeFormat().resolvedOptions().timeZone, Function.prototype.toString.call(Object.getOwnPropertyDescriptor(WorkerNavigator.prototype, 'platform').get), navigator.deviceMemory])";
+  const w = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+  r.worker = await new Promise((res) => { w.onmessage = (e) => res(e.data); w.onerror = (e) => res("error " + (e.message || "")); setTimeout(() => res("timeout"), 8000); });
+  try { const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] }); r.ice = pc.getConfiguration().iceServers.length; pc.close(); } catch (e) { r.ice = String(e); }
+
+  await fetch("/collect?src=tracker&tz=" + encodeURIComponent(r.tz), { method: "POST", body: JSON.stringify({ gpu: r.gl, ua: navigator.userAgent }) });
+  window.__tracker = r;
+})().catch((e) => (window.__tracker = { error: String(e && e.stack || e) }));

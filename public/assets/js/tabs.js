@@ -4,6 +4,7 @@ import { directFetch } from "/assets/js/direct-cdn.js";
 import { gameDisplayUrl, resolveGameUrl, GAMES_PREFIX } from "/assets/js/game-urls.js";
 import { guardWebRtc, watchResources, noteLeak, leaks, watchHuman, humanLog } from "/assets/js/privacy-guard.js";
 import { installWebTransport, wtWorkerPreamble } from "/assets/js/webtransport-shim.js";
+import { Shield, installShield } from "/assets/js/fingerprint-shield.js";
 // import { hookRobloxSite, fixPlayLaunch } from "/assets/js/roblox-site.js";
 // import { isJoinRequest, nativeJoinFor, robloxRequest, watchWebJoin } from "/assets/js/roblox-join.js";
 // import { confirmDesktopJoin, DESKTOP_JOIN_KEY, REFUSED_TITLE } from "/assets/js/roblox-risk.js";
@@ -387,6 +388,10 @@ class Tab {
     this.webRtcGuard = (await this.settings.get("webrtc-guard")) !== false;
     this.debugLeaks = (await this.settings.get("debug-leaks")) === true;
     this.debugHuman = (await this.settings.get("debug-human")) === true;
+    // Fingerprint shield (experimental, off unless switched on): fingerprint-shield.js.
+    this.fpShieldOn = (await this.settings.get("fingerprint-shield")) === true;
+    this.fpTimezoneMode = (await this.settings.get("fingerprint-shield-timezone")) || "smart";
+    if (this.fpShieldOn) this.startShield();
     this.humanLog = humanLog;
     this.probeH3Relay();
     this.userAgent = userAgent || null;
@@ -566,7 +571,13 @@ class Tab {
     const plugins = [
       new ShadowPlugin({
         onDocument: (ctx) => this.onDocument(tab, ctx),
-        getUserAgent: () => this.siteSettings.userAgentFor(this.hostFor(tab)) ?? this.userAgent,
+        getUserAgent: () => (this.fpShieldOn && this.shield ? this.shield.profile.userAgent : this.siteSettings.userAgentFor(this.hostFor(tab)) ?? this.userAgent),
+        // Fingerprint shield: the profile's headers, and real values scrubbed out of what leaves.
+        requestFilter: async (props) => {
+          if (!this.fpShieldOn || !this.shield) return;
+          if (Array.isArray(props.init.headers)) this.shield.fixHeaders(props.init.headers);
+          await this.shield.scrubber.request(props);
+        },
         // big public CDN files straight from the browser when it can reach them (direct-cdn.js)
         directFetch: async (url, method, headers) => {
           const response = await directFetch(url, method, headers);
@@ -614,6 +625,7 @@ class Tab {
     ];
     if (this.sapphire) plugins.unshift(this.sapphire.createPlugin(tab.id));
     tab.frame = this.controller.createFrame(tab.iframe, { plugins });
+    this.shieldWorkers(tab.frame);
   }
 
   /** What Sapphire needs from the browser shell to back chrome.tabs & friends. */
@@ -1306,6 +1318,14 @@ class Tab {
    */
   onDocument(tab, { window: win, isTopLevel, client }) {
     const refresh = (how) => this.noteNavigation(tab, typeof how === "string" ? how : undefined);
+    // First, so the natives it keeps are the page's untouched ones (fingerprint-shield.js).
+    if (this.fpShieldOn && this.shield) {
+      try {
+        installShield(win, client, this.shield);
+      } catch (e) {
+        console.warn("[shadow] fingerprint shield failed", e);
+      }
+    }
     if (this.maskText) {
       try {
         maskDocument(win);
@@ -2212,6 +2232,74 @@ class Tab {
     } catch {}
   }
 
+  // ---------------------------------------------------------------- fingerprint shield
+
+  /** Creates the shield state (profile, exit timezone) and letterboxes the tabs. */
+  startShield() {
+    if (!this.shield) this.shield = new Shield({ timezoneMode: this.fpTimezoneMode, debug: this.debugLeaks });
+    this.applyLetterbox();
+    return this.shield.ready;
+  }
+
+  /**
+   * Workers: the shield's preamble goes first in every worker a page starts, blob workers
+   * included (Scramjet asks the frame for each worker's inject scripts, see fp-worker.js).
+   */
+  shieldWorkers(frame) {
+    const iface = frame?.fetchHandler?.context?.interface;
+    if (!iface || typeof iface.getWorkerInjectScripts !== "function" || iface.shadowShielded) return;
+    const original = iface.getWorkerInjectScripts;
+    iface.getWorkerInjectScripts = (meta, isModule, line) => {
+      const rest = original.call(iface, meta, isModule, line);
+      if (!this.fpShieldOn || !this.shield) return rest;
+      let url = "";
+      try {
+        url = meta?.base?.href || "";
+      } catch {}
+      if (this.shield.debug) console.debug("[shield] worker", url);
+      return line(this.shield.workerDataUrl(url)) + rest;
+    };
+    iface.shadowShielded = true;
+  }
+
+  /**
+   * Letterboxing (Tor Browser/Firefox resistFingerprinting): with the shield on, the page area is
+   * rounded down to 200x100 px steps (capped at the profile screen), so the window size a page
+   * measures is one of a few buckets shared by many users. Off in split view.
+   */
+  applyLetterbox() {
+    const on = !!(this.fpShieldOn && this.shield?.profile.letterbox);
+    iframesContainer.classList.toggle("letterbox", on);
+    if (!on) {
+      this.letterboxObserver?.disconnect();
+      iframesContainer.style.removeProperty("--lb-w");
+      iframesContainer.style.removeProperty("--lb-h");
+      return;
+    }
+    const fit = () => {
+      const cs = getComputedStyle(iframesContainer);
+      const w = iframesContainer.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 2;
+      const h = iframesContainer.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - 2;
+      const box = this.shield?.letterboxFor(w, h);
+      if (!box) return;
+      iframesContainer.style.setProperty("--lb-w", `${box.width}px`);
+      iframesContainer.style.setProperty("--lb-h", `${box.height}px`);
+    };
+    if (!this.letterboxObserver) this.letterboxObserver = new ResizeObserver(fit);
+    this.letterboxObserver.observe(iframesContainer);
+    fit();
+  }
+
+  /** Console: what the shield saw in the current tab: scripts it treated as trackers and why. */
+  shieldReport() {
+    const tab = this.tabsArr[this.activeTabIndex];
+    const win = tab?.iframe?.contentWindow;
+    const a = win && this.shield?.attributionFor(win);
+    if (!a) return console.info("[shield] off, or nothing recorded for this tab");
+    console.table(a.summary());
+    return a.summary();
+  }
+
   /** Console: everything the leak debug saw (tabs.debugLeaks = true, then reload the tab). */
   leakReport() {
     console.table(leaks);
@@ -2241,6 +2329,17 @@ class Tab {
         break;
       case "debug-leaks":
         this.debugLeaks = (await this.settings.get(key)) === true;
+        if (this.shield) this.shield.debug = this.debugLeaks;
+        break;
+      case "fingerprint-shield": // pages loaded from now on
+        this.fpShieldOn = (await this.settings.get(key)) === true;
+        if (this.fpShieldOn) this.startShield();
+        this.applyLetterbox();
+        break;
+      case "fingerprint-shield-timezone":
+        this.fpTimezoneMode = (await this.settings.get(key)) || "smart";
+        if (this.shield) this.shield = null;
+        if (this.fpShieldOn) this.startShield();
         break;
       /*
       case "roblox-desktop-join":
