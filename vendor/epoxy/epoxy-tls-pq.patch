@@ -1,0 +1,242 @@
+diff --git a/client/Cargo.toml b/client/Cargo.toml
+index 4d4bc29..10d9c88 100644
+--- a/client/Cargo.toml
++++ b/client/Cargo.toml
+@@ -24,6 +24,8 @@ http-body-util = "0.1.2"
+ hyper = "1.4.1"
+ hyper-util-wasm = { git = "https://github.com/r58Playz/hyper-util-wasm", rev = "07117dd90174688341c27df2fdeb023c71015e4a", features = ["client-legacy", "http1"] }
+ js-sys = "0.3.70"
++ml-kem = { version = "0.2.1", features = ["zeroize"] }
++rand_core = { version = "0.6.4", features = ["getrandom"] }
+ pin-project-lite = "0.2.14"
+ rustls-pemfile = { version = "2.1.3", optional = true }
+ rustls-webpki = { version = "0.103.16", optional = true }
+diff --git a/client/package.json b/client/package.json
+index 9794659..73ace73 100644
+--- a/client/package.json
++++ b/client/package.json
+@@ -1,6 +1,6 @@
+ {
+ 	"name": "@mercuryworkshop/epoxy-tls",
+-	"version": "2.1.20-1",
++	"version": "2.1.20-pq.1",
+ 	"description": "A wasm library for using raw encrypted tls/ssl/tcp/udp/https/websocket streams on the browser",
+ 	"scripts": {
+ 		"build": "bash build.sh",
+diff --git a/client/src/lib.rs b/client/src/lib.rs
+index 4f49e1c..2904277 100644
+--- a/client/src/lib.rs
++++ b/client/src/lib.rs
+@@ -45,6 +45,7 @@ use wisp_mux::{
+ use ws_wrapper::WebSocketWrapper;
+ 
+ mod io_stream;
++mod pq;
+ mod stream_provider;
+ mod tokioio;
+ mod utils;
+diff --git a/client/src/pq.rs b/client/src/pq.rs
+new file mode 100644
+index 0000000..ca1cf69
+--- /dev/null
++++ b/client/src/pq.rs
+@@ -0,0 +1,186 @@
++//! Post-quantum hybrid key exchange for the in-browser TLS client.
++//!
++//! rustls' *ring* provider has no ML-KEM, and aws-lc-rs does not build for
++//! wasm32-unknown-unknown, so this adds X25519MLKEM768 (TLS codepoint 0x11EC,
++//! draft-ietf-tls-ecdhe-mlkem) on top of the ring provider using RustCrypto's
++//! pure-Rust `ml-kem` for the post-quantum half and ring's X25519 for the
++//! classical half.
++//!
++//! Wire layout (ML-KEM first, as the codepoint requires):
++//!   client share = ML-KEM-768 encapsulation key (1184) || X25519 public (32)
++//!   server share = ML-KEM-768 ciphertext       (1088) || X25519 public (32)
++//!   shared secret = ML-KEM shared key (32)  || X25519 shared secret (32)
++//!
++//! The group exposes its X25519 half through `hybrid_component`, so rustls
++//! sends a plain X25519 key share alongside the hybrid one. Servers without
++//! ML-KEM pick X25519 in the same round trip instead of forcing a
++//! HelloRetryRequest.
++
++use std::fmt;
++
++use futures_rustls::rustls::{
++	crypto::{
++		ring::{self as ring_provider, kx_group},
++		ActiveKeyExchange, CryptoProvider, SharedSecret, SupportedKxGroup,
++	},
++	Error, NamedGroup, PeerMisbehaved, ProtocolVersion,
++};
++use ml_kem::{
++	array::Array,
++	kem::Decapsulate,
++	Ciphertext, EncodedSizeUser, KemCore, MlKem768,
++};
++use rand_core::OsRng;
++
++const X25519_LEN: usize = 32;
++const MLKEM768_ENCAP_LEN: usize = 1184;
++const MLKEM768_CIPHERTEXT_LEN: usize = 1088;
++
++const INVALID_KEY_SHARE: Error = Error::PeerMisbehaved(PeerMisbehaved::InvalidKeyShare);
++
++/// The *ring* provider with X25519MLKEM768 preferred over every classical group.
++pub fn provider() -> CryptoProvider {
++	let base = ring_provider::default_provider();
++	let mut kx_groups: Vec<&'static dyn SupportedKxGroup> = vec![X25519MLKEM768];
++	kx_groups.extend(base.kx_groups.iter().copied());
++	CryptoProvider { kx_groups, ..base }
++}
++
++/// X25519MLKEM768 hybrid group.
++pub static X25519MLKEM768: &dyn SupportedKxGroup = &X25519MlKem768;
++
++#[derive(Debug)]
++struct X25519MlKem768;
++
++impl SupportedKxGroup for X25519MlKem768 {
++	fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
++		let classical = kx_group::X25519.start()?;
++		let (decap, encap) = MlKem768::generate(&mut OsRng);
++
++		let mut pub_key = Vec::with_capacity(MLKEM768_ENCAP_LEN + X25519_LEN);
++		pub_key.extend_from_slice(encap.as_bytes().as_slice());
++		pub_key.extend_from_slice(classical.pub_key());
++		debug_assert_eq!(pub_key.len(), MLKEM768_ENCAP_LEN + X25519_LEN);
++
++		Ok(Box::new(ActiveX25519MlKem768 {
++			classical,
++			decap,
++			pub_key,
++		}))
++	}
++
++	fn name(&self) -> NamedGroup {
++		NamedGroup::X25519MLKEM768
++	}
++
++	fn usable_for_version(&self, version: ProtocolVersion) -> bool {
++		version == ProtocolVersion::TLSv1_3
++	}
++}
++
++struct ActiveX25519MlKem768 {
++	classical: Box<dyn ActiveKeyExchange>,
++	decap: <MlKem768 as KemCore>::DecapsulationKey,
++	pub_key: Vec<u8>,
++}
++
++impl ActiveKeyExchange for ActiveX25519MlKem768 {
++	fn complete(self: Box<Self>, peer_pub_key: &[u8]) -> Result<SharedSecret, Error> {
++		if peer_pub_key.len() != MLKEM768_CIPHERTEXT_LEN + X25519_LEN {
++			return Err(INVALID_KEY_SHARE);
++		}
++		let (pq_share, classical_share) = peer_pub_key.split_at(MLKEM768_CIPHERTEXT_LEN);
++
++		let ciphertext: Ciphertext<MlKem768> =
++			Array::try_from(pq_share).map_err(|_| INVALID_KEY_SHARE)?;
++		// ML-KEM decapsulation uses implicit rejection: a malformed ciphertext
++		// yields a pseudorandom key rather than an error, and the handshake then
++		// fails at Finished. The Err arm is unreachable for valid sizes.
++		let pq_secret = self
++			.decap
++			.decapsulate(&ciphertext)
++			.map_err(|_| INVALID_KEY_SHARE)?;
++
++		let classical_secret = self.classical.complete(classical_share)?;
++
++		let mut secret = Vec::with_capacity(64);
++		secret.extend_from_slice(pq_secret.as_slice());
++		secret.extend_from_slice(classical_secret.secret_bytes());
++		Ok(SharedSecret::from(secret))
++	}
++
++	fn hybrid_component(&self) -> Option<(NamedGroup, &[u8])> {
++		Some((self.classical.group(), self.classical.pub_key()))
++	}
++
++	fn complete_hybrid_component(
++		self: Box<Self>,
++		peer_pub_key: &[u8],
++	) -> Result<SharedSecret, Error> {
++		self.classical.complete(peer_pub_key)
++	}
++
++	fn pub_key(&self) -> &[u8] {
++		&self.pub_key
++	}
++
++	fn group(&self) -> NamedGroup {
++		NamedGroup::X25519MLKEM768
++	}
++}
++
++impl fmt::Debug for ActiveX25519MlKem768 {
++	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++		f.debug_struct("ActiveX25519MlKem768").finish_non_exhaustive()
++	}
++}
++
++#[cfg(test)]
++mod tests {
++	use ml_kem::kem::Encapsulate;
++
++	use super::*;
++
++	/// Plays the server side of the hybrid exchange with ml-kem + ring and
++	/// checks both sides derive the same 64-byte secret in the draft's order.
++	#[test]
++	fn hybrid_round_trip() {
++		let client = X25519MLKEM768.start().unwrap();
++		let share = client.pub_key().to_vec();
++		assert_eq!(share.len(), MLKEM768_ENCAP_LEN + X25519_LEN);
++		let (ek_bytes, client_x) = share.split_at(MLKEM768_ENCAP_LEN);
++
++		let ek = <MlKem768 as KemCore>::EncapsulationKey::from_bytes(
++			&Array::try_from(ek_bytes).unwrap(),
++		);
++		let (ct, pq_ss) = ek.encapsulate(&mut OsRng).unwrap();
++		let server_x = kx_group::X25519.start().unwrap();
++		let mut server_share = ct.as_slice().to_vec();
++		server_share.extend_from_slice(server_x.pub_key());
++		let x_ss = server_x.complete(client_x).unwrap();
++
++		let mut expected = pq_ss.as_slice().to_vec();
++		expected.extend_from_slice(x_ss.secret_bytes());
++
++		let got = client.complete(&server_share).unwrap();
++		assert_eq!(got.secret_bytes(), expected.as_slice());
++	}
++
++	#[test]
++	fn rejects_wrong_length() {
++		let client = X25519MLKEM768.start().unwrap();
++		assert!(client.complete(&[0u8; 32]).is_err());
++	}
++
++	#[test]
++	fn classical_fallback_component() {
++		let client = X25519MLKEM768.start().unwrap();
++		let (group, x_pub) = client.hybrid_component().unwrap();
++		assert_eq!(group, NamedGroup::X25519);
++		let server_x = kx_group::X25519.start().unwrap();
++		let server_pub = server_x.pub_key().to_vec();
++		let expected = server_x.complete(x_pub).unwrap();
++		let got = client.complete_hybrid_component(&server_pub).unwrap();
++		assert_eq!(got.secret_bytes(), expected.secret_bytes());
++	}
++}
+diff --git a/client/src/stream_provider.rs b/client/src/stream_provider.rs
+index d37d477..b2ca35c 100644
+--- a/client/src/stream_provider.rs
++++ b/client/src/stream_provider.rs
+@@ -69,7 +69,7 @@ impl StreamProvider {
+ 		wisp_generator: ProviderWispTransportGenerator,
+ 		options: &EpoxyClientOptions,
+ 	) -> Result<Self, EpoxyError> {
+-		let provider = Arc::new(futures_rustls::rustls::crypto::ring::default_provider());
++		let provider = Arc::new(crate::pq::provider());
+ 		let client_config = ClientConfig::builder_with_provider(provider.clone())
+ 			.with_safe_default_protocol_versions()?;
+ 		let mut client_config = if options.disable_certificate_validation {

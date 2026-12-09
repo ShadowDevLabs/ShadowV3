@@ -64,6 +64,10 @@ Settings → Sync creates a sync code on one device; entering it on another link
 
 `npm start` gives every id and class it can safely rename a random name, serves every CSS/JS file minified from a random path, disguises the shell's title, meta tags and favicon as another site (`SHADOW_CLOAK`), and gives each deploy its own proxy URL prefix and codec. `SHADOW_UI_SEED` keeps all of that the same across restarts (mirrors behind one load balancer must share it). `SHADOW_OBFUSCATE=off` turns it all off for debugging. [Configuration and verification](OBFUSCATION.md)
 
+## Post-quantum TLS
+
+Every site loaded through Shadow is fetched over a TLS connection the browser makes itself (epoxy-tls), tunneled through the wisp relay. Shadow ships a rebuilt epoxy (`vendor/epoxy/`) that prefers the hybrid post-quantum key exchange X25519MLKEM768, the same one Chrome, Firefox and Safari use, so traffic recorded today can't be decrypted later by a quantum computer. Sites without it fall back to X25519 in the same round trip. Two pieces stay classical: hosts that drop to the libcurl transport after an HTTP/2 failure (mbedTLS has no ML-KEM), and the outer browser-to-Caddy connection on Caddy older than 2.10 (2.10+ negotiates X25519MLKEM768 by default; check with `caddy version`). Details and build steps are in `vendor/epoxy/SOURCE.txt`.
+
 ## Invidious at /in/
 
 Starting Shadow starts [Invidious](https://invidious.io) (with invidious-companion and Postgres) through Docker Compose, bound to localhost, and serves it at `/in/` on every domain Shadow answers for, so Caddy's on-demand TLS covers it too. Invidious can't run under a path itself, so Shadow rewrites its URLs on the way through. The Compose project and its generated secrets live in `data/invidious/`. Needs Docker with the compose plugin; `SHADOW_INVIDIOUS_URL` uses an Invidious that's already running instead, and `SHADOW_INVIDIOUS=off` turns it off. Details in `src/server/invidious.mjs`.
