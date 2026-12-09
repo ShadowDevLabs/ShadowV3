@@ -1,5 +1,5 @@
 import { SettingsManager } from "../assets/js/settings_manager.js";
-import { gameEmbedUrl, gameSlug, pathKey } from "../assets/js/game-urls.js";
+import { cloudGames, gameEmbedUrl, gameSlug, pathKey } from "../assets/js/game-urls.js";
 import { accountFavorites, getAccount, mergeAccountFavorites, setAccountFavorite } from "../assets/js/shadow-account.js";
 
 const BASE_PATH = '/books/files/k12learning/';
@@ -340,11 +340,15 @@ async function syncAccountFavorites() {
 }
 
 async function init() {
+  const cloud = cloudGames(); // in parallel with the library; [] when the server has none
   await loadFavorites();
   try {
     // Served deflated (index.js: /books/data) so the names don't cross the network as text.
     const data = await fetch('data').then(r => new Response(r.body.pipeThrough(new DecompressionStream('deflate-raw'))).json());
     allGames = data.games.filter(g => g.label !== 'Request Games');
+    // Cloud games after the library's own; a title the library already has keeps the library's.
+    const have = new Set(allGames.map(g => g.label.toLowerCase()));
+    allGames.push(...(await cloud).filter(g => !have.has(g.label.toLowerCase())));
     document.getElementById('loading').hidden = true;
     document.getElementById('shelf').hidden = false;
     fitColumns();
