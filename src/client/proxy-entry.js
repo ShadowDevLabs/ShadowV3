@@ -3,6 +3,7 @@
 // Needs scramjet.js and controller.api.js loaded first as classic scripts; the imports below are stubs for their globals.
 import { Controller, ManagedPlugin } from "@mercuryworkshop/scramjet-controller";
 import { Sapphire } from "@x8r/sapphire";
+import { installElementAliases } from "./element-aliases.js";
 
 /**
  * One per tab frame. Hooks for tabs.js:
@@ -22,6 +23,7 @@ export class ShadowPlugin extends ManagedPlugin {
 
   install(frame) {
     super.install(frame);
+    installElementAliases(this, frame);
 
     this.tap(frame.hooks.init.post, (ctx) => {
       if (!ctx?.window) return;
