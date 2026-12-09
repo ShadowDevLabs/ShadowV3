@@ -30,8 +30,6 @@ import { clientKey, createLimiter } from "./ratelimit.js";
 
 /** First path segments Astra's client treats as its own routes: never usable as the prefix. */
 export const ASTRA_ROUTES = new Set(["", "browser", "chrome", "dashboard", "disclaimer", "dmca", "embed", "games", "lite", "login", "privacy", "sdk", "start", "terms", "troubleshoot", "q8fz2r7lp3v9"]);
-// Android titles: Astra's docs say they aren't available through partner keys.
-const ANDROID = new Set(["quaternary", "tertiary"]);
 const HOP = new Set(["connection", "keep-alive", "proxy-connection", "transfer-encoding", "te", "trailer", "upgrade", "host", "http2-settings"]);
 // Upstream headers that would apply to Shadow's domain, or name Astra's CDN.
 const DROP = new Set(["strict-transport-security", "alt-svc", "nel", "report-to", "server", "cf-ray", "cf-cache-status", "set-cookie", "content-length", "server-timing"]);
@@ -70,12 +68,12 @@ export function mapLocation(value, base, upstream) {
   }
 }
 
-/** Catalog entries Shadow lists: no Android titles, logos as paths relative to the base. */
+/** Catalog entries Shadow lists (Android titles included), logos as paths relative to the base. */
 export function catalogFrom(data) {
   const games = Array.isArray(data?.games) ? data.games : [];
   const out = [];
   for (const g of games) {
-    if (!g || !EMBED_ID.test(g.embedId) || ANDROID.has(g.provider) || typeof g.gameName !== "string") continue;
+    if (!g || !EMBED_ID.test(g.embedId) || typeof g.gameName !== "string") continue;
     out.push({ id: g.embedId, n: g.gameName.slice(0, 120), i: typeof g.logo === "string" && g.logo.startsWith("/") && !g.logo.startsWith("//") ? g.logo : "" });
   }
   return out;

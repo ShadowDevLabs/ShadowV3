@@ -24,7 +24,7 @@ test("redirects to Astra stay under the base path; other hosts are left alone", 
   assert.equal(mapLocation("https://discord.gg/x", "/kfqzpa", up), "https://discord.gg/x");
 });
 
-test("catalog drops Android titles and bad entries, keeps logos as local paths", () => {
+test("catalog keeps every provider, drops bad entries, keeps logos as local paths", () => {
   const games = catalogFrom({
     games: [
       { embedId: "as4452", gameName: "Tomb Raider", logo: "/cg/tomb-raider-grid.jpg", provider: "primary" },
@@ -36,6 +36,8 @@ test("catalog drops Android titles and bad entries, keeps logos as local paths",
   });
   assert.deepEqual(games, [
     { id: "as4452", n: "Tomb Raider", i: "/cg/tomb-raider-grid.jpg" },
+    { id: "as0913", n: "Roblox", i: "/cg/tg-roblox-grid.jpg" },
+    { id: "as5575", n: "Clash Royale", i: "/cg/x.jpg" },
     { id: "as9053", n: "Grand Theft Auto V", i: "" },
   ]);
   assert.deepEqual(catalogFrom(null), []);
