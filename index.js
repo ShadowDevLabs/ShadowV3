@@ -329,6 +329,23 @@ app.get("/v1/api/version", (req, res) => {
   res.status(200).send(version);
 });
 
+// Fingerprint shield (public/assets/js/fingerprint-shield.js): the timezone and language that go
+// with this server's exit IP, which is what trackers get instead of the user's. Fingerprint Pro and
+// others flag a browser whose timezone doesn't match its IP's as a VPN user, so it should be the
+// zone of wherever the Wisp traffic leaves from: set SHADOW_EGRESS_TZ (an IANA name) per mirror.
+const egressTimezone = (() => {
+  const tz = process.env.SHADOW_EGRESS_TZ || "America/New_York";
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return tz;
+  } catch {
+    console.warn(`[shadow] SHADOW_EGRESS_TZ "${tz}" isn't an IANA timezone, using America/New_York`);
+    return "America/New_York";
+  }
+})();
+const egressLanguage = /^[a-z]{2,3}(-[A-Z]{2})?$/.test(process.env.SHADOW_EGRESS_LANG || "") ? process.env.SHADOW_EGRESS_LANG : "en-US";
+app.get("/v1/api/egress", (_req, res) => res.set("Cache-Control", "public, max-age=3600").json({ timezone: egressTimezone, language: egressLanguage }));
+
 // Encrypted settings/bookmarks/tabs sync between a user's devices (src/server/sync.js).
 app.use("/v1/api/sync", syncRouter());
 // Site icons for Shadow's own UI, fetched and cached here instead of by each browser (favicons.mjs).
