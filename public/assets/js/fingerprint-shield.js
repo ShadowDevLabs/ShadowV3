@@ -40,7 +40,7 @@ export class Shield {
     this.timezoneMode = ["smart", "egress", "real"].includes(timezoneMode) ? timezoneMode : "smart";
     this.debug = debug;
     this.log = log;
-    this.egress = { timezone: "America/New_York", language: "en-US" };
+    this.egress = { timezone: "America/Chicago", language: "en-US" };
     this.profile = buildProfile({ egress: this.egress });
     this.realTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     this.documents = new WeakMap(); // window -> Attribution
