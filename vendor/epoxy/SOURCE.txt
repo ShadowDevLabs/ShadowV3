@@ -1,0 +1,43 @@
+Epoxy tarballs: upstream epoxy-tls / epoxy-transport rebuilt with post-quantum key exchange
+
+Why: every proxied HTTPS request is a TLS connection made inside the browser by
+epoxy-tls (rustls compiled to wasm), so that TLS is what keeps browsing private
+from the relay and anyone recording traffic. Upstream uses rustls' *ring*
+provider, which has no ML-KEM, so it only ever negotiates classical X25519 —
+even against servers (Google, Cloudflare, most CDNs) that support the hybrid
+post-quantum group. Traffic recorded today could be decrypted by a future
+quantum computer ("harvest now, decrypt later").
+
+What changed: X25519MLKEM768 (TLS group 0x11EC) is preferred for every TLS
+connection, implemented with RustCrypto `ml-kem` (pure Rust, builds for wasm)
+plus ring's X25519. The X25519 half is also sent as a separate key share, so
+servers without ML-KEM pick X25519 in the same round trip (no
+HelloRetryRequest, no extra latency). Nothing else in epoxy changed.
+Patch: epoxy-tls-pq.patch (adds client/src/pq.rs, swaps the provider in
+client/src/stream_provider.rs). The wasm grew ~22 KB (1.25 MB -> 1.27 MB).
+
+Sources
+  epoxy-tls        https://github.com/MercuryWorkshop/epoxy-tls       commit 9cde724 (2.1.20, 2026-10-22) + epoxy-tls-pq.patch
+  epoxy-transport  https://github.com/MercuryWorkshop/epoxy-transport commit 170cb1c (3.0.2), rebuilt unchanged against the tarball above
+
+Build (nightly Rust, wasm-bindgen 0.2.100, binaryen 132, jq):
+  cd epoxy-tls/client && git apply epoxy-tls-pq.patch
+  RELEASE=1 bash build.sh            -> full/
+  MINIMAL=1 RELEASE=1 bash build.sh  -> minimal/
+  (package full/ + minimal/ with upstream package.json, version 2.1.20-pq.1, npm pack)
+  cd epoxy-transport && point @mercuryworkshop/epoxy-tls at that tarball, typescript@5.9,
+  npm run build && npm pack
+
+Verified
+  - Native rustls handshakes against rustls' own aws-lc-rs X25519MLKEM768 server
+    (independent implementation): hybrid negotiated, PQ-only server works,
+    classical-only server falls back to X25519 without HelloRetryRequest.
+  - The shipped wasm, through a wisp relay, against Go 1.26 crypto/tls servers:
+    PQ server -> X25519MLKEM768 (full: h2, minimal: http/1.1); classical server -> X25519.
+    Upstream 2.1.20-1 against the same PQ server -> X25519.
+
+Still classical: the libcurl transport (mbedTLS has no ML-KEM in TLS), which
+transport-worker.js only uses for hosts whose HTTP/2 fails under epoxy.
+
+mercuryworkshop-epoxy-tls-2.1.20-pq.1.tgz        sha256:fcb925881f651c6053cce76c59aa49663fc15ae14ae6c1095529c1b860463840
+mercuryworkshop-epoxy-transport-3.0.2-pq.1.tgz   sha256:8617f370f58a2bf2c11213283ba956db99a615daeb49b29ac5a245d8b000303f
