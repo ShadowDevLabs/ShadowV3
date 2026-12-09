@@ -31,6 +31,7 @@ import { startH3Relay } from "./src/server/h3-relay.mjs";
 // import { relayTickets } from "./src/server/relay-ticket.mjs";
 import { storeListing, storeIcon } from "./src/server/webstore.mjs";
 import { invidiousHealth, invidiousProxy, startInvidious } from "./src/server/invidious.mjs";
+import { ASTRA_ROUTES, createAstra } from "./src/server/astra.mjs";
 import cluster from "node:cluster";
 import { subresourceFallback } from "./src/server/subresource-fallback.mjs";
 import { Readable } from "node:stream";
@@ -126,6 +127,16 @@ const invidious = startInvidious({
 });
 if (invidious.enabled) app.use("/in", invidiousProxy(invidious));
 app.get("/v1/api/invidious/health", invidious.enabled ? invidiousHealth(invidious) : (req, res) => res.json({ ok: false }));
+// Astra cloud games (src/server/astra.mjs): their player under one seeded path per domain, sessions
+// started here with the server's key. `obfuscation` is set further down, before any request arrives.
+const astra = createAstra({
+  pathFor: (host) => obfuscation?.cloudPath(host, ASTRA_ROUTES) ?? "/astra",
+  ipOf: (req) => req.ip ?? upgradeIp(req),
+});
+if (astra.enabled) {
+  app.use(astra.middleware);
+  app.use("/v1/api/play", astra.router);
+}
 
 app.use((req, res, next) => {
   if (req.method === 'POST') {
@@ -184,6 +195,7 @@ const runtime = new Map([
   ["/dist/markdown.js", join(publicPath, "dist", "markdown.js")],
 ]);
 const obfuscation = installObfuscation(app, { publicPath, runtime });
+astra.begin();
 if (!obfuscation) {
   const runtimeStatic = { maxAge: 3600000 }; // 1 hour: these change whenever the packages are bumped
   // Runtime files with speed fixes (src/server/runtime-patches.mjs), patched once here.
@@ -799,6 +811,7 @@ server.on("upgrade", (req, socket, head) => {
   // The Host header without its port (also for [ipv6]:port).
   const wispPath = obfuscation?.wispPath(req.headers.host?.replace(/:\d+$/, "")) ?? "/g4n8q2x/";
   const path = req.url.split("?")[0];
+  if (astra.enabled && astra.upgrade(req, socket, head, req.headers.host?.replace(/:\d+$/, "") ?? "")) return;
   if (path.endsWith(wispPath + "wt")) relayWebTransport(req, socket, head);
   else if (req.url.endsWith(wispPath)) {
     const key = clientKey(upgradeIp(req));

@@ -804,11 +804,12 @@ export function installObfuscation(app, { publicPath, runtime = new Map() }) {
   const maxSites = Math.max(1, Number(process.env.SHADOW_SITE_CACHE) || 300);
   let shell; // prepareShell(), once, and only when obfuscation is on
   const sites = new Map(); // listed domain ("" = default) -> site, least recently used first
+  const seedOf = (domain) => (domain ? derive(seed, `host:${domain}`).toString("hex") : seed);
   const site = (host) => {
     const domain = listedDomain(host) ?? "";
     let built = sites.get(domain);
     if (built) sites.delete(domain); // re-added below, as the most recently used
-    else built = buildSite(domain ? derive(seed, `host:${domain}`).toString("hex") : seed, (shell ??= prepareShell(publicPath, runtime)), reserved);
+    else built = buildSite(seedOf(domain), (shell ??= prepareShell(publicPath, runtime)), reserved);
     sites.set(domain, built);
     if (sites.size > maxSites) sites.delete(sites.keys().next().value);
     return built;
@@ -866,5 +867,17 @@ export function installObfuscation(app, { publicPath, runtime = new Map() }) {
     },
     wispPath: (host) => site(host).wispPath,
     proxyConfig: (host) => site(host).config,
+    // One seeded path segment per domain for a service mounted under it (astra.mjs), e.g. "/kfqzpa".
+    // Six letters, so it can't be the five-letter asset or runtime folders or the seven-letter Wisp path;
+    // `avoid` lists names the mounted service treats as its own routes.
+    cloudPath: (host, avoid = new Set()) => {
+      const built = site(host);
+      if (built.cloudPath) return built.cloudPath;
+      const domain = listedDomain(host) ?? "";
+      const prefix = built.config.prefix.slice(1, -1);
+      let name;
+      for (let n = 0; !name || reserved.has(name) || avoid.has(name) || name === prefix; n++) name = word(derive(seedOf(domain), `cloud${n}`), 6);
+      return (built.cloudPath = `/${name}`);
+    },
   };
 }

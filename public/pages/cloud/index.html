@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en" translate="no">
+<head>
+  <meta name="google" content="notranslate" />
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title></title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #000; color: #e8e9ef; font: 14px/1.5 system-ui, sans-serif; }
+#player { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: #000; }
+#cover { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: radial-gradient(circle at 50% 40%, #16101f, #000 70%); transition: opacity .2s; }
+#cover.gone { opacity: 0; pointer-events: none; }
+#ring { width: 34px; height: 34px; border: 3px solid rgba(255, 255, 255, .14); border-top-color: #a855f7; border-radius: 50%; animation: spin .8s linear infinite; }
+#status { color: #b8bacb; text-align: center; max-width: 80%; }
+#again { padding: 8px 18px; border: 1px solid #3b2a55; border-radius: 8px; background: #1a1226; color: #e8e9ef; font: inherit; cursor: pointer; }
+#again:hover { background: #24183a; }
+[hidden] { display: none !important; }
+@keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<!-- No allow-popups: the player's page can't open pop-up or pop-under windows. -->
+<iframe id="player" hidden allowfullscreen allow="fullscreen; gamepad; autoplay; clipboard-write; keyboard-map" sandbox="allow-scripts allow-same-origin allow-forms allow-pointer-lock"></iframe>
+<div id="cover"><div id="ring"></div><div id="status"></div><button id="again" type="button" hidden></button></div>
+<script>
+// A cloud game (src/server/astra.mjs). The server starts a session with its key and answers with the
+// player's URL on this domain; the player then streams over WebRTC straight from the game machine.
+const game = (new URLSearchParams(location.search).get('g') || '').toLowerCase();
+const frame = document.getElementById('player');
+const cover = document.getElementById('cover');
+const statusEl = document.getElementById('status');
+const again = document.getElementById('again');
+const ring = document.getElementById('ring');
+// The player keeps its session here (sessionStorage is shared by the whole tab on this origin).
+const SESSION_KEY = 'cg-stream-session';
+let base = '';
+let live = false;
+
+function show(text, button) {
+  statusEl.textContent = text;
+  ring.hidden = !!button;
+  again.hidden = !button;
+  if (button) again.textContent = button;
+  cover.classList.remove('gone');
+}
+
+function clearFrame() {
+  live = false;
+  frame.hidden = true;
+  frame.src = 'about:blank';
+}
+
+// Releases the game machine. On the way out a beacon, since a fetch may not outlive the page.
+function stopSession(leaving) {
+  if (!base) return;
+  let id;
+  try { id = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null')?.apiSessionId; } catch {}
+  if (!id) return;
+  try { sessionStorage.removeItem(SESSION_KEY); } catch {}
+  const body = JSON.stringify({ sessionId: id });
+  if (leaving && navigator.sendBeacon(base + '/api/cg/stop', new Blob([body], { type: 'application/json' }))) return;
+  fetch(base + '/api/cg/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
+}
+
+async function start() {
+  clearFrame();
+  show('Starting…');
+  if (!/^as\d{4}$/.test(game)) return show("That game isn't available.");
+  let res;
+  try {
+    res = await fetch('/v1/api/play', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ g: game }), cache: 'no-store' });
+  } catch {
+    return show("Couldn't connect. Check your connection.", 'Try again');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || typeof data.u !== 'string' || !data.u.startsWith('/')) return show(data.error || "Couldn't start the game.", 'Try again');
+  base = data.u.slice(0, data.u.indexOf('/embed/'));
+  live = true;
+  frame.src = data.u; // the token in it lasts about 90 seconds, for this one session
+  frame.hidden = false;
+}
+
+// The player shows its own progress (queue, setup) once its page is up.
+frame.addEventListener('load', () => {
+  if (!live) return;
+  try { frame.contentDocument.title = ''; } catch {}
+  cover.classList.add('gone');
+});
+
+addEventListener('message', (e) => {
+  if (e.source !== frame.contentWindow || !e.data || typeof e.data.type !== 'string') return;
+  if (e.data.type === 'astra:ended') {
+    clearFrame();
+    show('Session ended.', 'Play again');
+  } else if (e.data.type === 'astra:error') {
+    stopSession(false);
+    clearFrame();
+    show(typeof e.data.message === 'string' && e.data.message !== 'launch_failed' ? e.data.message : "Couldn't start the game.", 'Try again');
+  }
+});
+
+again.addEventListener('click', start);
+addEventListener('pagehide', () => stopSession(true));
+start();
+</script>
+</body>
+</html>
