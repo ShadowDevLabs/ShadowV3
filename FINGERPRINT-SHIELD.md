@@ -148,7 +148,7 @@ that is what the read-time layers are for.
 |---|---|
 | `fingerprint-shield` (setting) | on/off, default off |
 | `fingerprint-shield-timezone` (setting) | `smart` (default), `egress`, `real` |
-| `SHADOW_EGRESS_TZ` (env) | IANA zone of the exit IP, default `America/New_York`. Set it per mirror |
+| `SHADOW_EGRESS_TZ` (env) | IANA zone of the exit IP, default `America/Chicago`. Set it per mirror |
 | `SHADOW_EGRESS_LANG` (env) | language for the exit's country, default `en-US` |
 
 Debugging: with the `debug-leaks` setting on, the console logs `[shield]` lines (trackers flagged

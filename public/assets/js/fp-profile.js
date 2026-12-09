@@ -126,7 +126,7 @@ export function buildProfile({ egress = {}, nav = globalThis.navigator || {} } =
     language,
     languages,
     acceptLanguage: languages.map((l, i) => (i ? `${l};q=0.9` : l)).join(","),
-    timezone: egress.timezone || "America/New_York",
+    timezone: egress.timezone || "America/Chicago",
     hardwareConcurrency: 8,
     deviceMemory: 8,
     maxTouchPoints: 0,

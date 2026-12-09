@@ -334,13 +334,13 @@ app.get("/v1/api/version", (req, res) => {
 // others flag a browser whose timezone doesn't match its IP's as a VPN user, so it should be the
 // zone of wherever the Wisp traffic leaves from: set SHADOW_EGRESS_TZ (an IANA name) per mirror.
 const egressTimezone = (() => {
-  const tz = process.env.SHADOW_EGRESS_TZ || "America/New_York";
+  const tz = process.env.SHADOW_EGRESS_TZ || "America/Chicago";
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: tz });
     return tz;
   } catch {
-    console.warn(`[shadow] SHADOW_EGRESS_TZ "${tz}" isn't an IANA timezone, using America/New_York`);
-    return "America/New_York";
+    console.warn(`[shadow] SHADOW_EGRESS_TZ "${tz}" isn't an IANA timezone, using America/Chicago`);
+    return "America/Chicago";
   }
 })();
 const egressLanguage = /^[a-z]{2,3}(-[A-Z]{2})?$/.test(process.env.SHADOW_EGRESS_LANG || "") ? process.env.SHADOW_EGRESS_LANG : "en-US";
