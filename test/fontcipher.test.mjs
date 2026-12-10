@@ -33,7 +33,7 @@ test("the ciphered font keeps every original character and draws each Coptic one
   assert.equal(after.size, before.size + 26 * 2 + 10 * 2);
 });
 
-test("pages get Coptic text and fonts under their own names, and no script; code and forms stay", () => {
+test("pages get Coptic text and fonts under their own names, and no table in any script; code stays", () => {
   const table = cipherTable(random);
   const back = Object.fromEntries(Object.entries(table).map(([a, b]) => [b, a]));
   const { render } = createFontCipher(table);
@@ -44,13 +44,30 @@ test("pages get Coptic text and fonts under their own names, and no script; code
   const text = out.match(/<p onclick="x>1">(.*?)<\/p>/)[1];
   assert.ok(!/[A-Za-z0-9]/.test(text.replace("&amp;", "")), "no Latin letters or digits left in the text");
   assert.equal(text.replace(/[Ⲁ-ⳣ]/g, (c) => back[c]), "Unblocked proxy &amp; games 42");
-  assert.ok(out.includes('<script>let proxy = "proxy";</script><select><option>proxy</option></select><code>proxy</code>'));
+  assert.ok(out.includes('<script>let proxy = "proxy";</script>') && out.includes("<code>proxy</code>"));
+  const [, value, option] = out.match(/<option value="(\w+)">([^<]*)<\/option>/);
+  assert.equal(value, "proxy", "an option without a value keeps its real text as the value");
+  assert.equal(option.replace(/[Ⲁ-ⳣ]/g, (c) => back[c]), "proxy");
+  assert.ok(out.includes("<title>Proxy</title>"), "the browser's tab strip can't draw a ciphered <title>");
   assert.ok(out.includes('@font-face{font-family:"Poppins";src:url(/f/Poppins-400.ttf)') && out.includes("url(/f/Poppins-600.ttf)"));
   assert.ok(!out.includes("Poppins-500.ttf"), "only the upright weights the page loads");
   assert.ok(out.includes('url(/f/Poppins-500i.ttf) format("truetype");font-weight:500;font-style:italic'), "every italic, downloaded only if used");
   assert.ok(out.includes('font-family:"Shadow Mono";src:url(/f/ShadowMono-400.ttf)'), "Shadow Mono for monospace UI text");
   assert.ok(!out.includes('rel="preload" as="font" type="font/ttf" crossorigin href="/f/Poppins-400i.ttf"'), "italics aren't preloaded");
-  assert.equal(out.match(/<script>/g).length, 1, "only the page's own script: nothing in the page knows the table");
+  const scripts = out.match(/<script>[\s\S]*?<\/script>/g);
+  assert.equal(scripts.length, 2, "the page's own script and the tooltip");
+  assert.ok(!scripts.some((s) => /[Ⲁ-ⳣ]/.test(s)), "nothing in the page knows the table");
+  assert.ok(out.includes(":where(input,textarea,select){font-family:inherit}"));
+  const framed = render('<link href="https://fonts.googleapis.com/css2?family=Poppins"><title>Proxy</title>' +
+    `<input placeholder="Search &amp; go" aria-label='Search'><img alt="Logo" title="Tip" src="a.png"><svg aria-label="x"><title>t</title></svg>`, () => "", "", { title: true });
+  const plain = (s) => s.replace(/[Ⲁ-ⳣ]/g, (c) => back[c]);
+  assert.match(framed, /<title>[Ⲁ-ⳣ]+<\/title>/, "framed pages get a ciphered <title>");
+  const input = framed.match(/<input [^>]*>/)[0];
+  assert.ok(!/placeholder="[^"]*[A-Za-z][^"]*&amp;|aria-label='[^']*[A-Za-z]/.test(input.replace("&amp;", "")), "attributes are ciphered");
+  assert.equal(plain(input), `<input placeholder="Search &amp; go" aria-label='Search'>`);
+  assert.equal(plain(framed.match(/<img [^>]*>/)[0]), '<img alt="Logo" title="Tip" src="a.png">');
+  assert.ok(framed.includes("src=\"a.png\""), "other attributes stay");
+  assert.match(framed, /<svg aria-label="[Ⲁ-ⳣ]"><title>t<\/title><\/svg>/, "a raw element's attributes are ciphered, its content isn't");
   assert.equal(render("<p>proxy</p>", () => ""), "<p>proxy</p>", "pages that load no font we cipher are left alone");
 });
 
@@ -76,5 +93,11 @@ test("UI strings in scripts are marked for the cipher; data, CSS, markup and esc
   assert.deepEqual(runs('toast("Bookmarked."); dialog({ title: "Rename", fields: [{ name: "n", label: "Name" }] }); h("div", { class: "a" }, "Hello", x); h("style", {}, "b{}")'),
     ["Bookmarked.", "Rename", "Name", "Hello"]);
   assert.deepEqual(runs('showMenu(1, 2, [{ label: "Open", onclick }, { label: "More", submenu: [{ label: "Pin" }] }])'), ["Open", "More", "Pin"]);
+  assert.deepEqual(runs('const items = [{ label: "Account", onclick: f }, { label: "x", value: 1 }]'), ["Account"], "menu items built ahead");
+  assert.deepEqual(runs('i.placeholder = "Search"; b.title = "Mute"; b.setAttribute("aria-label", "Close"); b.setAttribute("data-x", "no"); document.title = "Tab"; doc.title = "Tab"; Object.assign(i, { placeholder: "Find" })'),
+    ["Search", "Mute", "Close", "Find"], "readable attributes, but not the browser tab's title");
+  assert.deepEqual(runs('el.innerHTML = `<input placeholder="Type ${x} here" class="q"><button title="Go &amp; run">Go</button>`'), ["Type ", " here", "Go ", " run", "Go"]);
+  assert.deepEqual(runs('el.innerHTML = "<img alt=\\"Logo\\" src=\\"a.png\\">"'), ["Logo"], "escaped quotes open and close attributes");
+  assert.deepEqual(runs('el.innerHTML = `<select><option>Raw</option><option value="v">Shown</option></select>`'), ["Shown"], "an option's text is its value unless it has one");
   assert.equal(markHtmlScripts('<script src="a.js"></script><script>x.textContent="Ad"; senty()</script>'), '<script src="a.js"></script><script>x.textContent="Ad"; senty()</script>', "ad code is left alone");
 });

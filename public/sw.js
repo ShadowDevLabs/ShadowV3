@@ -166,13 +166,16 @@ self.addEventListener("message", (event) => {
 // Scramjet's rewrite on the shell's thread again (about a second for a few MB of JS). Responses the
 // site lets browsers cache (max-age / immutable, no cookies involved) are kept here, after the
 // rewrite, until they expire. Keyed by the real URL: proxied URLs carry per-session ids.
-const REWRITE_CACHE_VERSION = 1;
+const REWRITE_CACHE_VERSION = 2; // 2: entries carry x-shadow-size for the byte budget
 // Largest response kept, per kind of request.
 const REWRITE_LIMITS = { script: 12e6, style: 4e6, worker: 12e6, sharedworker: 12e6, font: 4e6, image: 2e6 };
-const REWRITE_MAX_ENTRIES = 2500;
+// Bytes kept in all. Past this, expired entries and then the oldest go, down to 80% of it: an entry
+// count alone let a few sites' scripts and images fill hundreds of MB.
+const REWRITE_MAX_BYTES = 15e6;
 const REWRITE_MAX_AGE = 7 * 24 * 3600;
 let rewriteSetup = null;
-let rewritePuts = 0;
+let rewriteBytes = null; // the cache's size, known once the worker has trimmed it
+let rewriteTrim = null;
 
 function rewriteCacheSetup() {
   rewriteSetup ??= fetch("/v1/api/config", { cache: "no-store" })
@@ -210,6 +213,21 @@ function cacheLifetime(response) {
   return life >= 300 ? Math.min(life, REWRITE_MAX_AGE) : 0;
 }
 
+/** Drops expired entries, and when the cache is over REWRITE_MAX_BYTES the oldest (keys() lists oldest first). Returns the bytes left. */
+async function trimRewriteCache(cache) {
+  const entries = await Promise.all((await cache.keys()).map(async (key) => [key, (await cache.match(key))?.headers]));
+  const size = (headers) => Number(headers?.get("x-shadow-size") || 0);
+  let total = entries.reduce((sum, [, headers]) => sum + size(headers), 0);
+  const trimTo = total > REWRITE_MAX_BYTES ? REWRITE_MAX_BYTES * 0.8 : Infinity;
+  const now = Date.now();
+  for (const [key, headers] of entries) {
+    if (Number(headers?.get("x-shadow-expires")) > now && total <= trimTo) continue;
+    total -= size(headers);
+    await cache.delete(key);
+  }
+  return total;
+}
+
 async function proxiedRequest(event) {
   const request = event.request;
   // Not request.cache "reload": frames Shadow opens get it on every subresource, not just hard reloads.
@@ -238,11 +256,13 @@ async function proxiedRequest(event) {
         if (body.byteLength > maxBytes) return;
         const headers = new Headers(copy.headers);
         headers.set("x-shadow-expires", String(Date.now() + life * 1000));
+        headers.set("x-shadow-size", String(body.byteLength));
         await cache.put(key, new Response(body, { status: 200, statusText: copy.statusText, headers }));
-        // Every 50 writes: over the limit, drop the oldest batch (keys() lists oldest first).
-        if (++rewritePuts % 50) return;
-        const keys = await cache.keys();
-        if (keys.length > REWRITE_MAX_ENTRIES) await Promise.all(keys.slice(0, 250).map((k) => cache.delete(k)));
+        if (rewriteBytes !== null) rewriteBytes += body.byteLength;
+        if (rewriteBytes === null || rewriteBytes > REWRITE_MAX_BYTES) {
+          rewriteTrim ??= trimRewriteCache(cache).then((total) => (rewriteBytes = total)).finally(() => (rewriteTrim = null));
+          await rewriteTrim;
+        }
       })().catch(() => {}),
     );
   }

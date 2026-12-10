@@ -162,9 +162,53 @@ export function cipherFont(font, table) {
   return out;
 }
 
-// One HTML token: a comment, an element whose text must stay real (raw text, form options,
-// code, SVG) taken whole, a tag, or a run of text.
-const htmlToken = /<!--[\s\S]*?-->|<(script|style|textarea|title|select|svg|math|code|pre|kbd|samp|noscript)\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/\1\s*>|<(?:[^>"']|"[^"]*"|'[^']*')*>|[^<]+|</y;
+// One HTML token: a comment, an element whose text must stay real (raw text, code, SVG) taken whole,
+// a tag, or a run of text. <title> is raw too, unless the page's title is only drawn by Shadow's tab strip.
+const tokenizer = (raw) => new RegExp(String.raw`<!--[\s\S]*?-->|<(${raw})\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/\1\s*>|<(?:[^>"']|"[^"]*"|'[^']*')*>|[^<]+|<`, "y");
+const RAW_TAGS = "script|style|textarea|svg|math|code|pre|kbd|samp|noscript";
+const htmlToken = tokenizer(`${RAW_TAGS}|title`), framedToken = tokenizer(RAW_TAGS);
+// Attributes people read (placeholders, labels, tooltips, alt text), ciphered like the page text.
+const TEXT_ATTR = /(\s(?:placeholder|aria-label|title|alt)\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi;
+// The browser draws placeholders and options in the control's own font (a system one unless told),
+// and native tooltips always in a system one: controls inherit the page font, and a tooltip drawn in
+// it replaces the native one. On Apple platforms a select's list opens in a native popup, also in a
+// system font (iOS: a picker wheel), unless it's appearance: base-select; there a list in the page takes its place.
+// The script only moves text around; it knows nothing of the table.
+const CONTROLS = ":where(input,textarea,select){font-family:inherit}";
+const TOOLTIP = `(()=>{let n,t,v,d;const hide=()=>{clearTimeout(t);if(n&&v!=null&&!n.hasAttribute("title"))n.setAttribute("title",v);d?.remove();n=v=d=null};` +
+  `addEventListener("mouseover",e=>{const o=e.target.closest?.("[title]");if(o===n||o?.tagName==="IFRAME")return;hide();if(!o)return;n=o;` +
+  `setTimeout(()=>{if(n!==o)return;v=o.getAttribute("title");o.removeAttribute("title");if(!v)return;` +
+  `t=setTimeout(()=>{const r=o.getBoundingClientRect();d=document.createElement("div");d.textContent=v;` +
+  `d.style.cssText="position:fixed;z-index:2147483647;pointer-events:none;max-width:320px;padding:4px 8px;border-radius:4px;background:#222;color:#fff;font-size:12px;white-space:pre-line";` +
+  `document.body.append(d);d.style.left=Math.max(4,Math.min(r.left,innerWidth-d.offsetWidth-4))+"px";` +
+  `d.style.top=(r.bottom+6+d.offsetHeight>innerHeight?r.top-d.offsetHeight-6:r.bottom+6)+"px"},500)})},true);` +
+  `for(const k of["mousedown","scroll","blur"])addEventListener(k,hide,true);addEventListener("mouseout",e=>e.relatedTarget||hide())})();`;
+const PICKER = `(()=>{if(!/Mac|iPhone|iPad|iPod/.test(navigator.platform))return;let l;` +
+  `const open=s=>{if(l||s.disabled||s.multiple||s.size>1||getComputedStyle(s).appearance==="base-select")return false;` +
+  `const r=s.getBoundingClientRect(),c=getComputedStyle(s),b=l=document.createElement("div"),opts=[...s.options];let i=Math.max(0,s.selectedIndex),shut=false;` +
+  `b.setAttribute("role","listbox");b.setAttribute("aria-label",s.getAttribute("aria-label")||"");` +
+  `b.style.cssText="position:fixed;z-index:2147483647;box-sizing:border-box;overflow:auto;max-height:50vh;max-width:calc(100vw - 8px);padding:4px;border:1px solid #8886;border-radius:8px;box-shadow:0 8px 24px #0006";` +
+  `Object.assign(b.style,{fontFamily:c.fontFamily,fontSize:c.fontSize,color:c.color,background:c.backgroundColor==="rgba(0, 0, 0, 0)"?"Canvas":c.backgroundColor,minWidth:r.width+"px"});` +
+  `const items=opts.map((o,k)=>{const d=document.createElement("div");d.setAttribute("role","option");d.tabIndex=-1;d.textContent=o.text;` +
+  `d.setAttribute("aria-selected",k===s.selectedIndex);d.style.cssText="padding:8px 10px;border-radius:5px;cursor:default;white-space:nowrap;outline:none";` +
+  `if(o.disabled){d.setAttribute("aria-disabled","true");d.style.opacity=".5"}d.onclick=()=>o.disabled||done(k);b.append(d);return d});` +
+  `const go=k=>{i=Math.max(0,Math.min(items.length-1,k));items.forEach((d,j)=>d.style.background=j===i?"#8884":"");items[i]?.focus()};` +
+  `const done=k=>{if(shut)return;shut=true;if(k!=null&&k!==s.selectedIndex){s.selectedIndex=k;` +
+  `s.dispatchEvent(new Event("input",{bubbles:true}));s.dispatchEvent(new Event("change",{bubbles:true}))}` +
+  `removeEventListener("scroll",away,true);removeEventListener("pointerdown",away,true);b.remove();l=null;s.focus({preventScroll:true})};` +
+  `const away=e=>b.contains(e.target)||done();` +
+  `b.addEventListener("keydown",e=>{const k={ArrowDown:i+1,ArrowUp:i-1,Home:0,End:items.length-1,PageDown:i+8,PageUp:i-8}[e.key];` +
+  `if(k!=null){e.preventDefault();go(k)}else if(e.key==="Enter"||e.key===" "){e.preventDefault();opts[i]?.disabled||done(i)}` +
+  `else if(e.key==="Escape"){e.preventDefault();done()}else if(e.key==="Tab")done(i)});` +
+  `b.addEventListener("pointermove",e=>{const k=items.indexOf(e.target.closest?.("[role=option]"));if(k>=0&&k!==i)go(k)});` +
+  `document.body.append(b);b.style.left=Math.max(4,Math.min(r.left,innerWidth-b.offsetWidth-4))+"px";` +
+  `b.style.top=(r.bottom+4+b.offsetHeight>innerHeight?Math.max(4,r.top-4-b.offsetHeight):r.bottom+4)+"px";` +
+  `addEventListener("scroll",away,true);addEventListener("pointerdown",away,true);go(i);return true};` +
+  // A tap opens iOS's picker wheel unless its touchend is cancelled (a scroll's isn't cancelable).
+  `addEventListener("touchend",e=>{const s=e.target;if(e.cancelable&&s.tagName==="SELECT"&&open(s))e.preventDefault()},{capture:true,passive:false});` +
+  `addEventListener("mousedown",e=>{const s=e.target;if(e.button===0&&s.tagName==="SELECT"&&open(s))e.preventDefault()},true);` +
+  `addEventListener("keydown",e=>{const s=e.target;if(s.tagName==="SELECT"&&!e.altKey&&!e.metaKey&&[" ","Enter","ArrowUp","ArrowDown"].includes(e.key)&&open(s))e.preventDefault()},true)})();`;
+const SCRIPT = `<script>${TOOLTIP}${PICKER}</script>`;
 
 /**
  * Takes `table` from cipherTable. Returns the ciphered fonts (key -> TTF), encoders, and a function
@@ -183,12 +227,27 @@ export function createFontCipher(table) {
   /** Plain text (no entities): what obfuscation.mjs puts in place of a marked UI string. */
   const encodeText = (text) => text.replace(/[A-Za-z0-9]/g, (c) => table[c]);
 
-  const render = (html, fontUrl, css = "") => {
+  const cipherAttrs = (tag) => tag.replace(TEXT_ATTR, (m, name, dq, sq) => (dq !== undefined ? `${name}"${encode(dq)}"` : `${name}'${encode(sq)}'`));
+  /** `title`: also cipher <title>, for pages only ever shown framed in Shadow's tabs (never the browser's tab strip). */
+  const render = (html, fontUrl, css = "", { title = false } = {}) => {
     const loaded = pageFonts(html + css);
     if (!loaded.size) return html; // no text on this page is drawn in a font we cipher
     let out = "";
-    htmlToken.lastIndex = 0;
-    for (let m; (m = htmlToken.exec(html)); ) out += m[0][0] === "<" ? m[0] : encode(m[0]);
+    const token = title ? framedToken : htmlToken;
+    token.lastIndex = 0;
+    for (let m; (m = token.exec(html)); ) {
+      let tag = m[0];
+      if (tag[0] !== "<") { out += encode(tag); continue; }
+      // An option without a value submits its text: keep that real before the text is ciphered.
+      if (/^<option\b/i.test(tag) && !/\svalue\s*=/i.test(tag)) {
+        const value = html.slice(token.lastIndex).match(/^[^<]*/)[0].trim().replace(/\s+/g, " ").replace(/"/g, "&quot;");
+        tag = tag.replace(/\s*\/?>$/, (end) => ` value="${value}"${end}`);
+      }
+      if (tag.startsWith("<!--")) { out += tag; continue; }
+      // A raw element (textarea, svg, …) keeps its content, but its own attributes are still read by people.
+      const open = m[1] ? tag.match(/^<(?:[^>"']|"[^"]*"|'[^']*')*>/)[0] : tag;
+      out += cipherAttrs(open) + tag.slice(open.length);
+    }
     // Declared after the page's Google Fonts with the same names and weights, so these win.
     // Italics and Shadow Mono only download if something on the page is drawn in them.
     const face = (family, w, italic = false) =>
@@ -208,7 +267,7 @@ export function createFontCipher(table) {
     const preloads = [...loaded].flatMap(([family, weights]) => weights.map((w) =>
       `<link rel="preload" as="font" type="font/ttf" crossorigin href="${fontUrl(fontKey(family, w))}">`)).join("");
     if (/<head\b[^>]*>/i.test(out)) out = out.replace(/<head\b[^>]*>/i, (tag) => tag + preloads);
-    const head = `<style>${faces}</style>`;
+    const head = `<style>${faces}${CONTROLS}</style>${SCRIPT}`;
     return /<\/head>/i.test(out) ? out.replace(/<\/head>/i, () => head + "</head>") : head + out;
   };
   return { fonts, encode, encodeText, render };
