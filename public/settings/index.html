@@ -265,6 +265,21 @@
         </div>
       </div>
       <div class="settings-section">
+        <h2 class="section-title">Fingerprint Shield (experimental)</h2>
+        <div class="section-content">
+          <p class="section-text">Makes you look like every other Shadow user to the sites you visit: one common Windows/Chrome profile for your hardware, screen, fonts, graphics card, audio and canvas, with the page area snapped to standard sizes. Scripts that act like trackers get Shadow's server timezone while the site's own code keeps yours. WebRTC calls won't connect while it's on (they'd reveal your real IP), sites show in English, and some bot checks may ask you to prove you're human more often. Applies to pages you open after changing it.</p>
+          <div class="switch">
+            <input type="checkbox" class="switch" id="fingerprintShieldSwitch" />
+            <label for="fingerprintShieldSwitch" class="slider"></label>
+          </div>
+          <select id="fingerprintShieldTimezone" class="input-field" aria-label="Timezone shown to sites">
+            <option value="smart">Timezone: trackers get Shadow's, sites get yours (recommended)</option>
+            <option value="egress">Timezone: everyone gets Shadow's</option>
+            <option value="real">Timezone: everyone gets yours</option>
+          </select>
+        </div>
+      </div>
+      <div class="settings-section">
         <h2 class="section-title">Game Connections</h2>
         <div class="section-content">
           <p class="section-text">Fast-paced games (like Roblox) use WebTransport. Automatic connects straight from your browser when your network allows, and through Shadow when it blocks the game's servers. Applies to pages you open after changing it.</p>
