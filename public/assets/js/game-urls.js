@@ -5,6 +5,8 @@
 
 const BASE = "/books/files/k12learning/";
 export const GAMES_PREFIX = "shadow://games/";
+// Cloud games (Astra, src/server/astra.mjs) open this page, which starts a session and frames the player.
+const CLOUD_PAGE = "/pages/cloud/";
 
 export const gameSlug = (label = "") =>
   String(label)
@@ -16,7 +18,11 @@ export const gameSlug = (label = "") =>
     .replace(/^-+|-+$/g, "");
 
 /** A game's place in the library without the file extension: "gn/33", "arsenic/sky-riders". */
-export const pathKey = (url = "") =>
+export const pathKey = (url = "") => {
+  const cloud = /^\/pages\/cloud\/\?g=(as\d{4})/i.exec(String(url));
+  return cloud ? "cloud/" + cloud[1].toLowerCase() : localKey(url);
+};
+const localKey = (url) =>
   String(url)
     .replace(/^\/books\/files\/k12learning\//, "")
     .replace(/\/index\.html?$/i, "")
@@ -39,7 +45,7 @@ export function gameDisplayUrl(url) {
     return null;
   }
   const game = params.get("url") || "";
-  if (params.get("src") !== "books" || !game.startsWith("/books/files/")) return null;
+  if (params.get("src") !== "books" || !(game.startsWith("/books/files/") || game.startsWith(CLOUD_PAGE))) return null;
   return GAMES_PREFIX + (params.get("name") || pathKey(game));
 }
 
@@ -53,6 +59,21 @@ function games() {
       throw e;
     });
   return catalog;
+}
+
+let cloudCatalog = null;
+/** Cloud games in the library's shape. Empty when the server has none (no key, or it's off). */
+export function cloudGames() {
+  cloudCatalog ??= fetch("/v1/api/play/list")
+    .then((r) => (r.ok ? new Response(r.body.pipeThrough(new DecompressionStream("deflate-raw"))).json() : { games: [] }))
+    .then((data) =>
+      (data.games || []).map((g) => ({ label: g.n, url: `${CLOUD_PAGE}?g=${g.id}`, imageUrl: g.i || "", categories: ["Cloud"], cloud: true })),
+    )
+    .catch(() => {
+      cloudCatalog = null;
+      return [];
+    });
+  return cloudCatalog;
 }
 
 /** The embed URL for shadow://games/<name>, or null when no game in the catalog has that name. */
@@ -69,5 +90,8 @@ export async function resolveGameUrl(url) {
   const byName = list.find((g) => g?.url && gameSlug(g.label) === key);
   if (byName) return gameEmbedUrl(byName, key);
   const byPath = list.find((g) => g?.url && pathKey(g.url) === key);
-  return byPath ? gameEmbedUrl(byPath, key) : null;
+  if (byPath) return gameEmbedUrl(byPath, key);
+  const cloud = await cloudGames();
+  const inCloud = cloud.find((g) => gameSlug(g.label) === key) || cloud.find((g) => pathKey(g.url) === key);
+  return inCloud ? gameEmbedUrl(inCloud, key) : null;
 }

@@ -23,7 +23,7 @@
   "author": "",
   "license": "GPL-3.0-only",
   "dependencies": {
-    "@mercuryworkshop/epoxy-transport": "^3.0.2",
+    "@mercuryworkshop/epoxy-transport": "file:vendor/epoxy/mercuryworkshop-epoxy-transport-3.0.2-pq.1.tgz",
     "@mercuryworkshop/libcurl-transport": "^2.0.6",
     "@mercuryworkshop/scramjet": "file:vendor/scramjet/mercuryworkshop-scramjet-3.0.0-alpha.1.tgz",
     "@mercuryworkshop/scramjet-controller": "file:vendor/scramjet/mercuryworkshop-scramjet-controller-0.2.0-alpha.1.tgz",
@@ -52,7 +52,8 @@
     "@x8r/sapphire": {
       "@mercuryworkshop/scramjet-controller": "$@mercuryworkshop/scramjet-controller"
     },
-    "cmake-js": "file:vendor/cmake-js/cmake-js-8.0.0-shadow.1.tgz"
+    "cmake-js": "file:vendor/cmake-js/cmake-js-8.0.0-shadow.1.tgz",
+    "@mercuryworkshop/epoxy-tls": "file:vendor/epoxy/mercuryworkshop-epoxy-tls-2.1.20-pq.1.tgz"
   },
   "allowScripts": {
     "@fails-components/webtransport-transport-http3-quiche@1.6.12": true,

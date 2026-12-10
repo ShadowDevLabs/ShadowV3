@@ -1117,3 +1117,14 @@ body.offline #header::after {
   line-height: 1.7;
   overflow-wrap: anywhere;
 }
+
+/* ---- letterboxing (fingerprint shield, tabs.js applyLetterbox) ------------------ */
+/* The page area snaps to 200x100 px steps so the window size a site measures is a shared bucket. */
+#iframes-container.letterbox:not(.split) > iframe {
+  flex: 0 0 auto;
+  width: var(--lb-w, 100%);
+  height: var(--lb-h, 100%);
+  max-width: 100%;
+  margin: auto;
+  align-self: center;
+}
