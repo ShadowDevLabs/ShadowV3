@@ -130,9 +130,14 @@ A short script at the end of `<body>` gives each wrapper the ciphered copy of th
 its parent really draws in: the first font in the parent's stack that is ciphered (for
 `"Inter", "Poppins"` that's Poppins, since Inter isn't loaded). Only text whose stack
 reaches a generic or icon font first (monospace, system-ui, Material Symbols), or that is
-italic, is put back as real text. `<script>`, `<style>`, `<title>`, `<textarea>`,
-`<select>`, `<code>`/`<pre>`, `<svg>`, comments, entities and attributes are left
-alone. Text that scripts set replaces the wrapper and shows normally.
+italic, is put back as real text. `<script>`, `<style>`, `<textarea>`, `<code>`/`<pre>`,
+`<svg>` content, comments and entities are left alone. `placeholder`, `aria-label`,
+`title` and `alt` are ciphered, in the HTML and where scripts set them, and so is
+`<option>` text (an option without a `value` gets its real text as one). Form controls
+inherit the page font so placeholders and options draw right, and a small inline script
+replaces native tooltips (drawn by the OS, which can't draw the cipher) with one in the
+page font. `<title>` is ciphered only on `/pages/*`, which are only shown inside Shadow's
+tabs; a top-level page's title is in the browser's tab strip, so it stays real (or cloaked).
 
 To cipher a new Google font: add it to `FONTS` in `fontcipher.mjs` and drop
 `<Name>-<weight>.ttf` into `src/server/fonts/` (the TTF that
@@ -186,8 +191,17 @@ restart doesn't log anyone out of proxied sites.
   load, people see gibberish as well.
 - Text in a font that isn't ciphered (system, monospace, icon fonts) or in italic is put
   back as real text by that script, so a scraper that runs JS sees it.
-- The font cipher doesn't cover attributes (`title`, `placeholder`, `aria-label`), the
-  `<title>`, or text that scripts add.
+- Tab titles, Shadow's own pages and proxied sites alike, are ciphered when drawn in the
+  tab strip, its tooltip and the back/forward and closed-tab menus. They are ciphered by
+  `cipherText()` (assets/js/cipher-text.js), which gets this domain's table in place of
+  `"__shadow_cipher__"`. So that one script does hold the table. Saved titles (history,
+  sessions, sync) stay real.
+- Not covered: a top-level page's `<title>`, and other text scripts build at runtime from
+  data (the history page and command palette lists, for example).
+- Screen readers read ciphered `aria-label`s as gibberish, like the rest of the text.
+- On Apple platforms (macOS popup, iOS picker wheel) a select's list is drawn in the
+  system font, unless it's `appearance: base-select`. There the inline script opens a
+  list (`role="listbox"`) in the page instead. Option groups show as one flat list.
 - Minifying isn't encryption: the code still runs in the browser, so anyone
   determined can read it.
 

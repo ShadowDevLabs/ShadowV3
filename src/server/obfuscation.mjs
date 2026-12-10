@@ -324,7 +324,11 @@ export function buildUiRewrite(sources, seed, reserved = new Set(), names = disc
 // the address being "shadow://<name>" in this seed's cipher: the address bar holds that, and the
 // font draws it as the real one.
 const PAGES_MARKER = '"__shadow_pages__"';
+// cipher-text.js gets this seed's font cipher table, for text only known at runtime.
+const CIPHER_MARKER = '"__shadow_cipher__"';
 const PAGE_FILE = /^\/pages\/([\w-]+)\.html$/;
+// Pages only ever shown inside Shadow's tabs, whose <title> the tab strip draws in the page font.
+const framedOnly = (path) => path.startsWith("/pages/");
 function seededPages(seed, paths, taken, cipher) {
   let dir;
   for (let n = 0; !dir || taken.has(dir); n++) dir = word(derive(seed, `pages${n}`), 5);
@@ -484,9 +488,9 @@ function referenceSite(seed, shell, reserved) {
   for (const [path, source] of sources) {
     if (path.endsWith(".json")) continue;
     const body = (path === "/sw.js" ? minifyAsset(path, render(path, swSource)) : render(path, source)) // the rest was minified once
-      .replace(marked, (m, run) => cipherRun(cipher, run)).replaceAll(PAGES_MARKER, () => pagesJson);
+      .replace(marked, (m, run) => cipherRun(cipher, run)).replaceAll(PAGES_MARKER, () => pagesJson).replaceAll(CIPHER_MARKER, () => JSON.stringify(table));
     if (path.endsWith(".html")) {
-      const html = withStudyText(cipher.render(body, fontUrl, linkedCss(path, source)));
+      const html = withStudyText(cipher.render(body, fontUrl, linkedCss(path, source), { title: framedOnly(path) }));
       add(path, html, "public, max-age=0, must-revalidate");
       const seeded = pages[PAGE_FILE.exec(path)?.[1]]?.[0];
       if (seeded) add(seeded, html, "public, max-age=0, must-revalidate");
@@ -589,7 +593,7 @@ function compileShell(shell) {
     const url = new URL(reference, new URL(path, "http://shadow.invalid"));
     if (!sources.has(url.pathname)) return original;
     return `${quote}${slot(`a${url.pathname}`)}${url.search}${url.hash}${quote}`;
-  }).replace(marked, (m, run) => slot(`c${run}`)).replaceAll(PAGES_MARKER, () => slot("!pg"));
+  }).replace(marked, (m, run) => slot(`c${run}`)).replaceAll(PAGES_MARKER, () => slot("!pg")).replaceAll(CIPHER_MARKER, () => slot("!cf"));
   // The page's own stylesheets, for the Google Fonts they @import (font cipher).
   const linkedCss = (path, html) => [...html.matchAll(/href=["']([^"']+\.css)["']/g)]
     .map((m) => sources.get(new URL(m[1], new URL(path, "http://shadow.invalid")).pathname) ?? "").join("\n");
@@ -734,6 +738,7 @@ function buildSite(seed, shell, reserved) {
         else if (rest === "ui") v = JSON.stringify(t.assets.map(assetPath));
         else if (rest === "vw") v = virtualWasm;
         else if (rest === "pg") v = JSON.stringify(pages);
+        else if (rest === "cf") v = JSON.stringify(table);
         else if (rest === "mf") v = JSON.stringify([basename("/controller/controller.inject.js"), virtualWasm, basename("/scramjet/scramjet.js")].filter(Boolean));
     }
     if (v === undefined) throw new Error(`[obfuscation] no value for template slot ${key}`);
@@ -761,7 +766,7 @@ function buildSite(seed, shell, reserved) {
   const page = (path, { parts, css, bytes }) => {
     if (path.endsWith(".html")) {
       const seeded = pages[PAGE_FILE.exec(path)?.[1]]?.[0];
-      add([[path, REVALIDATE], ...(seeded ? [[seeded, REVALIDATE]] : [])], Buffer.from(withStudyText(cipher.render(fill(parts, value), fontUrl, css))), REVALIDATE, path);
+      add([[path, REVALIDATE], ...(seeded ? [[seeded, REVALIDATE]] : [])], Buffer.from(withStudyText(cipher.render(fill(parts, value), fontUrl, css, { title: framedOnly(path) }))), REVALIDATE, path);
     }
     // The path changes whenever the file does; the original URL gets the same renamed copy, never a mismatched one.
     else add([[assetPath(path), LONG], [path, REVALIDATE]], fillBytes(bytes, value), LONG, path);

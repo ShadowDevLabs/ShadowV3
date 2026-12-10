@@ -194,6 +194,7 @@ test("fast site builds serve exactly what the reference builder does", () => {
       assert.deepEqual(fast.config, ref.config);
       assert.equal(fast.wispPath, ref.wispPath);
       assert.deepEqual([...fast.served.keys()].sort(), [...ref.served.keys()].sort(), "the same request paths");
+      assert.match(String(bytes(ref.served.get("/assets/js/cipher-text.js"))), /Object\(\{"0":"[Ⲁ-ⳣ]".*"a":"[Ⲁ-ⳣ]"/, "cipher-text.js gets the seed's table");
       const swPaths = new Set([...ref.served].filter(([, e]) => e.worker).map(([path]) => path));
       for (const [path, entry] of ref.served) {
         const mine = fast.served.get(path);

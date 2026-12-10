@@ -11,6 +11,7 @@ import { HistoryHelper } from "/assets/js/history_helper.js";
 import { SettingsManager } from "/assets/js/settings_manager.js";
 import { ExtensionUI } from "/assets/js/extension_ui.js";
 import { byId, headOf, qs, titleOf } from "/assets/js/native-dom.js";
+import { cipherText } from "/assets/js/cipher-text.js";
 import { showMenu, hideMenu, menuOpenFor, hidePopover, toast, svgIcon, faviconFor } from "/assets/js/ui.js";
 import { TabGroups } from "/assets/js/tabgroups.js";
 import { watchAudio, setTabMuted, forgetAudio, sameOriginFrames, ICON_SOUND, ICON_MUTED } from "/assets/js/tabaudio.js";
@@ -101,6 +102,11 @@ const DEFAULT_ICON = "/assets/imgs/icons/logo.png";
 // A site whose icon can't be loaded gets a plain globe, not Shadow's logo.
 const GLOBE_ICON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#9aa0a6" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 2.5 15.4 0 18M12 3c-2.5 2.6-2.5 15.4 0 18"/></svg>')}`;
 const googleFavicon = (host) => `/v1/api/favicon?host=${encodeURIComponent(host)}&sz=32`;
+// Tab-strip names of Shadow's pages (which have no <title>). The games library is titled Books, so a tab list doesn't say "Games".
+const PAGE_TITLES = {
+  home: "Home", new: "New Tab", login: "My Account", games: "Books", books: "Books", ai: "AI", credits: "Credits", downloads: "Downloads",
+  extensions: "Extensions", history: "History", privacy: "Privacy", roblox: "Roblox", settings: "Settings", store: "Store",
+};
 const MAX_CLOSED_TABS = 25;
 // Recently closed tabs survive a reload of the shell (but not the browser tab closing).
 const CLOSED_TABS_KEY = "shadow-closed-tabs";
@@ -981,7 +987,7 @@ class Tab {
     titleContainer.className = "tab-title";
     tab.tab.appendChild(titleContainer);
     // A tooltip is a plain attribute the font cipher can't hide, so it only exists while hovered.
-    tab.tab.addEventListener("mouseenter", () => (tab.tab.title = this.titleFor(tab)));
+    tab.tab.addEventListener("mouseenter", () => (tab.tab.title = cipherText(this.titleFor(tab))));
     tab.tab.addEventListener("mouseleave", () => tab.tab.removeAttribute("title"));
 
     // Speaker: shown while the tab is making sound (or muted); click to mute.
@@ -1685,7 +1691,7 @@ class Tab {
       0,
       indexes.slice(0, 15).map((n) => {
         const entry = tab.hist[n];
-        return { label: entry.title || entry.url, title: entry.url, image: menuIconFor(entry.url), onclick: () => this.goToHistory(tab, n) };
+        return { label: cipherText(entry.title || entry.url), title: entry.url, image: menuIconFor(entry.url), onclick: () => this.goToHistory(tab, n) };
       }),
       { anchor, align: "start" },
     );
@@ -1784,9 +1790,8 @@ class Tab {
   titleFor(tab) {
     if (tab.title) return tab.title;
     // Fixed names: the cloak rewrites these pages' <title>.
-    // The games library is titled Books, so a tab list doesn't say "Games".
     const start = (tab.pendingUrl ?? tab.url ?? "").match(/^shadow:\/\/(home|new|login|games|books)\/?$/)?.[1];
-    if (start) return { home: "Home", new: "New Tab", login: "My Account", games: "Books", books: "Books" }[start];
+    if (start) return PAGE_TITLES[start];
     let title = "";
     if (!tab.pendingUrl) {
       try {
@@ -1798,9 +1803,9 @@ class Tab {
     const url = tab.pendingUrl ?? tab.url ?? "";
     if (isInternal(url)) {
       const name = url.slice("shadow://".length) || "home";
-      return name.charAt(0).toUpperCase() + name.slice(1);
+      return PAGE_TITLES[name.replace(/\/$/, "")] ?? name.charAt(0).toUpperCase() + name.slice(1);
     }
-    return hostnameOf(url) || url || "New Tab";
+    return hostnameOf(url) || url || PAGE_TITLES.new;
   }
 
   iconFor(tab) {
@@ -1831,7 +1836,8 @@ class Tab {
   renderTab(tab) {
     const title = this.titleFor(tab);
     const titleEl = tab.tab.querySelector(".tab-title");
-    if (titleEl.textContent !== title) titleEl.textContent = title;
+    const shown = cipherText(title);
+    if (titleEl.textContent !== shown) titleEl.textContent = shown;
     // The Back/Forward list shows page titles; a page's title is only known once it has loaded.
     const entry = tab.hist[tab.histIndex];
     if (entry && !tab.loading && !tab.expecting && !tab.pendingUrl) entry.title = title;
@@ -2351,7 +2357,7 @@ class Tab {
       { separator: true },
       { header: true, label: "Recently closed" },
       ...(closed.length
-        ? closed.map((entry) => ({ label: entry.title || entry.url, title: entry.url, image: menuIconFor(entry.url), onclick: () => this.reopenClosedTab(entry) }))
+        ? closed.map((entry) => ({ label: cipherText(entry.title || entry.url), title: entry.url, image: menuIconFor(entry.url), onclick: () => this.reopenClosedTab(entry) }))
         : [{ label: "No tabs closed yet", disabled: true }]),
     ];
   }
