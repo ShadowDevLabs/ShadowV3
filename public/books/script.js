@@ -1,4 +1,5 @@
 import { SettingsManager } from "../assets/js/settings_manager.js";
+import { cipherText } from "../assets/js/cipher-text.js";
 import { cloudGames, gameEmbedUrl, gameSlug, pathKey } from "../assets/js/game-urls.js";
 import { accountFavorites, getAccount, mergeAccountFavorites, setAccountFavorite } from "../assets/js/shadow-account.js";
 
@@ -119,7 +120,7 @@ function buildCard(game) {
 
   const ph = document.createElement('div');
   ph.className = 'card-ph';
-  ph.textContent = (game.label || '??').slice(0, 2).toUpperCase();
+  ph.textContent = cipherText((game.label || '??').slice(0, 2).toUpperCase());
   a.appendChild(ph);
 
   if (game.imageUrl) {
@@ -173,14 +174,18 @@ function buildCard(game) {
   const overlay = document.createElement('div');
   overlay.className = 'card-overlay';
   overlay.innerHTML =
-    '<div class="card-play"><svg width="13" height="13" fill="currentColor" viewBox="0 0 24 24"><path d="M5 3l14 9-14 9V3z"/></svg></div>' +
-    `<div class="card-name">${game.label}</div>`;
+    '<div class="card-play"><svg width="13" height="13" fill="currentColor" viewBox="0 0 24 24"><path d="M5 3l14 9-14 9V3z"/></svg></div>';
+  // Names come from data (the cloud catalog too), so text, not markup; ciphered like the page's own text.
+  const name = document.createElement('div');
+  name.className = 'card-name';
+  name.textContent = cipherText(game.label);
+  overlay.appendChild(name);
 
   const cats = (game.categories || []).filter(c => c.toLowerCase() !== 'hot');
   if (cats.length) {
     const ct = document.createElement('div');
     ct.className = 'card-cats';
-    ct.textContent = cats.slice(0, 2).join(' · ');
+    ct.textContent = cipherText(cats.slice(0, 2).join(' · '));
     overlay.appendChild(ct);
   }
 
@@ -290,13 +295,12 @@ function buildFilters(games) {
     if (cat === 'favorites') {
       btn.innerHTML = `<span class="pill-heart">${HEART_FILLED}</span> Favorites`;
     } else {
-      btn.textContent = cat === 'all' ? 'All' : cat;
+      btn.textContent = cat === 'all' ? 'All' : cipherText(cat);
     }
-    btn.dataset.cat = cat;
     btn.addEventListener('click', () => {
       activeFilter = cat;
       container.querySelectorAll('.pill').forEach(p =>
-        p.classList.toggle('active', p.dataset.cat === cat));
+        p.classList.toggle('active', p === btn));
       applyFilters();
     });
     container.appendChild(btn);
