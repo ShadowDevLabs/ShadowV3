@@ -19,7 +19,9 @@ test("cloak updates the head and language while preserving the visible loader br
   assert.equal(resolveCloak("khan", "s"), CLOAK_PRESETS.khan);
   assert.equal(resolveCloak("random", "s"), resolveCloak("random", "s"), "random is fixed by the seed");
   assert.equal(resolveCloak("nope", "s"), resolveCloak("random", "s"), "unknown names count as random");
-  assert.equal(resolveCloak(undefined, "s"), resolveCloak("random", "s"), "random is the default");
+  assert.equal(resolveCloak(undefined, "s"), CLOAK_PRESETS.lesson, "the decoy's own title is the default");
+  assert.match(CLOAK_PRESETS.lesson.title, /Larkspur Learning/);
+  assert.match(CLOAK_PRESETS.lesson.favicon, /^data:image\/svg\+xml,/);
   for (let i = 0; i < 50; i++) assert.ok(resolveCloak("random", `seed${i}`), "random never picks off");
 });
 
@@ -254,14 +256,16 @@ test("shell pages answer with the decoy unless asked with X-Requested-With; asse
     middleware(req, res, () => reject(new Error(`not served: ${path}`)));
   });
   const decoy = await serve("/");
-  assert.match(decoy.body, /Fieldnotes/);
+  assert.match(decoy.body, /Larkspur/);
   assert.equal(decoy.headers["Cache-Control"], "no-cache");
   const real = await serve("/", { "X-Requested-With": "XMLHttpRequest" });
   assert.doesNotMatch(real.body, /__fnSwapped/);
   assert.match(real.body, /<script/);
-  assert.match(decoy.body, /<title>Fieldnotes Learning/, "the tab starts on the decoy's own title");
+  const titleOf = (html) => html.match(/<title>([^<]*)<\/title>/)?.[1];
+  assert.equal(titleOf(real.body), titleOf(decoy.body), "by default the real page keeps the decoy's title: the tab never changes");
+  assert.match(decoy.body, /<title>Larkspur Learning/, "the tab starts on the decoy's own title");
   assert.match(decoy.body, /<link rel="icon" href="data:/, "and its own icon, never Shadow's favicon.ico");
-  assert.match(real.body, /<div aria-hidden="true"[^>]*clip-path[^>]*>\s*<article>\s*<h2>Fieldnotes Learning/, "real pages carry hidden study text, not run through the font cipher");
+  assert.match(real.body, /<div aria-hidden="true"[^>]*clip-path[^>]*>\s*<article>\s*<h2>Larkspur Learning/, "real pages carry hidden study text, not run through the font cipher");
   assert.match(real.body, /Photosynthesis takes place in the chloroplasts/);
   const framed = await serve("/", { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin" });
   assert.doesNotMatch(framed.body, /__fnSwapped/, "Shadow tabs framing its own pages skip the decoy");
