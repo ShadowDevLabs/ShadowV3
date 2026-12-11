@@ -28,7 +28,7 @@
 import https from "node:https";
 import tls from "node:tls";
 import { createHash, createHmac } from "node:crypto";
-import { deflateRawSync } from "node:zlib";
+import { brotliDecompressSync, deflateRawSync, gunzipSync, inflateSync } from "node:zlib";
 import express from "express";
 import { clientKey, createLimiter } from "./ratelimit.js";
 import { createDemandLog, createQueue, summarize } from "./cloud-queue.mjs";
@@ -115,6 +115,10 @@ function lru(maxBytes) {
 const cacheable = (path) => /^\/assets\/[\w.-]+\.(?:js|css|woff2?|png|jpe?g|webp|svg|mp4)$/.test(path) || /^\/cg\/[\w.-]+\.(?:jpe?g|png|webp)$/.test(path);
 // One cache entry per encoding the browser can take, not per Accept-Encoding string.
 const encodingOf = (accept = "") => (/\bbr\b/.test(accept) ? "br" : /\bgzip\b/.test(accept) ? "gzip" : "identity");
+const decodeBody = (body, encoding = "") =>
+  encoding === "br" ? brotliDecompressSync(body) : encoding === "gzip" ? gunzipSync(body) : encoding === "deflate" ? inflateSync(body) : body;
+/** `html` with window.__ASTRA_PREFIX__ set to `base` (a seeded lowercase path, safe to inline) first in <head>. */
+export const withAstraPrefix = (html, base) => html.replace(/<head\b[^>]*>/i, (m) => `${m}<script>window.__ASTRA_PREFIX__=${JSON.stringify(base)}</script>`);
 
 export function createAstra({
   key = process.env.ASTRA_SECRET_KEY || process.env.SHADOW_ASTRA_KEY,
@@ -206,7 +210,7 @@ export function createAstra({
   async function warmup() {
     try {
       const base = pathFor("");
-      const page = await request("GET", "/embed/sdk/as4452", { "accept-encoding": "identity", ...forwarded({ headers: { host: "localhost" } }, base) });
+      const page = await request("GET", "/embed/astra/as4452", { "accept-encoding": "identity", ...forwarded({ headers: { host: "localhost" } }, base) });
       const html = (await collect(page)).toString();
       const urls = new Set([...html.matchAll(/["'](?:\/[a-z0-9]+)?(\/assets\/[\w.-]+\.(?:js|css))["']/g)].map((m) => m[1]));
       const main = [...urls].find((u) => /\/index-[\w-]+\.js$/.test(u));
@@ -270,6 +274,15 @@ export function createAstra({
     const setCookie = upRes.headers["set-cookie"];
     if (setCookie?.length) res.set("set-cookie", setCookie.map((c) => scopeCookie(c, base)).filter(Boolean));
     // Passed on compressed exactly as Astra sent it; compression() leaves an encoded response alone.
+    // Astra's pages prefix their tags but not the lazy-loaded chunks and some API calls, which read
+    // window.__ASTRA_PREFIX__ and fall back to the site root (404 here). Set it before their scripts run.
+    if (req.method === "GET" && upRes.statusCode === 200 && /^text\/html/i.test(upRes.headers["content-type"] ?? "")) {
+      const html = decodeBody(await collect(upRes), upRes.headers["content-encoding"]).toString("utf8");
+      res.removeHeader("content-encoding");
+      res.removeHeader("content-length");
+      res.removeHeader("etag");
+      return res.end(withAstraPrefix(html, base)); // compression() packs it again
+    }
     if (upRes.headers["content-length"] && !upRes.headers["content-encoding"]) res.set("content-length", upRes.headers["content-length"]);
     if (req.method === "HEAD") { upRes.resume(); return res.end(); }
     if (useCache && upRes.statusCode === 200) {
@@ -320,7 +333,8 @@ export function createAstra({
       return res.status(status).json({ error: status === 429 ? "The game servers are busy; try again soon." : status === 404 ? "That game isn't available." : "Couldn't start the game." });
     }
     logStart(true, 200);
-    res.json({ u: `${base}/embed/sdk/${d.lesson.id}?st=${encodeURIComponent(d.enrollmentToken)}`, n: typeof d.lesson.title === "string" ? d.lesson.title : undefined });
+    // Astra retired /embed/sdk/ (it now redirects to their SDK page); the player is /embed/<partner>/<game>.
+    res.json({ u: `${base}/embed/astra/${d.lesson.id}?st=${encodeURIComponent(d.enrollmentToken)}`, n: typeof d.lesson.title === "string" ? d.lesson.title : undefined });
   }
 
   // ---- The line
