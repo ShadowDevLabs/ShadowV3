@@ -111,6 +111,14 @@ function ttlCache(ttl, max) {
 function fetchWithTimeout(url, options = {}, ms = 5000) {
   return fetch(url, { ...options, signal: AbortSignal.timeout(ms) });
 }
+// ads.txt for ad crawlers: the exact bytes of public/ads.txt, read on each request (an edit goes live
+// without a restart). Before basic auth, which crawlers can't pass, and the obfuscation layer.
+const adsTxtPath = join(publicPath, "ads.txt");
+app.get("/ads.txt", (_req, res, next) => {
+  res.set("Cache-Control", "public, max-age=3600").type("text/plain; charset=utf-8");
+  res.sendFile(adsTxtPath, (err) => err && next());
+});
+
 // Caddy's on_demand TLS `ask`: certificates only for SHADOW_DOMAINS. Before basic auth, which Caddy doesn't send.
 // Only registered when domains are listed.
 if (process.env.SHADOW_DOMAINS) {
