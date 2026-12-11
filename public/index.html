@@ -410,6 +410,20 @@ is “mapped the trail before lunch.”</pre>
     // partner's terms): gaining "No ads" offers a reload instead.
     (() => {
       let loaded = false, member = false, offered = false;
+      // RevIQ (in <head>) loads for everyone; ad-free members get it switched off through its own
+      // API (docs.rev.iq/js/setAdsEnabled), queued so it runs whenever the script is ready.
+      // Unlike the other networks this applies live, no reload needed. The last answer is kept so a
+      // returning ad-free member is switched off before the check comes back, with no flash of ads.
+      const REVIQ_KEY = "reviq-ads-off";
+      let reviqOff = null;
+      function setReviq(off) {
+        if (off === reviqOff) return;
+        reviqOff = off;
+        try { off ? localStorage.setItem(REVIQ_KEY, "1") : localStorage.removeItem(REVIQ_KEY); } catch {}
+        globalThis.reviq = globalThis.reviq || [];
+        globalThis.reviq.push((r) => r.setAdsEnabled(!off));
+      }
+      try { if (localStorage.getItem(REVIQ_KEY)) setReviq(true); } catch {}
       function loadAds() {
       loaded = true;
       const network = document.createElement("script");
@@ -431,6 +445,7 @@ is “mapped the trail before lunch.”</pre>
           const r = await fetch("/v1/api/account/ads", { cache: "no-store" });
           const { showAds, member: signedIn } = await r.json();
           member = !!signedIn;
+          setReviq(!showAds);
           if (showAds && !loaded) loadAds();
           else if (!showAds && loaded && !offered) {
             offered = true;
