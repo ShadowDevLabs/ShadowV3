@@ -140,6 +140,11 @@ app.get("/v1/api/invidious/health", invidious.enabled ? invidiousHealth(invidiou
 const astra = createAstra({
   pathFor: (host) => obfuscation?.cloudPath(host, ASTRA_ROUTES) ?? "/astra",
   ipOf: (req) => req.ip ?? upgradeIp(req),
+  // The "cloudPriority" perk (Discord roles, set in the admin panel) and admins skip the line.
+  priority: async (req) =>
+    !!accountService && ((await accountService.allowed(req, "cloudPriority")) || (await accountService.isAdmin(req))),
+  isAdmin: (req) => accountService?.isAdmin(req) ?? false,
+  worker: cluster.worker?.id ?? 0,
 });
 if (astra.enabled) {
   app.use(astra.middleware);
