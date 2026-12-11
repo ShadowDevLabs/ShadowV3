@@ -15,6 +15,9 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #000; colo
 #status { color: #b8bacb; text-align: center; max-width: 80%; }
 #again { padding: 8px 18px; border: 1px solid #3b2a55; border-radius: 8px; background: #1a1226; color: #e8e9ef; font: inherit; cursor: pointer; }
 #again:hover { background: #24183a; }
+#place { font-size: 34px; font-weight: 600; color: #e8e9ef; line-height: 1; font-variant-numeric: tabular-nums; }
+#perk { color: #8a8ca0; font-size: 12.5px; text-align: center; max-width: 80%; }
+#perk a { color: #c4a5f5; }
 [hidden] { display: none !important; }
 @keyframes spin { to { transform: rotate(360deg); } }
 </style>
@@ -22,7 +25,7 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #000; colo
 <body>
 <!-- No allow-popups: the player's page can't open pop-up or pop-under windows. -->
 <iframe id="player" hidden allowfullscreen allow="fullscreen; gamepad; autoplay; clipboard-write; keyboard-map" sandbox="allow-scripts allow-same-origin allow-forms allow-pointer-lock"></iframe>
-<div id="cover"><div id="ring"></div><div id="status"></div><button id="again" type="button" hidden></button></div>
+<div id="cover"><div id="ring"></div><div id="place" hidden></div><div id="status"></div><button id="again" type="button" hidden></button><div id="perk" hidden>Supporters skip the line. <a class="shadow-account-entry" href="/v1/api/account/start" target="_blank" hidden>Sign in or link Discord</a></div></div>
 <script>
 // A cloud game (src/server/astra.mjs). The server starts a session with its key and answers with the
 // player's URL on this domain; the player then streams over WebRTC straight from the game machine.
@@ -32,12 +35,18 @@ const cover = document.getElementById('cover');
 const statusEl = document.getElementById('status');
 const again = document.getElementById('again');
 const ring = document.getElementById('ring');
+const placeEl = document.getElementById('place');
+const perk = document.getElementById('perk');
 // The player keeps its session here (sessionStorage is shared by the whole tab on this origin).
 const SESSION_KEY = 'cg-stream-session';
 let base = '';
 let live = false;
+let ticket = '';   // our place in line (src/server/cloud-queue.mjs), until the game starts
+let run = 0;       // bumped on every start, so an old wait loop stops
 
 function show(text, button) {
+  placeEl.hidden = true;
+  perk.hidden = true;
   statusEl.textContent = text;
   ring.hidden = !!button;
   again.hidden = !button;
@@ -63,17 +72,62 @@ function stopSession(leaving) {
   fetch(base + '/api/cg/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
 }
 
-async function start() {
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const post = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store' });
+const minutes = (s) => (s < 60 ? 'under a minute' : s < 120 ? 'about a minute' : `about ${Math.round(s / 60)} minutes`);
+
+function showPlace(ahead, wait) {
+  show(ahead ? `${ahead === 1 ? 'person' : 'people'} ahead of you · ${minutes(wait)}` : "You're next…");
+  placeEl.textContent = ahead ? '#' + (ahead + 1) : '';
+  placeEl.hidden = !ahead;
+  perk.hidden = !ahead;
+}
+
+// Joins the line and waits at it. True once at the front, false if this run was replaced or failed.
+async function line(id, again) {
+  let res;
+  try { res = await post('/v1/api/play/queue', { g: game, again: again || undefined }); }
+  catch { show("Couldn't connect. Check your connection.", 'Try again'); return false; }
+  let data = await res.json().catch(() => ({}));
+  if (!res.ok || typeof data.t !== 'string') { show(data.error || "Couldn't start the game.", 'Try again'); return false; }
+  ticket = data.t;
+  if (data.prio) show('Priority access: skipping the line…');
+  let misses = 0;
+  while (!data.ready) {
+    if (id !== run) return false;
+    showPlace(data.ahead, data.wait);
+    await sleep(2000);
+    if (id !== run) return false;
+    try {
+      res = await fetch('/v1/api/play/queue?t=' + encodeURIComponent(ticket), { cache: 'no-store' });
+      if (res.status === 410) return line(id, true);
+      if (res.ok) { data = await res.json(); misses = 0; }
+      else if (++misses > 5) { show("Couldn't keep your place in line.", 'Try again'); return false; }
+    } catch {
+      if (++misses > 5) { show("Couldn't connect. Check your connection.", 'Try again'); return false; }
+    }
+  }
+  return id === run;
+}
+
+async function start(again) {
+  const id = ++run;
   clearFrame();
-  show('Starting…');
+  show('Getting in line…');
   if (!/^as\d{4}$/.test(game)) return show("That game isn't available.");
+  if (!(await line(id, again === true))) return;
+  show('Starting…');
+  const t = ticket;
+  ticket = ''; // at the front: leaving now isn't giving up in line
   let res;
   try {
-    res = await fetch('/v1/api/play', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ g: game }), cache: 'no-store' });
+    res = await post('/v1/api/play', { g: game, t });
   } catch {
     return show("Couldn't connect. Check your connection.", 'Try again');
   }
   const data = await res.json().catch(() => ({}));
+  if (id !== run) return;
+  if (res.status === 409 && data.requeue) return start(true);
   if (!res.ok || typeof data.u !== 'string' || !data.u.startsWith('/')) return show(data.error || "Couldn't start the game.", 'Try again');
   base = data.u.slice(0, data.u.indexOf('/embed/'));
   live = true;
@@ -100,9 +154,15 @@ addEventListener('message', (e) => {
   }
 });
 
-again.addEventListener('click', start);
-addEventListener('pagehide', () => stopSession(true));
+again.addEventListener('click', () => start(true));
+addEventListener('pagehide', () => {
+  // Still in line: tell the server someone gave up waiting (that's what the demand numbers need).
+  if (ticket) navigator.sendBeacon('/v1/api/play/queue/leave', new Blob([JSON.stringify({ t: ticket })], { type: 'text/plain' }));
+  ticket = '';
+  stopSession(true);
+});
 start();
 </script>
+<script type="module" src="/v1/api/account/entry.js"></script>
 </body>
 </html>
