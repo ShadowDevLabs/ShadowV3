@@ -7,7 +7,11 @@
 // needs rewriting. Only signaling and the API pass through Shadow: the game itself is WebRTC between
 // the player and Astra's machine (STUN, or Astra's own per-session TURN).
 //
-//   POST /v1/api/play        { g: "as4452" } -> { u }   the player URL, with a one-session token
+//   POST /v1/api/play/queue  { g } -> { t, ahead, wait, ready }   a place in line (src/server/cloud-queue.mjs)
+//   GET  /v1/api/play/queue?t=…  -> { ahead, wait, ready }     where that place is now
+//   POST /v1/api/play/queue/leave { t }                        gave up waiting (logged)
+//   POST /v1/api/play        { g, t } -> { u }   the player URL, with a one-session token (t at the front)
+//   GET  /v1/api/play/demand?days=7   admins only: the demand summary
 //   GET  /v1/api/play/list   the catalog, raw deflate (like /books/data), logos under this domain's path
 //   <path>/...               Astra, reverse-proxied: HTTP over a keep-alive pool, WebSocket as a raw pipe
 //
@@ -27,6 +31,7 @@ import { createHash, createHmac } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
 import express from "express";
 import { clientKey, createLimiter } from "./ratelimit.js";
+import { createDemandLog, createQueue, summarize } from "./cloud-queue.mjs";
 
 /** First path segments Astra's client treats as its own routes: never usable as the prefix. */
 export const ASTRA_ROUTES = new Set(["", "browser", "chrome", "dashboard", "disclaimer", "dmca", "embed", "games", "lite", "login", "privacy", "sdk", "start", "terms", "troubleshoot", "q8fz2r7lp3v9"]);
@@ -119,14 +124,25 @@ export function createAstra({
   cacheMb = Number(process.env.SHADOW_ASTRA_CACHE_MB) || 128,
   ipOf = (req) => req.ip,
   warm = true,
+  /** Skips the line (the "cloudPriority" perk). */
+  priority = async () => false,
+  isAdmin = async () => false,
+  queue: queueOptions = {},
+  worker = 0,
+  demand,
 } = {}) {
   const enabled = !!key && process.env.SHADOW_ASTRA !== "off";
+  demand ??= enabled ? createDemandLog({ worker }) : { log() {}, read: async () => [] };
   const up = new URL(upstream);
   const agent = new https.Agent({ keepAlive: true, maxSockets: 256, maxFreeSockets: 64, scheduling: "lifo", servername: up.hostname });
   const cache = lru(cacheMb * 1024 * 1024);
   const starts = createLimiter(perMinute);
   // An opaque, stable id per client for Astra's own per-player limits; not reversible without the key.
   const studentRef = (req) => createHmac("sha256", String(key)).update(clientKey(ipOf(req))).digest("hex").slice(0, 24);
+  // The same id, shorter, for the line and the demand log: counts clients without naming them.
+  const clientRef = (req) => studentRef(req).slice(0, 16);
+  const queue = createQueue({ secret: String(key), ...queueOptions });
+  const isPriority = (req) => Promise.resolve(priority(req)).catch(() => false);
   const forwarded = (req, base) => ({
     "x-forwarded-host": req.headers.host ?? "",
     "x-forwarded-proto": req.protocol ?? "https",
@@ -223,6 +239,7 @@ export function createAstra({
     const path = req.originalUrl.slice(base.length) || "/";
     const pathname = path.split("?")[0];
     const encoding = encodingOf(req.headers["accept-encoding"]);
+    if (req.method === "POST" && pathname === "/api/cg/stop") demand.log("stop", { c: clientRef(req) });
     const useCache = (req.method === "GET" || req.method === "HEAD") && cacheable(pathname) && !path.includes("?");
     if (useCache) {
       const hit = cache.get(encoding + " " + pathname);
@@ -272,7 +289,12 @@ export function createAstra({
     const g = typeof req.body?.g === "string" ? req.body.g.toLowerCase() : "";
     if (!EMBED_ID.test(g)) return res.status(400).json({ error: "Unknown game." });
     if (catalog.games && !catalog.games.some((x) => x.id === g)) return res.status(404).json({ error: "That game isn't available." });
+    const c = clientRef(req);
+    const prio = await isPriority(req);
+    const place = queue.redeem(req.body?.t, g, c);
+    if (!prio && queue.enabled && !place) return res.status(409).json({ error: "Your place in line expired.", requeue: true });
     if (!starts.take(clientKey(ipOf(req)))) return res.status(429).json({ error: "Too many games started; try again in a minute." });
+    const logStart = (ok, status) => demand.log("start", { c, g, ok, status, prio, waited: place ? Date.now() - place.at : undefined });
     let r;
     try {
       r = await json("POST", "/api/v1/assignments", {
@@ -281,19 +303,63 @@ export function createAstra({
         ...forwarded(req, base),
       }, JSON.stringify({ lesson: g, studentRef: studentRef(req) }));
     } catch {
+      logStart(false, 0);
       return res.status(502).json({ error: "Couldn't reach the game server." });
     }
     const d = r.data;
     if (r.status !== 200 || !d?.ok || typeof d.enrollmentToken !== "string" || !EMBED_ID.test(d.lesson?.id ?? "")) {
       if (r.status === 401 || r.status === 403) console.warn("[astra] key rejected:", r.status, d?.error ?? "");
       const status = r.status === 429 ? 429 : r.status === 404 ? 404 : 502;
+      logStart(false, r.status);
       return res.status(status).json({ error: status === 429 ? "The game servers are busy; try again soon." : status === 404 ? "That game isn't available." : "Couldn't start the game." });
     }
+    logStart(true, 200);
     res.json({ u: `${base}/embed/sdk/${d.lesson.id}?st=${encodeURIComponent(d.enrollmentToken)}`, n: typeof d.lesson.title === "string" ? d.lesson.title : undefined });
   }
 
+  // ---- The line
+  const sameOrigin = (req) => !req.get("sec-fetch-site") || req.get("sec-fetch-site") === "same-origin";
+  const place = (s) => ({ ahead: s.ahead, wait: Math.ceil(s.left / 1000), ready: s.ready });
+  async function join(req, res) {
+    res.set("Cache-Control", "private, no-store");
+    if (!sameOrigin(req)) return res.sendStatus(403);
+    const g = typeof req.body?.g === "string" ? req.body.g.toLowerCase() : "";
+    if (!EMBED_ID.test(g)) return res.status(400).json({ error: "Unknown game." });
+    if (catalog.games && !catalog.games.some((x) => x.id === g)) return res.status(404).json({ error: "That game isn't available." });
+    const c = clientRef(req);
+    const prio = await isPriority(req);
+    const j = queue.join(g, c, prio);
+    demand.log("join", { c, g, prio, ahead: j.n, crowd: j.crowd, again: req.body?.again === true || undefined });
+    res.json({ t: j.t, ...place(j), prio: prio || undefined });
+  }
+  function status(req, res) {
+    res.set("Cache-Control", "private, no-store");
+    if (!sameOrigin(req)) return res.sendStatus(403);
+    const s = queue.status(req.query.t, clientRef(req));
+    if (!s) return res.status(410).json({ error: "Your place in line expired.", requeue: true });
+    res.json(place(s));
+  }
+  // Sent as a beacon when the page closes before the game starts.
+  function leave(req, res) {
+    let body = req.body;
+    if (typeof body === "string") try { body = JSON.parse(body); } catch { body = null; }
+    const c = clientRef(req);
+    const s = queue.status(body?.t, c);
+    if (s && !body?.started) demand.log("leave", { c, g: s.g, ahead: s.ahead, waited: Date.now() - s.at });
+    res.sendStatus(204);
+  }
+
   const router = express.Router();
-  router.post("/", express.json({ limit: "1kb" }), (req, res) => start(req, res, pathFor(req.hostname)));
+  router.post("/", express.json({ limit: "2kb" }), (req, res) => start(req, res, pathFor(req.hostname)));
+  router.post("/queue", express.json({ limit: "1kb" }), join);
+  router.get("/queue", status);
+  router.post("/queue/leave", express.text({ type: "*/*", limit: "2kb" }), leave);
+  router.get("/demand", async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    if (!sameOrigin(req) || !(await Promise.resolve(isAdmin(req)).catch(() => false))) return res.sendStatus(404);
+    const days = Math.min(Math.max(Math.floor(Number(req.query.days)) || 7, 1), 90);
+    res.json(summarize(await demand.read(days + 1)));
+  });
   router.get("/list", async (req, res) => {
     const base = pathFor(req.hostname);
     const packed = await listFor(base);
@@ -320,6 +386,8 @@ export function createAstra({
     const base = pathFor(host);
     if (!req.url.startsWith(base + "/")) return false;
     const ip = clientKey(ipOf(req));
+    const c = clientRef(req);
+    const from = Date.now();
     const open = wsOpen.get(ip) ?? 0;
     if (open >= WS_PER_IP) { socket.destroy(); return true; }
     wsOpen.set(ip, open + 1);
@@ -327,6 +395,8 @@ export function createAstra({
     const done = () => {
       if (closed) return;
       closed = true;
+      // A signaling socket's life is close enough to a play session's for the demand numbers.
+      if (Date.now() - from > 5000) demand.log("session", { c, from });
       const left = (wsOpen.get(ip) ?? 1) - 1;
       if (left > 0) wsOpen.set(ip, left);
       else wsOpen.delete(ip);
@@ -383,5 +453,5 @@ export function createAstra({
     refresh();
     warmup();
   }
-  return { enabled, router, middleware, upgrade, begin, _cache: cache };
+  return { enabled, router, middleware, upgrade, begin, queue, demand, _cache: cache };
 }
