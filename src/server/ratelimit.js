@@ -33,6 +33,11 @@ export function createLimiter(limit, windowMs = 60_000) {
       hits.set(key, [now, 1]);
       return true;
     },
+    /** Hands back one `take`, e.g. for an attempt that failed on our side. */
+    give(key) {
+      const entry = hits.get(key);
+      if (entry && entry[1] > 0) entry[1]--;
+    },
   };
 }
 

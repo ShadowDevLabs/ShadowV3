@@ -293,7 +293,8 @@ export function createAstra({
     const prio = await isPriority(req);
     const place = queue.redeem(req.body?.t, g, c);
     if (!prio && queue.enabled && !place) return res.status(409).json({ error: "Your place in line expired.", requeue: true });
-    if (!starts.take(clientKey(ipOf(req)))) return res.status(429).json({ error: "Too many games started; try again in a minute." });
+    const who = clientKey(ipOf(req));
+    if (!starts.take(who)) return res.status(429).json({ error: "Too many games started; try again in a minute." });
     const logStart = (ok, status) => demand.log("start", { c, g, ok, status, prio, waited: place ? Date.now() - place.at : undefined });
     let r;
     try {
@@ -302,13 +303,18 @@ export function createAstra({
         "content-type": "application/json",
         ...forwarded(req, base),
       }, JSON.stringify({ lesson: g, studentRef: studentRef(req) }));
-    } catch {
+    } catch (e) {
+      // Didn't start: doesn't count against the per-minute limit.
+      starts.give(who);
+      console.warn("[astra] start: couldn't reach Astra:", e.message);
       logStart(false, 0);
       return res.status(502).json({ error: "Couldn't reach the game server." });
     }
     const d = r.data;
     if (r.status !== 200 || !d?.ok || typeof d.enrollmentToken !== "string" || !EMBED_ID.test(d.lesson?.id ?? "")) {
-      if (r.status === 401 || r.status === 403) console.warn("[astra] key rejected:", r.status, d?.error ?? "");
+      starts.give(who);
+      // Astra's own answer, so a failed start says why in the server log.
+      console.warn(`[astra] start ${g} failed: ${r.status}${r.status === 401 || r.status === 403 ? " (key rejected)" : ""}`, JSON.stringify(d ?? null).slice(0, 300), "host:", req.headers.host);
       const status = r.status === 429 ? 429 : r.status === 404 ? 404 : 502;
       logStart(false, r.status);
       return res.status(status).json({ error: status === 429 ? "The game servers are busy; try again soon." : status === 404 ? "That game isn't available." : "Couldn't start the game." });
