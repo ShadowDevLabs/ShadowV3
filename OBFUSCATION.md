@@ -25,7 +25,7 @@ Set these before starting Node, and restart after changing them.
 |---|---|---|
 | `SHADOW_OBFUSCATE` | on | `off` turns everything off and serves files as they are on disk |
 | `SHADOW_UI_SEED` | random on each start | Drives the names, asset paths, prefix, codec key and `random` cloak. Set it to keep them the same across restarts. **Mirrors behind one load balancer must share it**, or a page from one server gets CSS from another |
-| `SHADOW_CLOAK` | `random` | A preset name from `CLOAK_PRESETS`, `random` (chosen by the seed, so each `SHADOW_DOMAINS` domain gets its own) or `off`. An unknown name counts as `random` |
+| `SHADOW_CLOAK` | `lesson` | A preset name from `CLOAK_PRESETS` (`lesson` is the decoy page's own title and icon, so the tab never changes at the swap), `random` (chosen by the seed, so each `SHADOW_DOMAINS` domain gets its own) or `off`. An unknown name counts as `random` |
 | `SHADOW_DOMAINS` | none | Comma-separated domains (`a.com,b.org`). Each one gets its own site: its own names, asset paths, cloak, font cipher, prefix and codec, built from `SHADOW_UI_SEED` and the domain on its first request (about 0.2 s, once per worker). Its subdomains share that site, so made-up subdomains can't make the server build more. Any other `Host` gets the default site. It's also the list Caddy may get certificates for (below) |
 | `SHADOW_SITE_CACHE` | 300 | How many domains' sites each process keeps in memory (about 3 MB each, stored gzipped), most recently used first. Others are rebuilt when visited again |
 | `SHADOW_WORKERS` | 1 | Processes `npm start` runs (`start.js`), sharing one port. Each keeps its own site cache |

@@ -30,8 +30,13 @@ const withStudyText = (html) => {
 };
 
 // Placeholders: replace with the sites you want the shell to pass as.
+// The decoy's own title, description and icon, read from decoy.html so the two can't drift apart.
+const decoyHead = (re) => DECOY.toString().match(re)?.[1].replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 export const CLOAK_PRESETS = {
   off: null,
+  // The default: the tab keeps the decoy's title and icon after the swap, so it never changes.
+  lesson: { title: decoyHead(/<title>([^<]*)<\/title>/), description: decoyHead(/<meta name="description" content="([^"]*)"/),
+    siteName: decoyHead(/<meta property="og:site_name" content="([^"]*)"/), url: "", favicon: decoyHead(/<link rel="icon" href="([^"]*)"/), lang: "en" },
   ixl: { title: "IXL | Math, Language Arts, Science, Social Studies, and Spanish",
     description: "IXL is the world's most popular subscription-based learning site for K-12.",
     siteName: "IXL Learning", url: "https://www.ixl.com", favicon: "https://www.ixl.com/favicon.ico", lang: "en" },
@@ -56,9 +61,9 @@ const word = (bytes, length) => {
 };
 const derive = (seed, label) => crypto.createHmac("sha256", seed).update(label).digest();
 
-/** SHADOW_CLOAK: a preset name, "random" (default, seeded) or "off". Unknown names count as random. */
+/** SHADOW_CLOAK: a preset name ("lesson", the decoy's own title, is the default), "random" (seeded) or "off". Unknown names count as random. */
 export function resolveCloak(choice, seed) {
-  choice = (choice ?? "random").toLowerCase();
+  choice = (choice ?? "lesson").toLowerCase();
   if (choice === "off") return null;
   if (Object.hasOwn(CLOAK_PRESETS, choice)) return CLOAK_PRESETS[choice];
   const names = Object.keys(CLOAK_PRESETS).filter((name) => CLOAK_PRESETS[name]);
