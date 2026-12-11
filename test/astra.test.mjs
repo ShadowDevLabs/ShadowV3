@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ASTRA_ROUTES, catalogFrom, mapLocation, scopeCookie, upstreamCookies } from "../src/server/astra.mjs";
+import { ASTRA_ROUTES, catalogFrom, mapLocation, scopeCookie, upstreamCookies, withAstraPrefix } from "../src/server/astra.mjs";
 
 test("Astra's cookies are renamed and scoped to the base path, host-only", () => {
   assert.equal(
@@ -45,4 +45,9 @@ test("catalog keeps every provider, drops bad entries, keeps logos as local path
 
 test("the seeded path never lands on one of Astra's own route names", () => {
   for (const name of ["embed", "sdk", "games", "chrome"]) assert.ok(ASTRA_ROUTES.has(name));
+});
+
+test("Astra's pages get window.__ASTRA_PREFIX__ before their scripts, so lazy chunks load under the path", () => {
+  const html = withAstraPrefix('<!doctype html><html><head lang="en"><script type="module" src="/kfqzpa/assets/index.js"></script></head></html>', "/kfqzpa");
+  assert.match(html, /^<!doctype html><html><head lang="en"><script>window\.__ASTRA_PREFIX__="\/kfqzpa"<\/script><script type="module"/);
 });
