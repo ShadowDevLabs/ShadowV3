@@ -257,12 +257,14 @@ test("shell pages answer with the decoy unless asked with X-Requested-With; asse
   assert.match(decoy.body, /Fieldnotes/);
   assert.equal(decoy.headers["Cache-Control"], "no-cache");
   const real = await serve("/", { "X-Requested-With": "XMLHttpRequest" });
-  assert.doesNotMatch(real.body, /<title>Fieldnotes/);
+  assert.doesNotMatch(real.body, /__fnSwapped/);
   assert.match(real.body, /<script/);
+  assert.match(decoy.body, /<title>Fieldnotes Learning/, "the tab starts on the decoy's own title");
+  assert.match(decoy.body, /<link rel="icon" href="data:/, "and its own icon, never Shadow's favicon.ico");
   assert.match(real.body, /<div aria-hidden="true"[^>]*clip-path[^>]*>\s*<article>\s*<h2>Fieldnotes Learning/, "real pages carry hidden study text, not run through the font cipher");
   assert.match(real.body, /Photosynthesis takes place in the chloroplasts/);
   const framed = await serve("/", { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin" });
-  assert.doesNotMatch(framed.body, /<title>Fieldnotes/, "Shadow tabs framing its own pages skip the decoy");
-  assert.match((await serve("/", { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "cross-site" })).body, /<title>Fieldnotes/, "another site framing a page still gets the decoy");
-  assert.doesNotMatch((await serve("/sw.js")).body, /<title>Fieldnotes/, "non-HTML files are never swapped");
+  assert.doesNotMatch(framed.body, /__fnSwapped/, "Shadow tabs framing its own pages skip the decoy");
+  assert.match((await serve("/", { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "cross-site" })).body, /__fnSwapped/, "another site framing a page still gets the decoy");
+  assert.doesNotMatch((await serve("/sw.js")).body, /__fnSwapped/, "non-HTML files are never swapped");
 });
