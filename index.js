@@ -16,7 +16,7 @@ import { users, port, brokenSites } from "./config.js";
 import { build, isBuilt } from "./scripts/build.mjs";
 import { runtimeFiles } from "./src/server/runtime-files.mjs";
 import { domainMatcher, installObfuscation } from "./src/server/obfuscation.mjs";
-import { createPagePass } from "./src/server/page-pass.mjs";
+import { ops, opsInfo } from "./src/server/ops.mjs";
 import { syncRouter } from "./src/server/sync.js";
 import { clientKey, rateLimit } from "./src/server/ratelimit.js";
 import { loadSignupGuard } from "./src/server/accounts/signup-guard.mjs";
@@ -190,9 +190,11 @@ if (process.env.SHADOW_WEBCLIENT_DIR) {
 //   /eruda/       devtools console
 //   /dist/        our bundles (scripts/build.mjs)
 // With obfuscation on these are served from seeded paths and never mounted here.
-// Proof of work (+ optional invisible CAPTCHA) before the decoy hands over the real page. Only with
-// obfuscation on, since that's what serves the decoy. SHADOW_PAGE_PASS=off turns it off.
-const pagePass = process.env.SHADOW_OBFUSCATE === "off" ? null : createPagePass();
+// The decoy and its page pass (proof of work + optional invisible CAPTCHA) come from shadow-ops
+// (src/server/ops.mjs). Only with obfuscation on, since that's what serves the decoy.
+if (ops) console.log(`[shadow-ops] decoy and page pass from shadow-ops ${opsInfo.commit}, installed ${opsInfo.installedAt}`);
+else console.warn("[shadow-ops] not installed: pages are served without the decoy or page pass. Run npm run ops with shadow-ops next to this checkout.");
+const pagePass = ops && process.env.SHADOW_OBFUSCATE !== "off" ? await ops.createPagePass() : null;
 pagePass?.routes(app);
 const obfuscation = installObfuscation(app, { publicPath, runtime, pass: pagePass });
 astra.begin();

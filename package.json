@@ -14,9 +14,10 @@
     "build": "node scripts/build.mjs",
     "update-scramjet": "node scripts/update-scramjet.mjs",
     "test": "node --test",
-    "postinstall": "node scripts/build.mjs",
+    "postinstall": "node scripts/ops-install.mjs && node scripts/build.mjs",
     "pretty": "prettier --write \"./**/*.{js,jsx,mjs,cjs,ts,tsx,json,html,css}\"",
-    "singlefile": "node scripts/singlefile.mjs"
+    "singlefile": "node scripts/singlefile.mjs",
+    "ops": "node scripts/ops-install.mjs"
   },
   "keywords": [
     "proxy"

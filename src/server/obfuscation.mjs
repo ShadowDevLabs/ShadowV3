@@ -16,20 +16,18 @@ import { transformSync } from "esbuild";
 import { cipherTable, createFontCipher } from "./fontcipher.mjs";
 import { patchRuntime } from "./runtime-patches.mjs";
 import { markHtmlScripts, markUiStrings, marked } from "./uistrings.mjs";
+import { ops } from "./ops.mjs";
 
-// Shell pages answer with this study-guide page unless asked with X-Requested-With (its own script and
-// the service worker ask). Scrapers that skip JS read the decoy; browsers swap to the real page.
-// pass-client.js goes into the decoy's loader script, not a script of its own: dom-cover.js strips the
-// decoy's first <script> before in-page readers see it, and that has to take the pass code with it.
-const PASS_CLIENT = transformSync(readFileSync(new URL("./pass-client.js", import.meta.url), "utf8"), { minify: true, legalComments: "none" }).code.trim();
-const DECOY = Buffer.from(readFileSync(new URL("./decoy.html", import.meta.url), "utf8").replace("/*__PASS__*/", () => PASS_CLIENT));
+// The decoy (shadow-ops, installed into ./ops/ by scripts/ops-install.mjs). With it, shell pages answer
+// with a study-guide page unless asked with X-Requested-With (its own loader and the service worker ask)
+// and, with the page pass on, a pass cookie. Without it, shell pages are served directly.
+const minify = (code) => transformSync(code, { minify: true, legalComments: "none" }).code.trim();
+const { decoy: DECOY = null, studyText: STUDY_TEXT = "", domCover: DOM_COVER = "" } = ops?.loadDecoy({ minify }) ?? {};
 const DECOY_HEADER = "X-Requested-With";
-// Plain study text added to every shell page after the font cipher, so it stays readable. Hidden from sight
-// and screen readers, but still part of the page text (innerText) that filters read.
-const STUDY_TEXT = readFileSync(new URL("./study-text.html", import.meta.url), "utf8");
-// Runs before the page's other scripts: in-page reads of the whole document return the decoy (dom-cover.js).
-const DOM_COVER = `<script>${transformSync(readFileSync(new URL("./dom-cover.js", import.meta.url), "utf8"), { minify: true, legalComments: "none" }).code.trim()}</script>`;
+// STUDY_TEXT: plain study text added to every shell page after the font cipher, so it stays readable.
+// DOM_COVER: runs before the page's other scripts, so in-page reads of the whole document return the decoy.
 const withStudyText = (html) => {
+  if (!DECOY) return html;
   const end = html.lastIndexOf("</body>");
   html = end < 0 ? html : html.slice(0, end) + STUDY_TEXT + html.slice(end);
   // First <script> or, failing that, </head>: the cover must run before the page's own scripts.
@@ -38,11 +36,12 @@ const withStudyText = (html) => {
 
 // Placeholders: replace with the sites you want the shell to pass as.
 // The decoy's own title, description and icon, read from decoy.html so the two can't drift apart.
-const decoyHead = (re) => DECOY.toString().match(re)?.[1].replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+const decoyHead = (re) => DECOY?.toString().match(re)?.[1].replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 export const CLOAK_PRESETS = {
   off: null,
   // The default: the tab keeps the decoy's title and icon after the swap, so it never changes.
-  lesson: { title: decoyHead(/<title>([^<]*)<\/title>/), description: decoyHead(/<meta name="description" content="([^"]*)"/),
+  // Without the decoy installed there is no lesson preset, and the default falls through to random.
+  lesson: DECOY && { title: decoyHead(/<title>([^<]*)<\/title>/), description: decoyHead(/<meta name="description" content="([^"]*)"/),
     siteName: decoyHead(/<meta property="og:site_name" content="([^"]*)"/), url: "", favicon: decoyHead(/<link rel="icon" href="([^"]*)"/), lang: "en" },
   ixl: { title: "IXL | Math, Language Arts, Science, Social Studies, and Spanish",
     description: "IXL is the world's most popular subscription-based learning site for K-12.",
@@ -72,7 +71,7 @@ const derive = (seed, label) => crypto.createHmac("sha256", seed).update(label).
 export function resolveCloak(choice, seed) {
   choice = (choice ?? "lesson").toLowerCase();
   if (choice === "off") return null;
-  if (Object.hasOwn(CLOAK_PRESETS, choice)) return CLOAK_PRESETS[choice];
+  if (Object.hasOwn(CLOAK_PRESETS, choice) && CLOAK_PRESETS[choice]) return CLOAK_PRESETS[choice];
   const names = Object.keys(CLOAK_PRESETS).filter((name) => CLOAK_PRESETS[name]);
   return CLOAK_PRESETS[names[derive(seed, "cloak")[0] % names.length]];
 }
@@ -812,7 +811,7 @@ function buildSite(seed, shell, reserved) {
 /** Internals for test/obfuscation.test.mjs. */
 export const __testing = { prepareShell, referenceSite, buildSite };
 
-/** `pass`: createPagePass() from page-pass.mjs, or null for the old header-only swap. */
+/** `pass`: shadow-ops' createPagePass(), or null for the header-only swap. */
 export function installObfuscation(app, { publicPath, runtime = new Map(), pass = null }) {
   const enabled = process.env.SHADOW_OBFUSCATE !== "off";
   const seed = process.env.SHADOW_UI_SEED || crypto.randomBytes(16).toString("hex");
@@ -852,7 +851,7 @@ export function installObfuscation(app, { publicPath, runtime = new Map(), pass 
     if (path === "/privacy") path = "/privacy.html";
     const asset = site(req.hostname).served.get(path);
     if (!asset) return next();
-    if (path.endsWith(".html")) {
+    if (DECOY && path.endsWith(".html")) {
       res.vary(DECOY_HEADER).vary("Sec-Fetch-Dest").vary("Sec-Fetch-Site");
       // Shadow's own tabs frame its pages: those skip the decoy, a direct visit never does.
       const ownFrame = req.get("Sec-Fetch-Dest") === "iframe" && req.get("Sec-Fetch-Site") === "same-origin";
@@ -868,7 +867,7 @@ export function installObfuscation(app, { publicPath, runtime = new Map(), pass 
         }
       }
     }
-    res.set("Cache-Control", pass && path.endsWith(".html") ? "private, no-cache" : asset.cache);
+    res.set("Cache-Control", DECOY && pass && path.endsWith(".html") ? "private, no-cache" : asset.cache);
     if (asset.worker) res.set("Service-Worker-Allowed", "/"); // registered with scope "/" from outside its folder
     res.set("ETag", asset.etag);
     res.vary("Host"); // one URL, a different body per domain: shared caches must not mix them

@@ -5,3 +5,5 @@ dist
 # cloud sync records (src/server/sync.js)
 /data/
 /public/books/files/
+# shadow-ops private files, installed by scripts/ops-install.mjs
+/src/server/ops/

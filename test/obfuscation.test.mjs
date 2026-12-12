@@ -5,6 +5,13 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { buildUiRewrite, minifyAsset, applyCloak, resolveCloak, proxyConfig, CLOAK_PRESETS, domainMatcher, installObfuscation, __testing } from "../src/server/obfuscation.mjs";
+import { ops } from "../src/server/ops.mjs";
+// The decoy lives in shadow-ops; these tests run when it is installed (npm run ops).
+const needsOps = { skip: !ops && "shadow-ops is not installed" };
+// Read from the installed decoy rather than spelled out here: this repo is public, the decoy isn't.
+const installed = ops?.loadDecoy();
+const brand = installed?.decoy.toString().match(/<meta property="og:site_name" content="([^"]*)"/)[1];
+const brandRe = brand && new RegExp(brand.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
 import { gunzipSync } from "node:zlib";
 
 test("cloak updates the head and language while preserving the visible loader brand", () => {
@@ -19,9 +26,14 @@ test("cloak updates the head and language while preserving the visible loader br
   assert.equal(resolveCloak("khan", "s"), CLOAK_PRESETS.khan);
   assert.equal(resolveCloak("random", "s"), resolveCloak("random", "s"), "random is fixed by the seed");
   assert.equal(resolveCloak("nope", "s"), resolveCloak("random", "s"), "unknown names count as random");
-  assert.equal(resolveCloak(undefined, "s"), CLOAK_PRESETS.lesson, "the decoy's own title is the default");
-  assert.match(CLOAK_PRESETS.lesson.title, /Oakline Learning/);
-  assert.match(CLOAK_PRESETS.lesson.favicon, /^data:image\/svg\+xml,/);
+  if (ops) {
+    assert.equal(resolveCloak(undefined, "s"), CLOAK_PRESETS.lesson, "the decoy's own title is the default");
+    assert.match(CLOAK_PRESETS.lesson.title, brandRe);
+    assert.match(CLOAK_PRESETS.lesson.favicon, /^data:image\/svg\+xml,/);
+  } else {
+    assert.equal(CLOAK_PRESETS.lesson, null);
+    assert.equal(resolveCloak(undefined, "s"), resolveCloak("random", "s"), "without the decoy the default is random");
+  }
   for (let i = 0; i < 50; i++) assert.ok(resolveCloak("random", `seed${i}`), "random never picks off");
 });
 
@@ -245,7 +257,7 @@ const id="tab-"+n;`],
   for (const data of ['"Remove from list"', 'visibility="hidden"', 'addEventListener("tab"', 'get("theme")', '"tab-"']) assert.ok(js.includes(data), `data left alone: ${data}`);
 });
 
-test("shell pages answer with the decoy unless asked with X-Requested-With; assets don't", async () => {
+test("shell pages answer with the decoy unless asked with X-Requested-With; assets don't", needsOps, async () => {
   Object.assign(process.env, { SHADOW_UI_SEED: "decoy", SHADOW_OBFUSCATE: "on" });
   let middleware;
   installObfuscation({ get() {}, use: (fn) => (middleware = fn) }, { publicPath: fileURLToPath(new URL("../public", import.meta.url)) });
@@ -256,7 +268,7 @@ test("shell pages answer with the decoy unless asked with X-Requested-With; asse
     middleware(req, res, () => reject(new Error(`not served: ${path}`)));
   });
   const decoy = await serve("/");
-  assert.match(decoy.body, /Oakline/);
+  assert.match(decoy.body, brandRe);
   assert.equal(decoy.headers["Cache-Control"], "no-cache");
   const real = await serve("/", { "X-Requested-With": "XMLHttpRequest" });
   assert.doesNotMatch(real.body, /__fnSwapped/);
@@ -264,17 +276,16 @@ test("shell pages answer with the decoy unless asked with X-Requested-With; asse
   assert.match(real.body.slice(real.body.indexOf("<script")).split("</script>")[0], /XMLSerializer/, "the DOM cover runs before the page's own scripts");
   const titleOf = (html) => html.match(/<title>([^<]*)<\/title>/)?.[1];
   assert.equal(titleOf(real.body), titleOf(decoy.body), "by default the real page keeps the decoy's title: the tab never changes");
-  assert.match(decoy.body, /<title>[^<]*Oakline Learning/, "the tab starts on the decoy's own title");
+  assert.match(decoy.body.match(/<title>([^<]*)/)[1], brandRe, "the tab starts on the decoy's own title");
   assert.match(decoy.body, /<link rel="icon" href="data:/, "and its own icon, never Shadow's favicon.ico");
-  assert.match(real.body, /<div aria-hidden="true"[^>]*clip-path[^>]*>\s*<article>\s*<h2>Oakline Learning/, "real pages carry hidden study text, not run through the font cipher");
-  assert.match(real.body, /Photosynthesis takes place in the chloroplasts/);
+  assert.ok(real.body.includes(installed.studyText), "real pages carry the hidden study text, not run through the font cipher");
   const framed = await serve("/", { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin" });
   assert.doesNotMatch(framed.body, /__fnSwapped/, "Shadow tabs framing its own pages skip the decoy");
   assert.match((await serve("/", { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "cross-site" })).body, /__fnSwapped/, "another site framing a page still gets the decoy");
   assert.doesNotMatch((await serve("/sw.js")).body, /__fnSwapped/, "non-HTML files are never swapped");
 });
 
-test("with a page pass gate, forged swap headers get the decoy (or 403) until the request holds a pass", async () => {
+test("with a page pass gate, forged swap headers get the decoy (or 403) until the request holds a pass", needsOps, async () => {
   Object.assign(process.env, { SHADOW_UI_SEED: "decoy", SHADOW_OBFUSCATE: "on" });
   let middleware;
   let holds = false;
@@ -293,10 +304,10 @@ test("with a page pass gate, forged swap headers get the decoy (or 403) until th
   assert.ok(decoy.body.indexOf("passReady") < decoy.body.indexOf("</script>"), "inside the first script, which dom-cover.js strips");
   const forged = await serve("/", { "X-Requested-With": "XMLHttpRequest" });
   assert.equal(forged.status, 403);
-  assert.match(forged.body, /Oakline/);
+  assert.match(forged.body, brandRe);
   const framed = await serve("/", { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin" });
   assert.equal(framed.status, 200);
-  assert.match(framed.body, /Oakline/, "a forged frame request gets the decoy");
+  assert.match(framed.body, brandRe, "a forged frame request gets the decoy");
   holds = true;
   const real = await serve("/", { "X-Requested-With": "XMLHttpRequest" });
   assert.equal(real.status, 200);
