@@ -273,3 +273,33 @@ test("shell pages answer with the decoy unless asked with X-Requested-With; asse
   assert.match((await serve("/", { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "cross-site" })).body, /__fnSwapped/, "another site framing a page still gets the decoy");
   assert.doesNotMatch((await serve("/sw.js")).body, /__fnSwapped/, "non-HTML files are never swapped");
 });
+
+test("with a page pass gate, forged swap headers get the decoy (or 403) until the request holds a pass", async () => {
+  Object.assign(process.env, { SHADOW_UI_SEED: "decoy", SHADOW_OBFUSCATE: "on" });
+  let middleware;
+  let holds = false;
+  const pass = { check: () => holds };
+  installObfuscation({ get() {}, use: (fn) => (middleware = fn) }, { publicPath: fileURLToPath(new URL("../public", import.meta.url)), pass });
+  for (const name of ["SHADOW_UI_SEED", "SHADOW_OBFUSCATE"]) delete process.env[name];
+  const serve = (path, headers = {}) => new Promise((resolve, reject) => {
+    const req = { method: "GET", path, hostname: "localhost", get: (h) => headers[h], acceptsEncodings: () => false };
+    const res = { statusCode: 200, headers: {}, status(c) { this.statusCode = c; return this; }, set(k, v) { this.headers[k] = v; return this; }, vary() { return this; }, type() { return this; },
+      send: (b) => resolve({ body: String(b), status: res.statusCode, headers: res.headers }) };
+    middleware(req, res, () => reject(new Error(`not served: ${path}`)));
+  });
+  const decoy = await serve("/");
+  assert.match(decoy.body, /passReady\(\)/, "the loader mints a pass before asking for the real page");
+  assert.doesNotMatch(decoy.body, /__PASS__/, "pass-client.js is inlined at the marker");
+  assert.ok(decoy.body.indexOf("passReady") < decoy.body.indexOf("</script>"), "inside the first script, which dom-cover.js strips");
+  const forged = await serve("/", { "X-Requested-With": "XMLHttpRequest" });
+  assert.equal(forged.status, 403);
+  assert.match(forged.body, /Oakline/);
+  const framed = await serve("/", { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin" });
+  assert.equal(framed.status, 200);
+  assert.match(framed.body, /Oakline/, "a forged frame request gets the decoy");
+  holds = true;
+  const real = await serve("/", { "X-Requested-With": "XMLHttpRequest" });
+  assert.equal(real.status, 200);
+  assert.doesNotMatch(real.body, /__fnSwapped/);
+  assert.equal(real.headers["Cache-Control"], "private, no-cache", "shared caches must not keep a gated page");
+});

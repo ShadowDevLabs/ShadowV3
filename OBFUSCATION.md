@@ -33,6 +33,31 @@ Set these before starting Node, and restart after changing them.
 Edit `CLOAK_PRESETS` in `src/server/obfuscation.mjs` to the sites you want the
 shell to pass as.
 
+
+## Page pass (proof of work + invisible CAPTCHA)
+
+The decoy only hands over the real shell page to a browser holding a page pass cookie
+(`src/server/page-pass.mjs`). The decoy's loader (`src/server/pass-client.js`, inlined into
+`decoy.html`) gets a challenge from `GET /v1/api/session`, solves a SHA-256 proof of work in Web
+Workers while the decoy is on screen, runs the invisible CAPTCHA if one is configured, and posts the
+result to `POST /v1/api/session`. Without the cookie, `X-Requested-With` gets a 403 with the decoy body
+and a forged `Sec-Fetch-Dest: iframe` gets the decoy. Gated pages are sent `private, no-cache` with
+`Vary: Cookie`. The pass is bound to the host, the client's /24 or /64 and the User-Agent.
+
+The proof of work alone stops bulk fetchers. A headless browser solves it in under a second; the
+CAPTCHA is what screens those out.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `SHADOW_PAGE_PASS` | on | `off` goes back to the header-only swap |
+| `SHADOW_PASS_SECRET` | `SHADOW_UI_SEED` | HMAC key for challenges and cookies. Every worker and mirror behind one load balancer must share it |
+| `SHADOW_PASS_BITS` | 18 | Leading zero bits (8–26). 18 ≈ 260k hashes, about 0.2–1 s on a Chromebook, hidden behind the decoy |
+| `SHADOW_PASS_HOURS` | 12 | Cookie lifetime (1–168) |
+| `SHADOW_PASS_CAPTCHA` | off | `hcaptcha` (invisible) or `turnstile` (interaction-only). Uses the same `SHADOW_HCAPTCHA_*` / `SHADOW_TURNSTILE_*` keys as signup. With rotating `SHADOW_DOMAINS` use hCaptcha with domain allowlisting off: Turnstile checks the hostname |
+| `SHADOW_PASS_NOCAPTCHA_BITS` | unset | If set, a browser whose CAPTCHA script can't load (blocked by a filter) may instead solve this many bits. Unset: the CAPTCHA is required and such a browser stays on the decoy. Anything that can skip the CAPTCHA this way, a scraper can too |
+| `SHADOW_PASS_CAPTCHA_FAIL_OPEN` | on | On a CAPTCHA provider outage, accept the proof of work alone. `off` refuses instead |
+| `SHADOW_PASS_COOKIE` | derived from the secret | Cookie name |
+
 ## Many domains with Caddy on_demand TLS
 
 Point any number of domains (or a wildcard DNS record) at one server. Caddy gets a

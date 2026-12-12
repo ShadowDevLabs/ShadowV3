@@ -19,7 +19,10 @@ import { markHtmlScripts, markUiStrings, marked } from "./uistrings.mjs";
 
 // Shell pages answer with this study-guide page unless asked with X-Requested-With (its own script and
 // the service worker ask). Scrapers that skip JS read the decoy; browsers swap to the real page.
-const DECOY = readFileSync(new URL("./decoy.html", import.meta.url));
+// pass-client.js goes into the decoy's loader script, not a script of its own: dom-cover.js strips the
+// decoy's first <script> before in-page readers see it, and that has to take the pass code with it.
+const PASS_CLIENT = transformSync(readFileSync(new URL("./pass-client.js", import.meta.url), "utf8"), { minify: true, legalComments: "none" }).code.trim();
+const DECOY = Buffer.from(readFileSync(new URL("./decoy.html", import.meta.url), "utf8").replace("/*__PASS__*/", () => PASS_CLIENT));
 const DECOY_HEADER = "X-Requested-With";
 // Plain study text added to every shell page after the font cipher, so it stays readable. Hidden from sight
 // and screen readers, but still part of the page text (innerText) that filters read.
@@ -809,7 +812,8 @@ function buildSite(seed, shell, reserved) {
 /** Internals for test/obfuscation.test.mjs. */
 export const __testing = { prepareShell, referenceSite, buildSite };
 
-export function installObfuscation(app, { publicPath, runtime = new Map() }) {
+/** `pass`: createPagePass() from page-pass.mjs, or null for the old header-only swap. */
+export function installObfuscation(app, { publicPath, runtime = new Map(), pass = null }) {
   const enabled = process.env.SHADOW_OBFUSCATE !== "off";
   const seed = process.env.SHADOW_UI_SEED || crypto.randomBytes(16).toString("hex");
   const listedDomain = domainMatcher(process.env.SHADOW_DOMAINS);
@@ -853,8 +857,18 @@ export function installObfuscation(app, { publicPath, runtime = new Map() }) {
       // Shadow's own tabs frame its pages: those skip the decoy, a direct visit never does.
       const ownFrame = req.get("Sec-Fetch-Dest") === "iframe" && req.get("Sec-Fetch-Site") === "same-origin";
       if (req.get(DECOY_HEADER) !== "XMLHttpRequest" && !ownFrame) return res.set("Cache-Control", "no-cache").type("html").send(DECOY);
+      // Both of those headers are trivial to forge, so with a page pass gate the real page also needs a
+      // valid pass cookie. A framed request without one gets the decoy, whose loader mints the pass and
+      // swaps; an explicit real-page request without one gets 403 (the service worker's precache skips it).
+      if (pass) {
+        res.vary("Cookie");
+        if (!pass.check(req)) {
+          res.set("Cache-Control", "no-store").type("html");
+          return req.get(DECOY_HEADER) === "XMLHttpRequest" ? res.status(403).send(DECOY) : res.send(DECOY);
+        }
+      }
     }
-    res.set("Cache-Control", asset.cache);
+    res.set("Cache-Control", pass && path.endsWith(".html") ? "private, no-cache" : asset.cache);
     if (asset.worker) res.set("Service-Worker-Allowed", "/"); // registered with scope "/" from outside its folder
     res.set("ETag", asset.etag);
     res.vary("Host"); // one URL, a different body per domain: shared caches must not mix them

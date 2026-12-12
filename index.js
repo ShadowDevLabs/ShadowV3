@@ -16,6 +16,7 @@ import { users, port, brokenSites } from "./config.js";
 import { build, isBuilt } from "./scripts/build.mjs";
 import { runtimeFiles } from "./src/server/runtime-files.mjs";
 import { domainMatcher, installObfuscation } from "./src/server/obfuscation.mjs";
+import { createPagePass } from "./src/server/page-pass.mjs";
 import { syncRouter } from "./src/server/sync.js";
 import { clientKey, rateLimit } from "./src/server/ratelimit.js";
 import { loadSignupGuard } from "./src/server/accounts/signup-guard.mjs";
@@ -189,7 +190,11 @@ if (process.env.SHADOW_WEBCLIENT_DIR) {
 //   /eruda/       devtools console
 //   /dist/        our bundles (scripts/build.mjs)
 // With obfuscation on these are served from seeded paths and never mounted here.
-const obfuscation = installObfuscation(app, { publicPath, runtime });
+// Proof of work (+ optional invisible CAPTCHA) before the decoy hands over the real page. Only with
+// obfuscation on, since that's what serves the decoy. SHADOW_PAGE_PASS=off turns it off.
+const pagePass = process.env.SHADOW_OBFUSCATE === "off" ? null : createPagePass();
+pagePass?.routes(app);
+const obfuscation = installObfuscation(app, { publicPath, runtime, pass: pagePass });
 astra.begin();
 if (!obfuscation) {
   const runtimeStatic = { maxAge: 3600000 }; // 1 hour: these change whenever the packages are bumped
