@@ -189,6 +189,28 @@ Server B serves the games it already has from `public/books/files`; anything mis
 
 The WebTransport relay (games, desktop-joined Roblox) also listens for HTTP/3 on UDP, on the same port number as the site, so game packets aren't held up behind TCP. Open that UDP port in the firewall; pages fall back to the WebSocket when it's blocked. Settings in `src/server/h3-relay.mjs`.
 
+## Single-file builds (`npm run singlefile`)
+
+Shadow as one `.svg` or `.html` that any static host can serve, with an external relay. Each build writes the file plus a small loader `.js`, and the two go in the same folder: the host's root or any subfolder.
+
+```sh
+npm run singlefile -- --wisp wss://relay-a.example.com/,wss://relay-b.example.net/ [--api https://shadow.example.com]
+```
+
+- **Its own obfuscation seed per build.** DOM names, asset paths, proxy prefix and codec, runtime globals and the font cipher all differ from every other build and every server.
+- **Nothing readable.** The site is gzipped, AES-GCM encrypted and base91 encoded (smaller than base64), the relay list is masked, and the loader and boot code are obfuscated. The build fails if a relay, API or CDN host, or a word like "wisp" or "scramjet", is readable in any file it writes.
+- **Any folder.** The loader registers with the folder as its scope and swaps the site root for that folder at runtime, so subfolders (GitHub Pages project sites, jsDelivr) work too.
+- **Several relays.** `--wisp` is tried in order (`--wisp-fallback` adds more, one after every two). The relay that worked last time is tried first; only a hash of it is stored. Saved settings never pin a dead build relay.
+- **Server features without a server.** Site icons and search suggestions are fetched through the relay connection. With `--api`, the store, sync, game files and Shadow's other routes are fetched from that server through the relay too.
+- **Stays in the file.** The site runs in a frame, so the address bar keeps the `.svg`/`.html` address. `?url=` and `#` are passed on, and the tab's title and icon (and tab cloak) follow the site.
+- `--lite` re-encodes large images as WebP. `--format svg` or `--format html` writes only one. `--name` picks the file name, which is a random word by default.
+
+**External (`--external <pack url>`).** This writes a ~0.7 MB file that carries the relay transport instead of the site. On first use it downloads the site through a relay from `<pack url>`, so the network sees only the relay connection. Every 6 hours it checks for a newer pack with its ETag (an unchanged pack costs a 304). A new pack is installed the next time the file is opened. The server writes the pack with `npm run singlefile -- --pack` (to `dist/singlefile/pack/`), and Shadow serves it at `/v1/api/sf/pack` (`SHADOW_SINGLEFILE_PACK_PATH`) as soon as it's written. Rebuild the pack to ship an update. Packs and external files share one key: `data/singlefile.key` (created on first use) or `SHADOW_SINGLEFILE_KEY` (64 hex digits). Keep it, or the files already handed out stop updating. Without `--api`, the pack's server is also the API server.
+
+**jsDelivr (`--cdn <folder> [--count N]`).** `--cdn https://cdn.jsdelivr.net/gh/<owner>/<repo>@<ref>/<folder>/` builds the site as an `.svg` for that folder, together with its loader and a pointer script, plus N launchers (`.svg` and `.html`) for any other host. A launcher frames the site from jsDelivr and shows its title and icon. The pointer's name comes from the folder, so for a rebuild you upload only the new folder contents, and launchers already handed out load the new site.
+
+Service workers need https (or localhost) and don't run from `file://`. Features that need an account don't work in these builds.
+
 ## Building
 `npm install` builds `public/dist/` automatically (and `npm start` rebuilds it if it's missing). To rebuild by hand: `npm run build`.
 

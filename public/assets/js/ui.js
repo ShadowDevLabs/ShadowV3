@@ -661,4 +661,12 @@ export const faviconFor = (url, size = 32) => {
 
 // Internal pages (iframes) and classic scripts use the shell's dialogs and toasts, which cover the
 // whole window: window.top.shadowUI.
-if (window.top === window) window.shadowUI = { dialog, confirmDialog, promptDialog, toast };
+// A single-file build runs the shell in a frame of its own page, which hands window.top.shadowUI on.
+const hostedShell = () => {
+  try {
+    return window.parent !== window && window.parent.__sfHost === true;
+  } catch {
+    return false; // a cross-origin parent
+  }
+};
+if (window.top === window || hostedShell()) window.shadowUI = { dialog, confirmDialog, promptDialog, toast };

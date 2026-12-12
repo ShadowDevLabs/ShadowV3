@@ -114,7 +114,9 @@ const CLOSED_TABS_KEY = "shadow-closed-tabs";
 // Back/Forward entries kept per tab.
 const MAX_TAB_HISTORY = 50;
 const wsScheme = location.protocol === "https:" ? "wss" : "ws";
-const defaultWisp = `${wsScheme}://${location.host}/g4n8q2x/`;
+// A single-file build (scripts/singlefile.mjs) has no server of its own: its page sets self.__sfw
+// to the external relay it picked, and self.__sfl to every relay host it knows.
+const defaultWisp = self.__sfw || `${wsScheme}://${location.host}/g4n8q2x/`;
 
 // Proxied URLs look like /~/s/<controller id>/<frame id>/<encoded url>. The ids change on
 // every load, so saved tabs, history and bookmarks store the real URL instead.
@@ -157,7 +159,8 @@ async function loadProxyConfig() {
   try {
     const { prefix, codecKey } = await fetch("/v1/api/config", { cache: "no-store" }).then((r) => r.json());
     // Validated: the key is pasted into function source above.
-    if (/^\/[a-z0-9]+\/$/.test(prefix ?? "")) proxyConfig.prefix = prefix;
+    // A single-file build in a subfolder puts its folder in front: /folder/prefix/.
+    if (/^(?:\/[\w.~@-]+)*\/[a-z0-9]+\/$/.test(prefix ?? "")) proxyConfig.prefix = prefix;
     if (/^[0-7]{4,64}$/.test(codecKey ?? "")) proxyConfig.codec = keyedCodec(codecKey);
   } catch {
     // offline or an older server: the defaults work everywhere
@@ -234,6 +237,9 @@ async function invidiousBase() {
   }
   return (await invidiousHealth.ok) ? "/in" : PUBLIC_INVIDIOUS;
 }
+// The site's root: "" normally, the folder a single-file build runs in (scripts/singlefile.mjs).
+const siteBase = self.__sfb || "";
+const sitePath = (pathname) => (siteBase && pathname.startsWith(siteBase + "/") ? pathname.slice(siteBase.length) : pathname);
 // Shadow pages and blob: downloads load directly, never through the proxy.
 const isLocalPath = (url) => /^\/[^/\\]/.test(url) || url.startsWith(`blob:${location.origin}/`);
 // Pages that talk to the extension runtime, so they need the proxy booted first.
@@ -729,7 +735,7 @@ class Tab {
     // A saved "default server" URL follows the page's scheme (wss on https, ws on http).
     try {
       const parsed = new URL(url);
-      if (parsed.host === location.host) url = defaultWisp;
+      if (parsed.host === location.host || self.__sfl?.includes(parsed.host)) url = defaultWisp;
     } catch {
       url = defaultWisp;
     }
@@ -1790,13 +1796,15 @@ class Tab {
       }
     }
     if (loc.origin !== location.origin || loc.protocol === "blob:") return tab.url;
+    // A single-file build can run in a subfolder (self.__sfb): paths below are the site's own.
+    const path = sitePath(loc.pathname);
     // Shadow's Invidious shows as shadow://in/..., wherever in it the user has gone.
-    if (loc.pathname === "/in" || loc.pathname.startsWith("/in/")) return "shadow://in" + loc.pathname.slice(3) + loc.search + loc.hash;
+    if (path === "/in" || path.startsWith("/in/")) return "shadow://in" + path.slice(3) + loc.search + loc.hash;
     // Local pages that aren't shadow:// pages (the arcade, embeds) keep their path.
     if (isLocalPath(tab.url ?? "") && !tab.url.startsWith("blob:") && loc.pathname.startsWith(tab.url.split(/[?#]/)[0].replace(/[^/]*$/, ""))) return tab.url;
-    if (loc.pathname === "/v1/api/account/start") return "shadow://login";
+    if (path === "/v1/api/account/start") return "shadow://login";
     // Before its redirect, a page sits at its seeded path (internalPath).
-    const pathname = pageAtPath.has(loc.pathname) ? `/pages/${pageAtPath.get(loc.pathname)}.html` : loc.pathname;
+    const pathname = pageAtPath.has(loc.pathname) ? `/pages/${pageAtPath.get(loc.pathname)}.html` : path;
     const page = pathname.replace(".html", "").replace("/pages/", "").replace(/\//g, "");
     return "shadow://" + (page || "home");
   }
