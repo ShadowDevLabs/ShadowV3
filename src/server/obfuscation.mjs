@@ -24,9 +24,13 @@ const DECOY_HEADER = "X-Requested-With";
 // Plain study text added to every shell page after the font cipher, so it stays readable. Hidden from sight
 // and screen readers, but still part of the page text (innerText) that filters read.
 const STUDY_TEXT = readFileSync(new URL("./study-text.html", import.meta.url), "utf8");
+// Runs before the page's other scripts: in-page reads of the whole document return the decoy (dom-cover.js).
+const DOM_COVER = `<script>${transformSync(readFileSync(new URL("./dom-cover.js", import.meta.url), "utf8"), { minify: true, legalComments: "none" }).code.trim()}</script>`;
 const withStudyText = (html) => {
   const end = html.lastIndexOf("</body>");
-  return end < 0 ? html : html.slice(0, end) + STUDY_TEXT + html.slice(end);
+  html = end < 0 ? html : html.slice(0, end) + STUDY_TEXT + html.slice(end);
+  // First <script> or, failing that, </head>: the cover must run before the page's own scripts.
+  return html.replace(/<script|<\/head>/i, (m) => DOM_COVER + m);
 };
 
 // Placeholders: replace with the sites you want the shell to pass as.

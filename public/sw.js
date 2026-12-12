@@ -117,9 +117,13 @@ async function precache() {
 /** Navigations to Shadow's own pages: network first, cached copy when offline. */
 async function pageRequest(request, url) {
   const cache = await caches.open(PAGE_CACHE);
+  // A top-level navigation gets the decoy first (src/server/decoy.html); its own script swaps to the real
+  // page after the person interacts, so whatever reads the page as it loads — filter extensions included —
+  // sees only the study page, on every visit. Sub-resource page fetches and the precache ask for the real
+  // page directly. "manual" keeps redirects legal for a navigation.
+  const real = request.destination !== "document";
   try {
-    // Ask for the real page, not the decoy (src/server/decoy.html). "manual" keeps redirects legal for a navigation.
-    const res = await fetch(url.href, { credentials: "same-origin", headers: REAL_PAGE, redirect: "manual" });
+    const res = await fetch(url.href, { credentials: "same-origin", headers: real ? REAL_PAGE : {}, redirect: "manual" });
     if (res.ok && res.type === "basic") cache.put(pageKey(url), res.clone());
     return res;
   } catch (e) {
