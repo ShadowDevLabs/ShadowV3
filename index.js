@@ -14,6 +14,7 @@ import { fileURLToPath } from "url";
 import { dirname, join, resolve } from "path";
 import { users, port, brokenSites } from "./config.js";
 import { build, isBuilt } from "./scripts/build.mjs";
+import { runtimeFiles } from "./src/server/runtime-files.mjs";
 import { domainMatcher, installObfuscation } from "./src/server/obfuscation.mjs";
 import { syncRouter } from "./src/server/sync.js";
 import { clientKey, rateLimit } from "./src/server/ratelimit.js";
@@ -22,7 +23,7 @@ import { dusqRouter } from "./src/server/dusq.mjs";
 import { faviconRoute } from "./src/server/favicons.mjs";
 import { AI_MODELS, AI_TIERS, aiClient, aiKeyPool, aiLimiter, aiTierOf, checkAiMessages, hasFiles, hasImages, tierAllows } from "./src/server/ai.mjs";
 import { patchRuntime, PATCHES as RUNTIME_PATCHES } from "./src/server/runtime-patches.mjs";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { deflateRawSync } from "node:zlib";
 import { installDev } from "./src/server/dev.mjs";
 import { createWebTransportRelay } from "./src/server/webtransport-relay.mjs";
@@ -45,16 +46,8 @@ const version =
   process.env.npm_package_version ?? require("./package.json").version;
 const publicPath = fileURLToPath(new URL("./public/", import.meta.url));
 
-const { scramjetPath } = require("@mercuryworkshop/scramjet/path");
-// These packages only export ".", so resolve the entry file and take its directory (dist/).
-const controllerPath = dirname(
-  require.resolve("@mercuryworkshop/scramjet-controller"),
-);
-const epoxyPath = dirname(require.resolve("@mercuryworkshop/epoxy-transport"));
-const libcurlPath = dirname(
-  require.resolve("@mercuryworkshop/libcurl-transport"),
-);
-const erudaPath = dirname(require.resolve("eruda"));
+const { paths: runtimePaths, runtime } = runtimeFiles(publicPath);
+const { scramjetPath, controllerPath, epoxyPath, libcurlPath, erudaPath } = runtimePaths;
 
 if (!isBuilt()) {
   console.log("[build] public/dist is missing or out of date, building it now...");
@@ -194,19 +187,6 @@ if (process.env.SHADOW_WEBCLIENT_DIR) {
 //   /eruda/       devtools console
 //   /dist/        our bundles (scripts/build.mjs)
 // With obfuscation on these are served from seeded paths and never mounted here.
-const runtime = new Map([
-  ["/scramjet/scramjet.js", join(scramjetPath, "scramjet.js")],
-  ["/scramjet/scramjet.wasm", join(scramjetPath, "scramjet.wasm")],
-  ["/controller/controller.api.js", join(controllerPath, "controller.api.js")],
-  ["/controller/controller.inject.js", join(controllerPath, "controller.inject.js")],
-  ["/controller/controller.sw.js", join(controllerPath, "controller.sw.js")],
-  ["/epoxy/index.mjs", join(epoxyPath, "index.mjs")],
-  ["/libcurl/index.mjs", join(libcurlPath, "index.mjs")],
-  ["/eruda/eruda.js", join(erudaPath, "eruda.js")],
-  ["/dist/shadow-proxy.js", join(publicPath, "dist", "shadow-proxy.js")],
-  ["/dist/sapphire-sw-router.js", join(publicPath, "dist", "sapphire-sw-router.js")],
-  ["/dist/markdown.js", join(publicPath, "dist", "markdown.js")],
-]);
 const obfuscation = installObfuscation(app, { publicPath, runtime });
 astra.begin();
 if (!obfuscation) {
@@ -345,6 +325,23 @@ app.post("/v1/api/native-join", rateLimit(30), express.json({ limit: "80kb" }), 
   res.status(host ? 204 : 400).end();
 });
 */
+
+// The site pack that single-file external builds download through a relay (scripts/singlefile.mjs
+// --pack writes it). Read per request, so a rebuilt pack ships without a restart; an unchanged one
+// answers 304 to the ETag the file sends.
+const singlefilePack = join(dirname(fileURLToPath(import.meta.url)), "dist", "singlefile", "pack");
+app.get(process.env.SHADOW_SINGLEFILE_PACK_PATH || "/v1/api/sf/pack", (req, res) => {
+  let etag;
+  try {
+    statSync(join(singlefilePack, "pack.bin"));
+    etag = readFileSync(join(singlefilePack, "pack.etag"), "utf8").trim();
+  } catch {
+    return res.sendStatus(404);
+  }
+  res.set({ "Cache-Control": "no-cache", ETag: etag, "Content-Type": "application/octet-stream" });
+  if (req.get("If-None-Match") === etag) return res.sendStatus(304);
+  res.sendFile(join(singlefilePack, "pack.bin"));
+});
 
 app.get("/v1/api/version", (req, res) => {
   if (req.query.v && req.query.v != version) {

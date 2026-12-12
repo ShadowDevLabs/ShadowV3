@@ -15,7 +15,8 @@
     "update-scramjet": "node scripts/update-scramjet.mjs",
     "test": "node --test",
     "postinstall": "node scripts/build.mjs",
-    "pretty": "prettier --write \"./**/*.{js,jsx,mjs,cjs,ts,tsx,json,html,css}\""
+    "pretty": "prettier --write \"./**/*.{js,jsx,mjs,cjs,ts,tsx,json,html,css}\"",
+    "singlefile": "node scripts/singlefile.mjs"
   },
   "keywords": [
     "proxy"
@@ -46,7 +47,9 @@
     "ws": "^8.16.0"
   },
   "devDependencies": {
-    "prettier": "^3.3.3"
+    "javascript-obfuscator": "^4.2.2",
+    "prettier": "^3.3.3",
+    "sharp": "^0.35.6"
   },
   "overrides": {
     "@x8r/sapphire": {
