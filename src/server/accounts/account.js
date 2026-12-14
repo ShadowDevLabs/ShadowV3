@@ -157,6 +157,8 @@ function display(status) {
   // The popup opened by the gate: signed in here, so one click (a top-level interaction) and back.
   if (activating) showGate("activated");
   el("adminToggle").hidden = !status.admin;
+  // The dashboard lives on the mirror (shadow://admin), so it needs the Shadow window around this page.
+  el("openAdmin").hidden = !status.admin || !embedded;
   if (!status.admin) resetAdmin();
   el("link").hidden = status.linked || !status.discordEnabled;
   el("unlink").hidden = !status.linked;
@@ -442,6 +444,8 @@ function resetAdmin() {
   el("rolePick").replaceChildren();
   adminMessage("");
 }
+// Click: a Shadow tab. Shift-click: the dashboard takes the whole window.
+el("openAdmin").onclick = (e) => send("open-admin", { fullscreen: e.shiftKey });
 el("adminToggle").onclick = () =>
   setAdmin(!el("main").classList.contains("admin-open"));
 el("closeAdmin").onclick = () => {

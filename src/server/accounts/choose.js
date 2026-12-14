@@ -155,6 +155,14 @@ import { probe } from "./probe.js";
         notify("mirror-connected");
         window.parent.shadowAccount?.refresh();
       }
+      // "Admin dashboard" on the account page: a Shadow tab, or with Shift the whole window. The
+      // dashboard's routes check the mirror session themselves; this only navigates.
+      if (e.data?.type === "open-admin") {
+        const tabs = window.parent.tabs;
+        if (e.data.fullscreen) window.top.location.href = tabs?.pagePath?.("admin") ?? "/admin.html";
+        else if (tabs?.createTab) tabs.createTab("shadow://admin");
+        else window.top.location.href = "/admin.html";
+      }
       // The account page changed something that can affect perks (roles, Discord link, sign-out).
       if (e.data?.type === "account-changed")
         window.parent.shadowAccount?.refresh();

@@ -362,6 +362,25 @@ app.get(process.env.SHADOW_SINGLEFILE_PACK_PATH || "/v1/api/sf/pack", (req, res)
   res.sendFile(join(singlefilePack, "pack.bin"));
 });
 
+// The admin dashboard (public/admin.html, shadow://admin): what this mirror runs, for administrators.
+// The dashboard's sections each read their own admin-only route; this one says which exist.
+const startedAt = Date.now();
+app.get("/v1/api/admin/overview", async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  if (!(await Promise.resolve(accountService?.isAdmin(req)).catch(() => false))) return res.status(403).json({ error: "admin" });
+  const up = Math.round((Date.now() - startedAt) / 1000);
+  res.json({
+    host: req.hostname,
+    version,
+    node: process.version,
+    uptime: up < 3600 ? `${Math.round(up / 60)} min` : up < 86400 ? `${Math.round(up / 3600)} h` : `${Math.round(up / 86400)} d`,
+    ops: opsInfo && { commit: opsInfo.commit, installedAt: opsInfo.installedAt },
+    pass: !!pagePass,
+    astra: !!astra.enabled,
+    accounts: !!accountService,
+  });
+});
+
 app.get("/v1/api/version", (req, res) => {
   if (req.query.v && req.query.v != version) {
     res.status(400).send(version);

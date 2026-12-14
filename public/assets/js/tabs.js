@@ -105,7 +105,7 @@ const GLOBE_ICON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://
 const googleFavicon = (host) => `/v1/api/favicon?host=${encodeURIComponent(host)}&sz=32`;
 // Tab-strip names of Shadow's pages (which have no <title>). The games library is titled Books, so a tab list doesn't say "Games".
 const PAGE_TITLES = {
-  home: "Home", new: "New Tab", login: "My Account", games: "Books", books: "Books", ai: "AI", credits: "Credits", downloads: "Downloads",
+  home: "Home", new: "New Tab", login: "My Account", admin: "Admin", games: "Books", books: "Books", ai: "AI", credits: "Credits", downloads: "Downloads",
   extensions: "Extensions", history: "History", privacy: "Privacy", roblox: "Roblox", settings: "Settings", store: "Store",
 };
 const MAX_CLOSED_TABS = 25;
@@ -221,7 +221,7 @@ const SHADOW_PAGES = [
   { name: "privacy" },
 ];
 // shadow:// names that are real pages (public/pages) or handled in load().
-const SHADOW_PAGE_FILES = new Set([...SHADOW_PAGES.map((p) => p.name), "games", "roblox", "extensions", "in", "youtube", "account", "accounts"]);
+const SHADOW_PAGE_FILES = new Set([...SHADOW_PAGES.map((p) => p.name), "games", "roblox", "extensions", "in", "youtube", "account", "accounts", "admin"]);
 // Shadow's own Invidious (/in/) when it can play videos right now, else a public instance.
 const PUBLIC_INVIDIOUS = "https://invidious.tiekoetter.com";
 let invidiousHealth = null;
@@ -1784,6 +1784,11 @@ class Tab {
   currentUrl(tab) {
     const url = this.rawUrl(tab);
     return gameDisplayUrl(url) ?? url;
+  }
+
+  /** The address a Shadow page is served at (seeded with obfuscation on): pagePath("admin"). */
+  pagePath(name) {
+    return internalPath(`shadow://${name}`);
   }
 
   /** What the tab actually loaded (a game is its /pages/embed/ URL). */
