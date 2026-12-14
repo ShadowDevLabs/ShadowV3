@@ -116,7 +116,7 @@ const MAX_TAB_HISTORY = 50;
 const wsScheme = location.protocol === "https:" ? "wss" : "ws";
 // A single-file build (scripts/singlefile.mjs) has no server of its own: its page sets self.__sfw
 // to the external relay it picked, and self.__sfl to every relay host it knows.
-const defaultWisp = self.__sfw || `${wsScheme}://${location.host}/g4n8q2x/`;
+let defaultWisp = self.__sfw || `${wsScheme}://${location.host}/g4n8q2x/`;
 
 // Proxied URLs look like /~/s/<controller id>/<frame id>/<encoded url>. The ids change on
 // every load, so saved tabs, history and bookmarks store the real URL instead.
@@ -154,16 +154,39 @@ function keyedCodec(key) {
   };
 }
 
+let wispRenewalStarted = false;
+async function renewWispGrant() {
+  const post = (path, headers = {}) => fetch("/v1/api/wisp/" + path, {
+    method: "POST", cache: "no-store", credentials: "same-origin", redirect: "error", headers,
+  });
+  const csrf = await post("csrf");
+  if (!csrf.ok) throw new Error("Wisp requires a verified session with first-party cookies");
+  const { csrfToken } = await csrf.json();
+  const result = await post("grant", { "X-CSRF-Token": csrfToken });
+  if (result.status !== 204) throw new Error("Wisp authorization failed");
+}
+
 /** Takes this deployment's proxy prefix and codec from the server; keeps the built-in ones if it has none. */
 async function loadProxyConfig() {
+  let restricted = false;
   try {
-    const { prefix, codecKey } = await fetch("/v1/api/config", { cache: "no-store" }).then((r) => r.json());
+    const { prefix, codecKey, restrictedWisp } = await fetch("/v1/api/config", { cache: "no-store" }).then((r) => r.json());
+    restricted = restrictedWisp === true;
     // Validated: the key is pasted into function source above.
     // A single-file build in a subfolder puts its folder in front: /folder/prefix/.
     if (/^(?:\/[\w.~@-]+)*\/[a-z0-9]+\/$/.test(prefix ?? "")) proxyConfig.prefix = prefix;
     if (/^[0-7]{4,64}$/.test(codecKey ?? "")) proxyConfig.codec = keyedCodec(codecKey);
   } catch {
     // offline or an older server: the defaults work everywhere
+  }
+  if (restricted) {
+    await renewWispGrant();
+    defaultWisp = "wss://" + location.host + "/wisp/";
+    if (wispRenewalStarted) return;
+    wispRenewalStarted = true;
+    const renew = () => renewWispGrant().catch(e => console.warn(e.message));
+    setInterval(renew, 7 * 60_000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) renew(); });
   }
 }
 
@@ -508,9 +531,8 @@ class Tab {
   /** Service worker -> transport -> Scramjet controller -> Sapphire (extensions). */
   async bootProxy() {
     const configReady = loadProxyConfig();
-    // The transport (a wasm module to fetch and compile) needs nothing below: start it now, so
-    // it overlaps loading Scramjet instead of waiting for it.
-    const transportReady = this.setTransport();
+    // Authorize before opening the first local transport.
+    const transportReady = configReady.then(() => this.setTransport());
     const controllerUrl = "/controller/controller.api.js";
     const bundleUrl = "/dist/shadow-proxy.js";
     // Fetch dependencies together while keeping execution in dependency order.
