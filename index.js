@@ -1,4 +1,5 @@
 import express from "express";
+import { wispAccess } from "./src/server/wisp-access.mjs";
 import basicAuth from "express-basic-auth";
 import { server as wisp } from "@mercuryworkshop/wisp-js/server";
 import https from "https";
@@ -198,6 +199,13 @@ else console.warn("[shadow-ops] not installed: pages are served without the deco
 // Support codes (/v1/api/session/debug) open for Shadow administrators, or with SHADOW_PASS_ADMIN_KEY.
 const pagePass = ops && process.env.SHADOW_OBFUSCATE !== "off" ? await ops.createPagePass({ isAdmin: (req) => accountService?.isAdmin(req) ?? false }) : null;
 pagePass?.routes(app);
+const wispGuard = process.env.SHADOW_WISP_ACCESS_DB ? await wispAccess({
+  file: process.env.SHADOW_WISP_ACCESS_DB, pass: pagePass, secret: process.env.CSRF_SECRET,
+}) : null;
+if (wispGuard) {
+  app.post("/v1/api/wisp/csrf", rateLimit(120), wispGuard.csrf);
+  app.post("/v1/api/wisp/grant", rateLimit(120), wispGuard.grant);
+}
 const obfuscation = installObfuscation(app, { publicPath, runtime, pass: pagePass });
 // The ad network's loader from Shadow's own domain at a seeded path (src/server/ad-loader.mjs).
 // SHADOW_AD_LOADER: the upstream script URL; "off" loads it from the network's domain as before.
@@ -849,6 +857,7 @@ const relayWebTransport = createWebTransportRelay({
 // The same relay over HTTP/3 (UDP), so game datagrams aren't held up behind TCP (src/server/h3-relay.mjs).
 // Pages ask /v1/api/relay-h3 where it is and fall back to the WebSocket above when UDP doesn't get through.
 server.once("listening", () => {
+  if (wispGuard) return; // UDP has no authenticated HTTP upgrade.
   startH3Relay({ relay: relayWebTransport, port: server.address().port })
     .then((r) => (h3Relay = r))
     .catch((e) => console.warn("[h3-relay] off:", e.message));
@@ -857,9 +866,13 @@ server.once("listening", () => {
 server.on("upgrade", (req, socket, head) => {
   if (accountService?.isLoginHost(req.headers.host)) return socket.end();
   // The Host header without its port (also for [ipv6]:port).
-  const wispPath = obfuscation?.wispPath(req.headers.host?.replace(/:\d+$/, "")) ?? "/g4n8q2x/";
+  const wispPath = wispGuard ? "/wisp/" : obfuscation?.wispPath(req.headers.host?.replace(/:\d+$/, "")) ?? "/g4n8q2x/";
   const path = req.url.split("?")[0];
   if (astra.enabled && astra.upgrade(req, socket, head, req.headers.host?.replace(/:\d+$/, "") ?? "")) return;
+  if (wispGuard && (![wispPath, wispPath + "wt"].includes(req.url) || !wispGuard.allows(req, upgradeIp(req)))) {
+    socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    return;
+  }
   if (path.endsWith(wispPath + "wt")) relayWebTransport(req, socket, head);
   else if (req.url.endsWith(wispPath)) {
     const key = clientKey(upgradeIp(req));
