@@ -135,6 +135,8 @@ import { probe } from "./probe.js";
         const r = await fetch("/v1/api/account/challenge", {
           method: "POST",
           cache: "no-store",
+          // Behind a CDN the server sees the pull zone's origin host, not this one.
+          headers: { "X-Shadow-Mirror": location.origin },
         });
         if (!r.ok) throw Error("Mirror sign-in unavailable.");
         notify("challenge-ready", await r.json());
@@ -147,7 +149,7 @@ import { probe } from "./probe.js";
         )
           return;
         url.searchParams.set("tab", "1");
-        const r = await fetch(url, { redirect: "error", cache: "no-store" });
+        const r = await fetch(url, { redirect: "error", cache: "no-store", headers: { "X-Shadow-Mirror": location.origin } });
         if (r.status !== 204)
           throw Error("Mirror sign-in expired. Reopen Accounts to reconnect.");
         notify("mirror-connected");

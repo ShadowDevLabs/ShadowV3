@@ -575,8 +575,17 @@ export function accounts(
     res.sendFile(asset("../../../public/assets/js/account-entry.js")),
   );
   shell.get("/probe.js", (_req, res) => res.sendFile(asset("probe.js")));
+  // A CDN pull zone sends its origin's hostname (an approved mirror) as Host, so the browser is on
+  // a saved CDN hostname while the server sees another one. choose.js names the page's origin in
+  // X-Shadow-Mirror; it counts only when it's a saved CDN host. The mirror session itself is kept
+  // under the Host the server sees, so every later request on that pull zone finds it.
+  const cdnMirror = (req) => {
+    const claimed = req.get("x-shadow-mirror");
+    return claimed && claimed !== req.accountOrigin && isCdn(claimed) ? claimed : undefined;
+  };
   shell.post("/challenge", (req, res) => {
-    if (req.headers.origin !== req.accountOrigin) return res.sendStatus(403);
+    const origin = req.headers.origin;
+    if (origin !== req.accountOrigin && !(origin && origin === cdnMirror(req))) return res.sendStatus(403);
     const nonce = token();
     res.cookie(challengeCookie, nonce, { ...cookie, maxAge: 600000 });
     res.json({ challenge: digest(nonce) });
@@ -614,12 +623,14 @@ export function accounts(
     if (
       !validToken(nonce) ||
       !validToken(req.query.code) ||
-      !sql(`UPDATE tickets SET key=?, kind='mirror', binding=NULL, expires=?
-        WHERE key=? AND kind='grant' AND site=? AND binding=? AND expires>?`).run(
+      !sql(`UPDATE tickets SET key=?, kind='mirror', site=?, binding=NULL, expires=?
+        WHERE key=? AND kind='grant' AND site IN (?, ?) AND binding=? AND expires>?`).run(
         digest(session),
+        req.accountOrigin,
         now() + 30 * day,
         digest(req.query.code),
         req.accountOrigin,
+        cdnMirror(req) ?? req.accountOrigin,
         digest(nonce),
         now(),
       ).changes
