@@ -1346,6 +1346,15 @@ class Tab {
       }
     }
 
+    // Errors, failed loads and console errors/warnings from the page, for "Copy debug info"
+    // (debugger.js). Read lazily: the address can change without a new document (pushState).
+    try {
+      window.dewasper?.watchPage(win, client, () => {
+        const url = this.currentUrl(tab) || "";
+        return isTopLevel ? url : `${url} (subframe)`;
+      });
+    } catch {}
+
     // WebRTC can't reveal the user's own public address to the page (privacy-guard.js).
     const page = (() => {
       try {
