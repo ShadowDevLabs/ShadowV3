@@ -67,6 +67,8 @@ const accountService = process.env.SHADOW_ACCOUNT_ORIGIN
 app.all(["/v1/api/account/access/roblox", "/v1/api/native-join"], (_req, res) =>
   res.set("Cache-Control", "no-store").status(503).json({ error: "Roblox is coming soon." }),
 );
+// CDN (Bunny) mirror hostnames for account approval, posted with SHADOW_CDN_KEY.
+if (accountService) app.use("/v1/api/cdn-hosts", accountService.cdnHosts);
 if (accountService) app.use(accountService.middleware);
 // app.get("/v1/api/account/access/roblox", async (req,res) => res.set("Cache-Control","no-store").sendStatus(!accountService || await accountService.allowed(req,"roblox") ? 204 : 403));
 app.get("/v1/api/account/ads", (_req,res) => res.set("Cache-Control","no-store").json({ showAds:true }));

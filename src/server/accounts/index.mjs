@@ -1,6 +1,7 @@
 import express from "express";
 import { blockedSignupName } from "./username.mjs";
 import { accountDomains } from "./domains.mjs";
+import { cdnHostRouter, cdnHostStore } from "./cdn-hosts.mjs";
 import { posix } from "node:path";
 import { features, permissionStore } from "./permissions.mjs";
 import cookieParser from "cookie-parser";
@@ -55,10 +56,12 @@ export function accounts(
   signupFactory,
 ) {
   const primary = origin(env.SHADOW_ACCOUNT_ORIGIN);
-  const { approved, fallback, mirrorForLogin } = accountDomains(
+  let cdnHosts;
+  const { approved, fallback, mirrorForLogin, isCdn } = accountDomains(
     env,
     primary,
     lookupDomain,
+    (hostname) => cdnHosts?.has(hostname),
   );
   const framed = (res, site) =>
     res.set(
@@ -107,6 +110,7 @@ export function accounts(
   db.exec(`CREATE TABLE IF NOT EXISTS dusq_answers (
     uid INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     complete INTEGER NOT NULL, record TEXT NOT NULL)`);
+  cdnHosts = cdnHostStore(db);
   const rules = permissionStore(db, roles);
   const now = Date.now;
   function issue(kind, uid, site, binding, ttl, parent = null) {
@@ -578,22 +582,21 @@ export function accounts(
     res.json({ challenge: digest(nonce) });
   });
   shell.get("/start", (req, res) => {
+    const backup = isCdn(req.accountOrigin) ? "" : fallback(req.accountOrigin);
     res
       .set(
         "Content-Security-Policy",
         "default-src 'none'; script-src 'self'; style-src 'self'; frame-src " +
           primary +
-          " " +
-          fallback(req.accountOrigin) +
+          (backup && " " + backup) +
           "; connect-src 'self' " +
           primary +
-          " " +
-          fallback(req.accountOrigin) +
+          (backup && " " + backup) +
           "; frame-ancestors 'self'; base-uri 'none'",
       )
       .type("html")
       .send(
-        `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>My Account</title><link rel="stylesheet" href="${api}/wrap.css"></head><body data-primary="${primary}" data-fallback="${fallback(req.accountOrigin)}"><p role="status">Connecting to Shadow accounts…</p><script type="module" src="${api}/choose.js"></script></body></html>`,
+        `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>My Account</title><link rel="stylesheet" href="${api}/wrap.css"></head><body data-primary="${primary}" data-fallback="${backup}"><p role="status">Connecting to Shadow accounts…</p><script type="module" src="${api}/choose.js"></script></body></html>`,
       );
   });
   shell.get("/wrap.css", (_req, res) =>
@@ -747,6 +750,8 @@ export function accounts(
     "https://" + host === primary || !!mirrorForLogin("https://" + host);
   return {
     isLoginHost,
+    /** POST/DELETE/GET CDN mirror hostnames with SHADOW_CDN_KEY; mount at /v1/api/cdn-hosts. */
+    cdnHosts: cdnHostRouter(cdnHosts, env.SHADOW_CDN_KEY),
     allowed,
     /** The signed-in member's id on this site, if any. */
     userId: (req) => memberSession(req)?.uid,

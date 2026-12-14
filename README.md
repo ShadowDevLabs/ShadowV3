@@ -112,6 +112,8 @@ DISCORD_BOT_TOKEN=your_bot_token
 SHADOW_ADMIN_DISCORD_IDS=your_discord_user_id,second_admin_user_id
 WAVEAI_KEYS=wave-key-one, wave-key-two
 CSRF_SECRET=your_persistent_random_secret
+# Optional: key for POST /v1/api/cdn-hosts (CDN mirror allow list)
+SHADOW_CDN_KEY=your_random_api_key
 ```
 
 At startup the account service loads optional registration middleware from a sibling `shadow-ops/signup/index.mjs` checkout or `/usr/local/lib/shadow-ops/signup/index.mjs`. Set `SHADOW_SIGNUP_MODULE` to select another installed copy. Deploy the private checkout on each account server to enable signup checks. Without an installed copy Shadow logs a warning and uses its existing registration limits.
@@ -154,6 +156,18 @@ https://:8443 {
 }
 ```
 Use this in place of listing each fallback hostname on 8443. Keep the central login hostname on 443. Reachability probes use a credential-free CORS GET. Credential submission and account management stay within the selected account origin. Allow only mirrors whose DNS and TLS routing you trust.
+
+### CDN mirrors (Bunny pull zones)
+
+A mirror whose DNS points at a CDN never passes the TLS registry, so accounts would refuse it. Save its hostname in the accounts database instead (hostnames or URLs, up to 500 per request):
+
+```sh
+curl -X POST https://any-mirror.example.org/v1/api/cdn-hosts \
+  -H "Authorization: Bearer $SHADOW_CDN_KEY" -H "Content-Type: application/json" \
+  -d '{"hosts": ["mirror.b-cdn.net", "https://learn.example.org"], "note": "pull zone 1"}'
+```
+
+The reply lists `added`, `existing` and `invalid`. `GET` lists saved hosts and `DELETE` with the same body removes them. Saved hosts are approved for accounts and member permissions on every mirror immediately, and get no `:8443` fallback, since that port reaches the CDN, not this server. Without `SHADOW_CDN_KEY` the endpoint answers 503.
 
 ### 5. Set role permissions
 
