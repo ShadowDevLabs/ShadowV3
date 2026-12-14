@@ -378,15 +378,6 @@ export function accounts(
       ...gameStats(req.login.uid),
     }),
   );
-  const isAdmin = (req) =>
-    discord &&
-    admins.has(
-      sql("SELECT discord FROM users WHERE id=?").get(req.login.uid)?.discord,
-    );
-  auth.use("/admin", (req, _res, next) => {
-    if (!isAdmin(req)) fail(403, "Administrator access required.");
-    next();
-  });
   async function guildRoles() {
     const r = await discordFetch(
       "https://discord.com/api/v10/guilds/" + guild + "/roles",
@@ -422,16 +413,9 @@ export function accounts(
         };
       });
   }
-  auth.post("/admin/roles", async (_req, res) =>
-    res.json({
-      guild,
-      roles: await guildRoles(),
-      features,
-      rules: rules.current(),
-    }),
-  );
-  auth.post("/admin/save", async (req, res) => {
-    const { feature, groups, revision } = req.body;
+  // One perk rule (feature -> groups), guarded by its revision. Shared by the account page and
+  // the mirror's admin dashboard.
+  async function saveRule({ feature, groups, revision } = {}, stillAdmin = () => true) {
     if (
       !Object.hasOwn(features, feature) ||
       !Array.isArray(groups) ||
@@ -446,17 +430,19 @@ export function accounts(
     ]);
     if (!groups.every((g) => valid.has(g)))
       fail(400, "A selected role no longer exists. Reload the roles.");
-    if (
-      !isAdmin(req) ||
-      !read(req.headers.authorization.slice(7), "account", req.accountOrigin)
-    )
-      fail(403, "Sign in as an administrator again.");
+    if (!stillAdmin()) fail(403, "Sign in as an administrator again.");
     if (!rules.update(feature, [...new Set(groups)], revision))
       fail(
         409,
         "Another administrator changed this permission. Reload roles and try again.",
       );
-    res.json(rules.current());
+    return rules.current();
+  }
+  const perkModel = async () => ({
+    guild,
+    roles: await guildRoles(),
+    features,
+    rules: rules.current(),
   });
   auth.post("/logout", (req, res) => {
     sql("DELETE FROM tickets WHERE uid=?").run(req.login.uid);
@@ -748,6 +734,24 @@ export function accounts(
     if (sql("SELECT COUNT(*) n FROM game_favorites WHERE uid=?").get(req.member.uid).n > 1000)
       sql("DELETE FROM game_favorites WHERE uid=? AND game NOT IN (SELECT game FROM game_favorites WHERE uid=? ORDER BY added DESC LIMIT 1000)").run(req.member.uid, req.member.uid);
     res.json({ favorites: favoritesOf(req.member.uid) });
+  });
+  // Role perks for the mirror's admin dashboard (admin.html): the same rules the account page
+  // edited, read and saved with this mirror's member cookie. Same-origin JSON only.
+  const isAdminUid = (uid) =>
+    !!discord && admins.has(sql("SELECT discord FROM users WHERE id=?").get(uid)?.discord);
+  const shellAdmin = (req, res, next) => {
+    res.set("Cache-Control", "private, no-store");
+    if (!sameOrigin(req)) return res.sendStatus(403);
+    req.member = shellLogin(req);
+    if (!req.member) return res.status(401).json({ error: "Not signed in." });
+    if (!isAdminUid(req.member.uid))
+      return res.status(403).json({ error: "Administrator access required." });
+    next();
+  };
+  shell.get("/admin/perks", shellAdmin, async (_req, res) => res.json(await perkModel()));
+  shell.post("/admin/perks", gameJson, shellAdmin, async (req, res) => {
+    if (!req.is("application/json")) return res.sendStatus(415);
+    res.json(await saveRule(req.body, () => isAdminUid(req.member.uid)));
   });
   shell.use((_req, res) => res.sendStatus(404));
   function errors(err, _req, res, _next) {

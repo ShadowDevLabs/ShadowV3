@@ -626,10 +626,148 @@ async function renderCloud() {
   ];
 }
 
-function renderPerks() {
-  const open = h("button", { class: "admin-btn admin-primary", type: "button" }, "Open My Account");
-  open.addEventListener("click", openAccount);
-  return h("div", { class: "admin-grid" }, wide(card("Role perks", null, h("p", { class: "admin-hint" }, "Which Discord roles get which perks is edited on the account page (Manage role perks), where it's tied to the accounts server."), h("div", { style: { height: "10px" } }), open)));
+// ------------------------------------------------------------------ role perks
+// Which Discord roles unlock which perks. The rules live on the accounts server (feature -> groups,
+// each with a revision); this edits them from a role's side. Every switch saves at once, one save
+// at a time, so a burst of clicks can't race itself.
+const PERKS_URL = "/v1/api/account/admin/perks";
+const BUILTIN_GROUPS = [
+  { id: "public", name: "Everyone", color: null, note: "Anyone, signed in or not" },
+  { id: "boost", name: "Server boosters", color: "#f47fff", note: "Discord's booster flag" },
+];
+const perkState = { model: null, role: null, query: "", queue: Promise.resolve() };
+
+async function postJson(url, body) {
+  const r = await fetch(url, { method: "POST", credentials: "same-origin", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 401) throw Object.assign(new Error("Administrator access required."), { denied: true });
+  if (!r.ok) throw Object.assign(new Error(data.error || `HTTP ${r.status}`), { status: r.status });
+  return data;
+}
+
+async function renderPerks() {
+  const model = await getJson(PERKS_URL);
+  if (!model) return empty("Accounts aren't enabled on this mirror, so there are no role perks to edit.");
+  perkState.model = model;
+  const groups = () => [...BUILTIN_GROUPS, ...model.roles];
+  const find = (id) => groups().find((g) => g.id === id);
+  if (!find(perkState.role)) perkState.role = model.roles[0]?.id ?? "public";
+  const featureIds = Object.keys(model.features);
+  const has = (f, id) => model.rules[f]?.groups.includes(id);
+  const granted = (id) => featureIds.filter((f) => has(f, id)).length;
+  const tint = (g) => g?.color || "var(--accent)";
+
+  const status = h("p", { class: "admin-perk-status", role: "status" });
+  const say = (text, tone) => {
+    status.textContent = text || "";
+    status.dataset.tone = tone || "";
+  };
+  const search = h("input", { class: "admin-input admin-perk-search", type: "search", placeholder: "Search roles", value: perkState.query, autocomplete: "off" });
+  const list = h("div", { class: "admin-perk-roles", role: "listbox", "aria-label": "Roles" });
+  const head = h("div", { class: "admin-perk-head" });
+  const switches = h("div", { class: "admin-perk-list", role: "group" });
+  const pane = h("div", { class: "admin-perk-pane" }, head, switches, status);
+
+  // h() assigns style keys as properties, which skips custom properties: set those here.
+  const colour = (node, g) => (node.style.setProperty("--c", tint(g)), node);
+  function dot(g) {
+    return colour(h("span", { class: "admin-perk-dot", dataset: g.color || g.id === "public" ? { on: "" } : {} }), g);
+  }
+  function drawList() {
+    const q = perkState.query.trim().toLowerCase();
+    const shown = groups().filter((g) => !q || g.name.toLowerCase().includes(q) || g.id.includes(q));
+    list.replaceChildren(
+      ...shown.map((g, i) => {
+        const n = granted(g.id);
+        const b = h(
+          "button",
+          { class: "admin-perk-role", type: "button", role: "option", title: BUILTIN_GROUPS.includes(g) ? g.note : g.id, dataset: { sep: i && BUILTIN_GROUPS.includes(shown[i - 1]) && !BUILTIN_GROUPS.includes(g) ? "1" : "" } },
+          dot(g),
+          h("span", { class: "admin-perk-name" }, g.name),
+          h("span", { class: "admin-perk-count", dataset: n ? { on: "" } : {} }, String(n)),
+        );
+        colour(b, g).setAttribute("aria-selected", String(g.id === perkState.role));
+        b.addEventListener("click", () => {
+          perkState.role = g.id;
+          drawList();
+          drawPane();
+        });
+        return b;
+      }),
+    );
+    if (!shown.length) list.append(empty("No roles match."));
+  }
+  function drawPane() {
+    const g = find(perkState.role);
+    pane.style.setProperty("--role", tint(g));
+    head.replaceChildren(
+      dot(g),
+      h("div", { class: "admin-perk-title" }, h("strong", {}, g.name), h("span", { class: "admin-hint" }, BUILTIN_GROUPS.includes(g) ? g.note : `Role ${g.id}`)),
+      h("span", { class: "admin-perk-sum" }, `${granted(g.id)} of ${featureIds.length} perks`),
+    );
+    switches.replaceChildren(
+      ...featureIds.map((f) => {
+        const box = h("input", { type: "checkbox", class: "admin-perk-box" });
+        box.checked = has(f, g.id);
+        const everyone = g.id !== "public" && has(f, "public");
+        const row = h(
+          "label",
+          { class: "admin-perk-row", dataset: { feature: f } },
+          box,
+          h("span", { class: "admin-switch", "aria-hidden": "true" }),
+          h("span", { class: "admin-perk-label" }, model.features[f]),
+          everyone ? h("span", { class: "admin-perk-tag", title: "Everyone already has this, so this switch changes nothing" }, "Everyone") : null,
+        );
+        box.addEventListener("change", () => save(f, g.id, box.checked, row, box));
+        return row;
+      }),
+    );
+  }
+  function save(feature, id, on, row, box) {
+    row.dataset.state = "saving";
+    perkState.queue = perkState.queue.then(async () => {
+      let ok = false;
+      try {
+        const set = new Set(model.rules[feature].groups);
+        on ? set.add(id) : set.delete(id);
+        model.rules = await postJson(PERKS_URL, { feature, groups: [...set], revision: model.rules[feature].revision });
+        say(`Saved · ${model.features[feature]} ${on ? "on" : "off"} for ${find(id)?.name ?? id}`, "good");
+        ok = true;
+      } catch (err) {
+        box.checked = !on;
+        row.dataset.state = "";
+        if (err.status === 409) {
+          const fresh = await getJson(PERKS_URL).catch(() => null);
+          if (fresh) Object.assign(model, fresh);
+          say("Another admin changed this perk. Reloaded, try again.", "bad");
+        } else say(err.message, "bad");
+      } finally {
+        drawList();
+        if (perkState.role === id) {
+          // The "Everyone" tags and the count change with each save.
+          drawPane();
+          if (ok) [...switches.children].find((r) => r.dataset.feature === feature)?.setAttribute("data-state", "saved");
+        }
+      }
+    });
+  }
+  search.addEventListener("input", () => {
+    perkState.query = search.value;
+    drawList();
+  });
+  drawList();
+  drawPane();
+  return h(
+    "div",
+    { class: "admin-grid" },
+    wide(
+      card(
+        "Role perks",
+        `Discord server ${model.guild} · ${model.roles.length} roles · saves as you toggle`,
+        h("div", { class: "admin-perks" }, h("div", { class: "admin-perk-side" }, search, list), pane),
+      ),
+    ),
+  );
 }
 function openAccount(e) {
   e?.preventDefault();
