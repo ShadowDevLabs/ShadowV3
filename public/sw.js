@@ -96,13 +96,48 @@ const SEEDED_PAGES = Object("__shadow_pages__");
 // Without this header the server answers shell pages with its decoy.
 const REAL_PAGE = { "X-Requested-With": "XMLHttpRequest" };
 
+// Origin-local page pass only. Storage errors must never stall cookie users.
+function pagePassStore() {
+  return new Promise(function (resolve) {
+    var timer = setTimeout(fail, 1500), finished = false;
+    function finish(result) { finished = true; clearTimeout(timer); resolve(result || ""); }
+    function fail() { finish(""); }
+    try {
+      var open = indexedDB.open("shadow-page-pass", 1);
+      open.onupgradeneeded = function () { open.result.createObjectStore("passes"); };
+      open.onerror = open.onblocked = fail;
+      open.onsuccess = function () {
+        var db = open.result;
+        try {
+          if (finished) return;
+          var tx = db.transaction("passes", "readonly");
+          var store = tx.objectStore("passes");
+          var op = store.get("current");
+          tx.onabort = fail;
+          tx.oncomplete = function () { finish(op.result); };
+        } catch (e) { fail(); } finally { db.close(); }
+      };
+    } catch (e) { fail(); }
+  });
+}
+
+const shellPages = new Set([...PRECACHE_PAGES, "/index.html",
+  ...(SEEDED_PAGES instanceof String ? [] : Object.values(SEEDED_PAGES).map(([path]) => path))]);
+
+function pageHeaders(token) {
+  return token ? { ...REAL_PAGE, "X-Shadow-Pass": token } : REAL_PAGE;
+}
+
 async function precache() {
   if (DEV) return;
   const pages = await caches.open(PAGE_CACHE);
   const assets = await caches.open(STATIC_CACHE);
+  const token = await pagePassStore();
   const add = async (cache, path, key) => {
     try {
-      const res = await fetch(path, { credentials: "same-origin", headers: REAL_PAGE });
+      const protectedPage = cache === pages && new URL(path, self.location.origin).origin === self.location.origin;
+      const res = await fetch(path, { credentials: "same-origin", headers: pageHeaders(protectedPage && token),
+        redirect: protectedPage && token ? "error" : "follow" });
       if (res.ok && res.type === "basic") await cache.put(key, res);
     } catch {}
   };
@@ -123,7 +158,8 @@ async function pageRequest(request, url) {
   // page directly. "manual" keeps redirects legal for a navigation.
   const real = request.destination !== "document";
   try {
-    const res = await fetch(url.href, { credentials: "same-origin", headers: real ? REAL_PAGE : {}, redirect: "manual" });
+    const token = real && url.origin === self.location.origin && shellPages.has(url.pathname) ? await pagePassStore() : "";
+    const res = await fetch(url.href, { credentials: "same-origin", headers: real ? pageHeaders(token) : {}, redirect: "manual" });
     if (res.ok && res.type === "basic") cache.put(pageKey(url), res.clone());
     return res;
   } catch (e) {
