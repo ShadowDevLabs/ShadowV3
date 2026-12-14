@@ -58,7 +58,7 @@
   <!-- Analytics after the page has loaded and gone idle, so it never competes with startup. -->
   <script>addEventListener("load", function () { (window.requestIdleCallback || setTimeout)(function () { var s = document.createElement("script"); s.src = "/ana.js"; s.async = true; document.head.appendChild(s); }, { timeout: 5000 }); }, { once: true });</script>
   <script>window.dataLayer = window.dataLayer || []; function gtag() { dataLayer.push(arguments); } gtag('js', new Date()); gtag('config', 'G-NCTSG4T1B6');</script>
-<script src="//js.rev.iq/phantom.lol" defer></script>
+<script src="//js.rev.iq/phantom.lol" defer onerror="window.__adTagBlocked=1"></script>
 </head>
 
 <body>
@@ -440,12 +440,54 @@ is “mapped the trail before lunch.”</pre>
       script.src = "https://partner.senty.com.au/partner.js";
       document.body.appendChild(script);
       }
+      // Ad blocker check, for people who should see ads: the ad tag failed to load, Google's ad library
+      // never came up, or a bait element got hidden by cosmetic filters. Then, at most once a day, a
+      // message asking them to allow ads or go ad-free. Nothing about the ads themselves changes.
+      const NUDGE_KEY = "adblock-nudge-at";
+      let nudgeChecked = false;
+      function adsBlocked() {
+        if (window.__adTagBlocked) return "tag";
+        if (!(window.googletag && window.googletag.apiReady)) return "gpt";
+        const bait = document.createElement("div");
+        bait.className = "ad-banner adsbox ad-placement pub_300x250 textads";
+        bait.style.cssText = "position:absolute;left:-9999px;top:-9999px;width:1px;height:1px";
+        document.body.appendChild(bait);
+        const hidden = !bait.offsetHeight || getComputedStyle(bait).display === "none" || getComputedStyle(bait).visibility === "hidden";
+        bait.remove();
+        return hidden ? "cosmetic" : null;
+      }
+      function nudgeIfBlocked() {
+        if (nudgeChecked) return;
+        nudgeChecked = true;
+        // Long enough for the tag and Google's library to load on a slow school network.
+        setTimeout(async () => {
+          if (reviqOff) return; // became ad-free meanwhile
+          const why = adsBlocked();
+          if (!why) return;
+          try { window.gtag?.("event", "adblock_detected", { method: why }); } catch {}
+          try {
+            const last = Number(localStorage.getItem(NUDGE_KEY)) || 0;
+            if (Date.now() - last < 86_400_000) return;
+            localStorage.setItem(NUDGE_KEY, String(Date.now()));
+          } catch {}
+          const { toast } = await import("/assets/js/ui.js");
+          toast("Ads keep Shadow free. Allow ads on this site in your ad blocker, or go ad-free with your account.", {
+            title: "Using an ad blocker?",
+            timeout: 30_000,
+            buttons: [
+              { label: "Go ad-free", onclick: () => window.tabs?.createTab("shadow://login") },
+              { label: "Not now", onclick: () => {} },
+            ],
+          });
+        }, 10_000);
+      }
       async function check() {
         try {
           const r = await fetch("/v1/api/account/ads", { cache: "no-store" });
           const { showAds, member: signedIn } = await r.json();
           member = !!signedIn;
           setReviq(!showAds);
+          if (showAds) nudgeIfBlocked();
           if (showAds && !loaded) loadAds();
           else if (!showAds && loaded && !offered) {
             offered = true;
