@@ -195,7 +195,8 @@ if (process.env.SHADOW_WEBCLIENT_DIR) {
 // (src/server/ops.mjs). Only with obfuscation on, since that's what serves the decoy.
 if (ops) console.log(`[shadow-ops] decoy and page pass from shadow-ops ${opsInfo.commit}, installed ${opsInfo.installedAt}`);
 else console.warn("[shadow-ops] not installed: pages are served without the decoy or page pass. Run npm run ops with shadow-ops next to this checkout.");
-const pagePass = ops && process.env.SHADOW_OBFUSCATE !== "off" ? await ops.createPagePass() : null;
+// Support codes (/v1/api/session/debug) open for Shadow administrators, or with SHADOW_PASS_ADMIN_KEY.
+const pagePass = ops && process.env.SHADOW_OBFUSCATE !== "off" ? await ops.createPagePass({ isAdmin: (req) => accountService?.isAdmin(req) ?? false }) : null;
 pagePass?.routes(app);
 const obfuscation = installObfuscation(app, { publicPath, runtime, pass: pagePass });
 // The ad network's loader from Shadow's own domain at a seeded path (src/server/ad-loader.mjs).

@@ -2517,6 +2517,22 @@ class Tab {
               () => toast("Couldn't reach the clipboard.", { timeout: 2000 }),
             ),
       },
+      {
+        // The same text to the server, for someone who can't paste it anywhere: answers a 4-digit code
+        // an admin opens at /v1/api/session/debug (shadow-ops page pass; absent without it).
+        label: "Send debug info to support",
+        onclick: async () => {
+          try {
+            await window.dewasper.refreshPass?.();
+            const r = await fetch("/v1/api/session/debug", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: window.dewasper.dump() }) });
+            const { code } = await r.json();
+            if (!r.ok || !code) throw new Error(String(r.status));
+            toast(`Your support code is ${code}. Share it within an hour.`, { title: "Debug info sent", timeout: 60_000 });
+          } catch {
+            toast("Couldn't send debug info right now. Use Copy debug info instead.", { timeout: 4000 });
+          }
+        },
+      },
     ];
   }
 
