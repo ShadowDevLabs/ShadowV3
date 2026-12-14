@@ -58,7 +58,6 @@
   <!-- Analytics after the page has loaded and gone idle, so it never competes with startup. -->
   <script>addEventListener("load", function () { (window.requestIdleCallback || setTimeout)(function () { var s = document.createElement("script"); s.src = "/ana.js"; s.async = true; document.head.appendChild(s); }, { timeout: 5000 }); }, { once: true });</script>
   <script>window.dataLayer = window.dataLayer || []; function gtag() { dataLayer.push(arguments); } gtag('js', new Date()); gtag('config', 'G-NCTSG4T1B6');</script>
-<script src="//js.rev.iq/phantom.lol" defer onerror="window.__adTagBlocked=1"></script>
 </head>
 
 <body>
@@ -410,8 +409,9 @@ is “mapped the trail before lunch.”</pre>
     // partner's terms): gaining "No ads" offers a reload instead.
     (() => {
       let loaded = false, member = false, offered = false;
-      // RevIQ (in <head>) loads for everyone; ad-free members get it switched off through its own
-      // API (docs.rev.iq/js/setAdsEnabled), queued so it runs whenever the script is ready.
+      // RevIQ loads once the check says ads are on (loadReviq); a member who turns ad-free while it runs
+      // gets it switched off through its own API (docs.rev.iq/js/setAdsEnabled), queued so it runs
+      // whenever the script is ready.
       // Unlike the other networks this applies live, no reload needed. The last answer is kept so a
       // returning ad-free member is switched off before the check comes back, with no flash of ads.
       const REVIQ_KEY = "reviq-ads-off";
@@ -424,6 +424,19 @@ is “mapped the trail before lunch.”</pre>
         globalThis.reviq.push((r) => r.setAdsEnabled(!off));
       }
       try { if (localStorage.getItem(REVIQ_KEY)) setReviq(true); } catch {}
+      // RevIQ's loader: from this domain's seeded path when the server offers one (/v1/api/config
+      // "lib", src/server/ad-loader.mjs), else from RevIQ. Only for people who see ads.
+      let reviqLoaded = false;
+      async function loadReviq() {
+        if (reviqLoaded) return;
+        reviqLoaded = true;
+        let src = "//js.rev.iq/phantom.lol";
+        try { src = (await fetch("/v1/api/config", { cache: "no-store" }).then((r) => r.json())).lib || src; } catch {}
+        const tag = document.createElement("script");
+        tag.src = src;
+        tag.onerror = () => (window.__adTagBlocked = 1);
+        document.head.appendChild(tag);
+      }
       function loadAds() {
       loaded = true;
       const network = document.createElement("script");
@@ -487,7 +500,7 @@ is “mapped the trail before lunch.”</pre>
           const { showAds, member: signedIn } = await r.json();
           member = !!signedIn;
           setReviq(!showAds);
-          if (showAds) nudgeIfBlocked();
+          if (showAds) { loadReviq(); nudgeIfBlocked(); }
           if (showAds && !loaded) loadAds();
           else if (!showAds && loaded && !offered) {
             offered = true;

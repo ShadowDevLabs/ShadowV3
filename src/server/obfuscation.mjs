@@ -822,6 +822,17 @@ export function installObfuscation(app, { publicPath, runtime = new Map(), pass 
   let shell; // prepareShell(), once, and only when obfuscation is on
   const sites = new Map(); // listed domain ("" = default) -> site, least recently used first
   const seedOf = (domain) => (domain ? derive(seed, `host:${domain}`).toString("hex") : seed);
+  let libMounted = false;
+  // One seeded path per domain for the ad network's loader: "/<6 letters>/<8 letters>.js".
+  const libPath = (host) => {
+    const built = site(host);
+    if (built.libPath) return built.libPath;
+    const domain = listedDomain(host) ?? "";
+    const prefix = built.config.prefix.slice(1, -1);
+    let dir;
+    for (let n = 0; !dir || reserved.has(dir) || dir === prefix || `/${dir}` === built.cloudPath; n++) dir = word(derive(seedOf(domain), `lib${n}`), 6);
+    return (built.libPath = `/${dir}/${word(derive(seedOf(domain), "libfile"), 8)}.js`);
+  };
   const site = (host) => {
     const domain = listedDomain(host) ?? "";
     let built = sites.get(domain);
@@ -834,7 +845,8 @@ export function installObfuscation(app, { publicPath, runtime = new Map(), pass 
 
   app.get("/v1/api/config", (req, res) => {
     res.set("Cache-Control", "no-store");
-    res.json(enabled ? site(req.hostname).config : {});
+    // lib: where this domain serves the ad network's loader (ad-loader.mjs), when index.js mounts it.
+    res.json(enabled ? { ...site(req.hostname).config, ...(libMounted ? { lib: libPath(req.hostname) } : {}) } : {});
   });
   if (!enabled) return;
   site(); // build the default site at startup, so a broken source fails now and not on a request
@@ -893,6 +905,11 @@ export function installObfuscation(app, { publicPath, runtime = new Map(), pass 
       return path.endsWith(".wasm") ? Buffer.from(bytes) : bytes.toString();
     },
     wispPath: (host) => site(host).wispPath,
+    /** Serve `handle` at each domain's seeded ad-loader path, and announce it in /v1/api/config. */
+    mountLib(handle) {
+      libMounted = true;
+      app.use((req, res, next) => (req.method === "GET" && req.path === libPath(req.hostname) ? handle(req, res) : next()));
+    },
     proxyConfig: (host) => site(host).config,
     // One seeded path segment per domain for a service mounted under it (astra.mjs), e.g. "/kfqzpa".
     // Six letters, so it can't be the five-letter asset or runtime folders or the seven-letter Wisp path;

@@ -17,6 +17,7 @@ import { build, isBuilt } from "./scripts/build.mjs";
 import { runtimeFiles } from "./src/server/runtime-files.mjs";
 import { domainMatcher, installObfuscation } from "./src/server/obfuscation.mjs";
 import { ops, opsInfo } from "./src/server/ops.mjs";
+import { createAdLoader } from "./src/server/ad-loader.mjs";
 import { syncRouter } from "./src/server/sync.js";
 import { clientKey, rateLimit } from "./src/server/ratelimit.js";
 import { loadSignupGuard } from "./src/server/accounts/signup-guard.mjs";
@@ -197,6 +198,14 @@ else console.warn("[shadow-ops] not installed: pages are served without the deco
 const pagePass = ops && process.env.SHADOW_OBFUSCATE !== "off" ? await ops.createPagePass() : null;
 pagePass?.routes(app);
 const obfuscation = installObfuscation(app, { publicPath, runtime, pass: pagePass });
+// The ad network's loader from Shadow's own domain at a seeded path (src/server/ad-loader.mjs).
+// SHADOW_AD_LOADER: the upstream script URL; "off" loads it from the network's domain as before.
+// Needs obfuscation (that's where the seeded path comes from).
+const adLoaderUpstream = process.env.SHADOW_AD_LOADER ?? "https://js.rev.iq/phantom.lol";
+if (obfuscation && adLoaderUpstream !== "off") {
+  const adLoader = createAdLoader({ upstream: adLoaderUpstream, cacheFile: join(dirname(fileURLToPath(import.meta.url)), "data", "ad-loader.json") });
+  obfuscation.mountLib(adLoader.handle);
+}
 astra.begin();
 if (!obfuscation) {
   const runtimeStatic = { maxAge: 3600000 }; // 1 hour: these change whenever the packages are bumped
