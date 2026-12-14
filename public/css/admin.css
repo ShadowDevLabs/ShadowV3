@@ -460,11 +460,11 @@ html:has(.admin-page) { background: var(--primary); }
 .admin-drawer-body {
   flex: 1;
   overflow: auto;
-  padding: 18px 22px 40px;
-  display: grid;
-  gap: 16px;
-  align-content: start;
+  padding: 20px 24px 48px;
 }
+/* Normal block flow: a grid here shrank the code boxes to fit the panel's height. */
+.admin-drawer-body > * + * { margin-top: 16px; }
+.admin-drawer-card > header .admin-head-actions { display: flex; gap: 8px; }
 .admin-kv {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -473,20 +473,76 @@ html:has(.admin-page) { background: var(--primary); }
 }
 .admin-kv dt { color: var(--muted); }
 .admin-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+/* code boxes: a header with the label and a copy button, then the text */
+.admin-block {
+  border-radius: var(--r);
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, #000 32%, var(--secondary));
+  overflow: hidden;
+}
+.admin-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px 8px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.admin-block-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.admin-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+  background: var(--surface-strong);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.admin-copy:hover { background: var(--surface-hover); }
+.admin-copy:focus-visible { outline: none; box-shadow: var(--ring); }
+.admin-copy[data-done] { color: #86efac; }
+.admin-copy svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .admin-pre {
   margin: 0;
-  padding: 14px;
-  border-radius: var(--r-sm);
-  background: color-mix(in srgb, #000 35%, transparent);
-  border: 1px solid var(--line);
-  font: 12px/1.55 ui-monospace, Menlo, Consolas, monospace;
+  padding: 14px 16px;
+  font: 12.5px/1.6 ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+  color: color-mix(in srgb, var(--text) 88%, transparent);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-height: 520px;
+  max-height: 60vh;
   overflow: auto;
+  tab-size: 2;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
 }
-.admin-drawer-body h3 {
-  margin: 4px 0 0;
+/* JSON keys, strings and numbers, coloured by pretty() */
+.admin-pre .admin-jk { color: var(--accent-light, #93c5fd); }
+.admin-pre .admin-js { color: #a7f3d0; }
+.admin-pre .admin-jn { color: #fcd34d; }
+.admin-pre .admin-jl { color: #f0abfc; }
+.admin-drawer-body > h3 {
+  margin: 26px 0 -4px;
   font-size: 13px;
   font-weight: 600;
   color: var(--muted);

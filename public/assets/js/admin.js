@@ -164,13 +164,91 @@ function closeDrawer() {
   drawer.hidden = true;
 }
 $("drawerClose").addEventListener("click", closeDrawer);
+$("drawerCopy").addEventListener("click", async () => {
+  const label = $("drawerCopy").querySelector("span");
+  const ok = await copyText(`${$("drawerTitle").textContent}\n\n${$("drawerBody").innerText}`);
+  label.textContent = ok ? "Copied" : "Copy failed";
+  setTimeout(() => (label.textContent = "Copy all"), 1600);
+});
 drawer.addEventListener("click", (e) => e.target === drawer && closeDrawer());
 addEventListener("keydown", (e) => e.key === "Escape" && !drawer.hidden && closeDrawer());
 function kv(pairs) {
   return h("dl", { class: "admin-kv" }, pairs.filter(([, v]) => v != null && v !== "").flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
 }
-function pre(text) {
-  return h("pre", { class: "admin-pre" }, typeof text === "string" ? text : JSON.stringify(text, null, 2));
+// ---- copy
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = h("textarea", { value: text, style: { position: "fixed", opacity: "0" } });
+    document.body.append(area);
+    area.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch {}
+    area.remove();
+    return ok;
+  }
+}
+const COPY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
+function copyButton(getText, label = "Copy") {
+  const b = h("button", { class: "admin-copy", type: "button" });
+  const set = (text) => {
+    b.innerHTML = COPY_ICON;
+    b.append(text);
+  };
+  set(label);
+  b.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    const ok = await copyText(getText());
+    if (ok) b.dataset.done = "";
+    set(ok ? "Copied" : "Copy failed");
+    setTimeout(() => {
+      delete b.dataset.done;
+      set(label);
+    }, 1600);
+  });
+  return b;
+}
+
+// ---- code boxes
+
+/** Pretty JSON as DOM nodes (keys, strings, numbers, literals coloured). Never HTML strings: it's logged data. */
+/** JSON.stringify(…, 2) with arrays of plain values on one line ([300, 301, 97], not one per line). */
+const jsonText = (value) =>
+  (JSON.stringify(value, null, 2) ?? String(value)).replace(/\[\s+([^[\]{}]*?)\s+\]/g, (m, inner) => (inner.length < 160 ? `[${inner.replace(/\s*\n\s*/g, " ")}]` : m));
+function prettyJson(value) {
+  const text = jsonText(value);
+  const out = [];
+  const re = /("(?:\\.|[^"\\])*")(\s*:)?|\b(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b|\b(true|false|null)\b/g;
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    if (m[1] && m[2]) out.push(h("span", { class: "admin-jk" }, m[1]), m[2]);
+    else if (m[1]) out.push(h("span", { class: "admin-js" }, m[1]));
+    else if (m[3]) out.push(h("span", { class: "admin-jn" }, m[3]));
+    else out.push(h("span", { class: "admin-jl" }, m[4]));
+    last = m.index + m[0].length;
+  }
+  out.push(text.slice(last));
+  return out;
+}
+/** A titled box with a copy button. value: text, or anything JSON (shown pretty and coloured). */
+function block(title, value) {
+  const isText = typeof value === "string";
+  const text = isText ? value : jsonText(value);
+  return h(
+    "section",
+    { class: "admin-block" },
+    h("div", { class: "admin-block-head" }, h("span", { class: "admin-block-title" }, title), copyButton(() => text)),
+    h("pre", { class: "admin-pre" }, isText ? value : prettyJson(value)),
+  );
+}
+function pre(value) {
+  return block("Data", value);
 }
 function loading(where) {
   where.replaceChildren(empty("Loading…"));
@@ -187,7 +265,7 @@ async function showRef(ref) {
       ["Outcome", pill(p.outcome, outcomeTone(p.outcome))],
       ["Path", p.path],
       ["Score", p.score],
-      ["Proof", `${p.bits} bits · ${num(p.hashes)} hashes in ${num(p.elapsed_ms)} ms · ${num(p.rate)} hashes/s`],
+      ["Proof", p.elapsed_ms == null ? `${p.bits} bits · ${num(p.hashes)} hashes` : `${p.bits} bits · ${num(p.hashes)} hashes in ${num(p.elapsed_ms)} ms · ${num(p.rate)} hashes/s`],
       ["Device", deviceLink(p.device_id)],
       ["Network", p.ip_scope],
       ["Host", p.host],
@@ -197,9 +275,16 @@ async function showRef(ref) {
   const detail = parse(data.failures?.[0]?.detail, {});
   body.push(detail?.signals?.length ? table(detail.signals, [["Signal", (s) => h("span", { class: "admin-tag", dataset: s.hard ? { hard: "" } : {} }, s.id)], ["Weight", (s) => (s.hard ? "hard" : s.weight), { num: true }], ["Detail", (s) => (s.detail == null ? "" : typeof s.detail === "string" ? s.detail : JSON.stringify(s.detail)), { mono: true }]]) : tags(p.signals, HARD));
   for (const f of data.failures ?? []) {
-    body.push(h("h3", {}, f.reason), kv([["IP", f.ip], ["User agent", f.ua]]));
-    if (f.device) body.push(pre(parse(f.device)));
-    if (f.headers) body.push(pre(parse(f.headers)));
+    body.push(h("h3", {}, f.reason), kv([["IP", f.ip], ["User agent", f.ua], ["Logged", `${when(f.at)} (${ago(f.at)})`]]));
+    // Everything but the signals already shown: for a CAPTCHA rejection, the provider's own verdict
+    // (error codes, hostname, challenge time).
+    const d = parse(f.detail, null);
+    if (d && typeof d === "object") {
+      const { signals, ...rest } = d;
+      if (Object.keys(rest).length) body.push(block(f.reason.startsWith("server:") ? "Provider verdict and details" : "Details", rest));
+    }
+    if (f.device) body.push(block("Device report (from the browser)", parse(f.device)));
+    if (f.headers) body.push(block("Request headers", parse(f.headers)));
   }
   $("drawerBody").replaceChildren(...body);
 }
@@ -228,7 +313,7 @@ async function showDevice(id) {
     table(data.passes, [["When", (p) => ago(p.at)], ["Outcome", (p) => pill(p.outcome, outcomeTone(p.outcome))], ["Path", (p) => p.path], ["Score", (p) => num(p.score), { num: true }], ["Network", (p) => p.ip_scope, { mono: true }], ["Signals", (p) => tags(p.signals, HARD)]], (p) => p.ref && showRef(p.ref)),
     h("h3", {}, "Failures"),
     table(data.failures, [["When", (f) => ago(f.at)], ["Reason", (f) => f.reason], ["Source", (f) => f.source], ["Network", (f) => f.ip_scope, { mono: true }]]),
-    ...(latest ? [h("h3", {}, "Latest device report"), pre(parse(latest.device))] : []),
+    ...(latest ? [block("Latest device report", parse(latest.device))] : []),
   );
 }
 async function showReport(code) {
@@ -251,8 +336,8 @@ async function showReport(code) {
     table(recent.passes ?? [], [["When", (p) => ago(p.at)], ["Outcome", (p) => pill(p.outcome, outcomeTone(p.outcome))], ["Score", (p) => num(p.score), { num: true }], ["Device", (p) => deviceLink(p.device_id)], ["Signals", (p) => tags(p.signals, HARD)]], (p) => p.ref && showRef(p.ref)),
     h("h3", {}, "This network's failures, the hour before"),
     table(recent.failures ?? [], [["When", (f) => ago(f.at)], ["Reason", (f) => f.reason], ["Source", (f) => f.source], ["Device", (f) => deviceLink(f.device_id)]]),
-    h("h3", {}, "From the browser"),
-    pre(r.text ?? ""),
+    block("From the browser", r.text ?? ""),
+    block("Request headers (upload)", s.headers ?? {}),
   );
 }
 

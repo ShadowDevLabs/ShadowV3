@@ -58,9 +58,15 @@
     <div class="admin-drawer-card" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
       <header>
         <h2 id="drawerTitle"></h2>
-        <button class="admin-btn admin-icon" id="drawerClose" aria-label="Close">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
-        </button>
+        <div class="admin-head-actions">
+          <button class="admin-btn" id="drawerCopy" title="Copy everything in this panel">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></svg>
+            <span>Copy all</span>
+          </button>
+          <button class="admin-btn admin-icon" id="drawerClose" aria-label="Close">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+          </button>
+        </div>
       </header>
       <div id="drawerBody" class="admin-drawer-body"></div>
     </div>
