@@ -869,17 +869,17 @@ export function installObfuscation(app, { publicPath, runtime = new Map(), pass 
       const ownFrame = req.get("Sec-Fetch-Dest") === "iframe" && req.get("Sec-Fetch-Site") === "same-origin";
       if (req.get(DECOY_HEADER) !== "XMLHttpRequest" && !ownFrame) return res.set("Cache-Control", "no-cache").type("html").send(DECOY);
       // Both of those headers are trivial to forge, so with a page pass gate the real page also needs a
-      // valid pass cookie. A framed request without one gets the decoy, whose loader mints the pass and
+      // valid page pass. A framed request without one gets the decoy, whose loader mints the pass and
       // swaps; an explicit real-page request without one gets 403 (the service worker's precache skips it).
       if (pass) {
-        res.vary("Cookie");
+        res.vary("Cookie").vary("X-Shadow-Pass");
         if (!pass.check(req)) {
           res.set("Cache-Control", "no-store").type("html");
           return req.get(DECOY_HEADER) === "XMLHttpRequest" ? res.status(403).send(DECOY) : res.send(DECOY);
         }
       }
     }
-    res.set("Cache-Control", DECOY && pass && path.endsWith(".html") ? "private, no-cache" : asset.cache);
+    res.set("Cache-Control", DECOY && pass && path.endsWith(".html") ? "private, no-store" : asset.cache);
     if (asset.worker) res.set("Service-Worker-Allowed", "/"); // registered with scope "/" from outside its folder
     res.set("ETag", asset.etag);
     res.vary("Host"); // one URL, a different body per domain: shared caches must not mix them
