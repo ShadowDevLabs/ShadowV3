@@ -2499,11 +2499,14 @@ class Tab {
       { label: "Devtools", onclick: () => this.toggleDevTools() },
       {
         label: "Copy debug info",
+        // Refresh the page pass status first (at most 1.5 s, inside the click's clipboard allowance).
         onclick: () =>
-          navigator.clipboard.writeText(window.dewasper.dump()).then(
-            () => toast("Debug info copied.", { timeout: 1500 }),
-            () => toast("Couldn't reach the clipboard.", { timeout: 2000 }),
-          ),
+          Promise.resolve(window.dewasper.refreshPass?.())
+            .then(() => navigator.clipboard.writeText(window.dewasper.dump()))
+            .then(
+              () => toast("Debug info copied.", { timeout: 1500 }),
+              () => toast("Couldn't reach the clipboard.", { timeout: 2000 }),
+            ),
       },
     ];
   }
