@@ -1,6 +1,7 @@
 // The shell's own prompts, at most one per visit and, apart from What's new, one per PROMPT_GAP:
 //   - What's new: once per release (WHATS_NEW), on the first load after it ships.
-//   - Dusq survey: from the third load, once per account ("Play real Android games in your browser").
+//   - Dusq survey: from the third load, once per account per survey version (DUSQ_SURVEY),
+//     so a bump re-asks everyone who closed it without finishing ("Play real Android games in your browser").
 //   - Account banner (top right): for signed-out visitors from the second load, at most once a week,
 //     and never again after two dismissals or a sign-up. Pages can also ask for a contextual one
 //     through window.shadowPrompts.accountNudge("favorite" | "played", gameName).
@@ -255,8 +256,12 @@ export async function showWhatsNew() {
 
 // ------------------------------------------------------------------ Dusq survey
 const GAMES = ["Roblox", "Brawl Stars", "Clash Royale", "Clash of Clans", "Subway Surfers", "Minecraft", "Free Fire", "Call of Duty", "PUBG Mobile", "Genshin Impact", "Among Us", "Stumble Guys", "Geometry Dash", "Pokémon GO", "TikTok", "Snapchat", "Instagram", "Something else"];
-const PRICES = [["free", "Free only"], ["2", "$2/mo"], ["5", "$5/mo"], ["10", "$10/mo"], ["15+", "$15+/mo"]];
-const PAYMENTS = ["Card", "PayPal", "Apple / Google Pay", "Cash App", "Gift card", "A parent would pay"];
+// Matches DUSQ_SURVEY in src/server/accounts/index.mjs.
+const DUSQ_SURVEY = 2;
+// One price asked as yes or no: a list with "Free only" in it gets free picked almost every time.
+const PRICE = "5";
+const NO_PAY = "No way to pay";
+const PAYMENTS = ["Card", "PayPal", "Apple / Google Pay", "Cash App", "Gift card", "A parent would pay", NO_PAY];
 
 function deviceInfo() {
   return {
@@ -299,7 +304,8 @@ function chips(items, selected, { columns = 3, onChange } = {}) {
 export async function showDusq() {
   const status = await fetch("/v1/api/dusq/status", { cache: "no-store" })
     .then((r) => r.ok ? r.json() : null).catch(() => null);
-  if (!status?.accountId || status.asked || state.dusqAccount === status.accountId || busy()) return false;
+  const closedHere = `${DUSQ_SURVEY}:${status?.accountId}`;
+  if (!status?.accountId || status.asked || state.dusqClosed === closedHere || busy()) return false;
   await styles();
   const a = { use: null, games: new Set(), other: "", price: null, payment: new Set(), contact: "" };
   let sent = false;
@@ -314,7 +320,7 @@ export async function showDusq() {
       partial,
       games,
       other: a.other,
-      price: a.price,
+      price: a.payment.has(NO_PAY) ? undefined : a.price,
       payment: [...a.payment],
       contact: a.contact,
       device: deviceInfo(),
@@ -328,11 +334,11 @@ export async function showDusq() {
 
   sheet(
     ({ show, close, relabel }) => {
-      const COUNT = 4;
+      const COUNT = 5;
       const step = (n, direction = 1) => pages[n](direction);
       const finishSurvey = async () => {
         if (saving || sent) return;
-        if (await send(false)) return step(4);
+        if (await send(false)) return step(5);
         show(h("div", {}, h("h2", {}, "Answer couldn’t be saved"), h("p", {}, "Check that you’re still signed into the same Shadow account."),
           h("button", { class: "sp-btn primary", type: "button", onclick: finishSurvey }, "Try again")));
       };
@@ -384,21 +390,47 @@ export async function showDusq() {
           });
           sync();
         },
-        // 2. Would you pay, how much, how?
+        // 2. Can they pay at all? Asked before the price so the price answer can be read against it.
         (direction) => {
-          const payment = h("div", { class: "sp-reveal" }, h("span", { class: "sp-label" }, "How would you pay?"), chips(PAYMENTS, a.payment));
-          const sync = () => {
-            payment.hidden = !a.price || a.price === "free";
-            relabel(a.price ? "Next" : "Skip");
-          };
-          const price = chips(PRICES, { get: () => a.price, set: (v) => (a.price = v) }, { columns: 5, onChange: sync });
-          show(h("div", {}, h("h2", {}, "Would you pay for it?"), h("p", {}, "No commitment, it just helps us price it right."), price, payment), {
+          let grid;
+          const sync = () => relabel(a.payment.size ? "Next" : "Skip");
+          grid = chips(PAYMENTS, a.payment, {
+            columns: 2,
+            onChange: (v) => {
+              // "No way to pay" and an actual way to pay can't both be true.
+              if (a.payment.has(v)) for (const other of [...a.payment]) if ((v === NO_PAY) !== (other === NO_PAY)) a.payment.delete(other);
+              grid.querySelectorAll("button").forEach((b) => b.repaint?.());
+              sync();
+            },
+          });
+          show(h("div", {}, h("h2", {}, "How could you pay for things online?"), h("p", {}, "Pick any you could actually use."), grid), {
             direction,
-            nav: { count: COUNT, at: 2, back: () => step(1, -1), next: () => step(3) },
+            nav: { count: COUNT, at: 2, back: () => step(1, -1), next: () => step(a.payment.has(NO_PAY) ? 4 : 3) },
           });
           sync();
         },
-        // 3. Early access?
+        // 3. One price, yes or no. Picking an answer moves on.
+        (direction) => {
+          const pick = (value) => () => {
+            a.price = value;
+            setTimeout(() => step(4), reduced ? 0 : 140);
+          };
+          const answers = h(
+            "div",
+            { class: "sp-choices" },
+            [[PRICE, "💳", `Yes, $${PRICE}/mo`], ["free", "🆓", "Only if it’s free"]].map(([value, emoji, text]) => {
+              const b = h("button", { class: "sp-choice", type: "button", onclick: pick(value) }, h("span", { class: "emoji" }, emoji), h("span", {}, text));
+              b.classList.toggle("on", a.price === value);
+              return b;
+            }),
+          );
+          show(h("div", {}, h("h2", {}, `Would you pay $${PRICE} a month for it?`), h("p", {}, "Be honest, it helps us decide what to build."), answers), {
+            direction,
+            nav: { count: COUNT, at: 3, back: () => step(2, -1), next: () => step(4) },
+          });
+          relabel(a.price ? "Next" : "Skip");
+        },
+        // 4. Early access?
         (direction) => {
           const input = h("input", { class: "sp-input", type: "text", maxLength: 120, autocomplete: "email", placeholder: "Email or Discord username", value: a.contact, "data-autofocus": "" });
           const finish = () => {
@@ -409,10 +441,10 @@ export async function showDusq() {
           input.oninput = () => relabel(input.value.trim() ? "Finish" : "Skip");
           show(h("div", {}, h("h2", {}, "Want early access?"), h("p", {}, "Leave your email or Discord and we'll reach out when it's ready. Totally optional."), input), {
             direction,
-            nav: { count: COUNT, at: 3, back: () => step(2, -1), next: finish, nextIcon: I.check, nextLabel: a.contact ? "Finish" : "Skip" },
+            nav: { count: COUNT, at: 4, back: () => step(a.payment.has(NO_PAY) ? 2 : 3, -1), next: finish, nextIcon: I.check, nextLabel: a.contact ? "Finish" : "Skip" },
           });
         },
-        // 4. Thanks
+        // 5. Thanks
         () => {
           const reach = !!a.contact;
           show(
@@ -435,7 +467,7 @@ export async function showDusq() {
       // Closed partway: keep what they did answer.
       onClose: async () => {
         if (a.use && !sent) await send(true); // saved or not, don't ask again on this browser
-        state.dusqAccount = status.accountId;
+        state.dusqClosed = closedHere;
         save();
       },
     },

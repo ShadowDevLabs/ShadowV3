@@ -83,7 +83,8 @@ export function dusqRouter({ file, survey, adminKey = process.env.SHADOW_DUSQ_KE
       games: use === "no" ? undefined : list(b.games, 30, 60),
       other: use === "no" ? undefined : clip(b.other, 300) || undefined,
       price: use === "no" ? undefined : price,
-      payment: price && price !== "free" ? list(b.payment, 6, 30) : undefined,
+      // Asked before the price, so who can pay at all is known whatever they answer there.
+      payment: use === "no" ? undefined : list(b.payment, 8, 30),
       contact: use === "no" ? undefined : clip(b.contact, 120) || undefined,
       host: clip(req.headers.host, 120),
       device: device(b.device, req.get("user-agent") ?? ""),
@@ -104,7 +105,7 @@ export function dusqRouter({ file, survey, adminKey = process.env.SHADOW_DUSQ_KE
     if (!ok) return res.status(403).type("text").send("Sign in as a Shadow administrator on this site, or add ?key=SHADOW_DUSQ_KEY.");
     const rows = [...readLegacy(), ...(survey?.rows() ?? [])].sort((a, b) => b.at.localeCompare(a.at));
     if (req.query.format === "json") return res.json(rows);
-    const cols = ["at", "accountId", "accountName", "gamesPlayed", "totalPlays", "hoursPlayed", "playHistory", "use", "partial", "games", "other", "price", "payment", "contact", "host", "os", "browser", "mobile", "screen"];
+    const cols = ["at", "v", "accountId", "accountName", "gamesPlayed", "totalPlays", "hoursPlayed", "playHistory", "use", "partial", "games", "other", "price", "payment", "contact", "host", "os", "browser", "mobile", "screen"];
     if (req.query.format === "csv") {
       const lines = [cols.join(",")];
       for (const r of rows) {
@@ -137,7 +138,7 @@ export function dusqRouter({ file, survey, adminKey = process.env.SHADOW_DUSQ_KE
 <style>body{font:14px/1.5 system-ui,sans-serif;background:#0b0d14;color:#e8e9ef;margin:0;padding:28px;max-width:1100px}h1{margin:0 0 4px}a{color:#9db4ff}.top{display:flex;gap:12px;flex-wrap:wrap;margin:18px 0}.top div{background:#151926;border:1px solid #262c3f;border-radius:12px;padding:12px 16px}.top b{display:block;font-size:24px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px}section{background:#121521;border:1px solid #232838;border-radius:12px;padding:12px 16px}h2{font-size:14px;margin:0 0 8px;color:#aab}table{width:100%;border-collapse:collapse}td{padding:3px 0}td:nth-child(2){text-align:right;padding:0 8px;width:1%}td:nth-child(3){width:35%}td i{display:block;height:6px;border-radius:3px;background:#6d7cff}.list td{border-top:1px solid #232838;padding:6px 8px 6px 0;vertical-align:top}.list{margin-top:14px}</style>
 <h1>Dusq interest</h1><div>Export: <a href="?format=csv${keyParam}">CSV</a> · <a href="?format=json${keyParam}">JSON</a></div>
 <div class=top><div><b>${rows.length}</b>answers</div><div><b>${rows.filter((r) => r.use === "yes").length}</b>yes</div><div><b>${rows.filter((r) => r.use === "maybe").length}</b>maybe</div><div><b>${rows.filter((r) => r.use === "no").length}</b>no</div><div><b>${interested.filter((r) => r.price && r.price !== "free").length}</b>would pay</div><div><b>${interested.filter((r) => r.contact).length}</b>left contact</div></div>
-<div class=grid>${table("Games and apps", count((r) => r.games ?? []))}${table("Price", count((r) => (r.price ? (r.price === "free" ? "Free only" : "$" + r.price + "/mo") : undefined)))}${table("Payment", count((r) => r.payment ?? []))}${table("Device", count((r) => r.device?.os))}${table("Browser", count((r) => r.device?.browser))}${table("Mobile", count((r) => (r.device ? (r.device.mobile ? "mobile" : "desktop") : undefined)))}</div>
+<div class=grid>${table("Games and apps", count((r) => r.games ?? []))}${table("Price", count((r) => (r.price ? (r.price === "free" ? "Free only" : "$" + r.price + "/mo") : undefined)))}${table("Way to pay", count((r) => r.payment ?? []))}${table("Device", count((r) => r.device?.os))}${table("Browser", count((r) => r.device?.browser))}${table("Mobile", count((r) => (r.device ? (r.device.mobile ? "mobile" : "desktop") : undefined)))}</div>
 <section class=list><h2>Latest respondents</h2><table><thead><tr><th>Account</th><th>Interest</th><th>Games played</th><th>Opens</th><th>Hours</th><th>Play history</th></tr></thead><tbody>${rows.slice(0, 200).map(respondentRow).join("")}</tbody></table></section>
 <section class=list><h2>Latest with contact or comments</h2><table>${interested.filter((r) => r.contact || r.other).slice(0, 200).map((r) => `<tr><td>${esc(r.accountName ?? "Legacy anonymous")}</td><td>${esc(r.at.slice(0, 16).replace("T", " "))}</td><td>${esc(r.use)}</td><td>${esc(r.contact ?? "")}</td><td>${esc((r.games ?? []).join(", "))}${r.other ? " · " + esc(r.other) : ""}</td><td>${esc(r.price ? (r.price === "free" ? "free" : "$" + r.price) : "")} ${esc((r.payment ?? []).join(", "))}</td></tr>`).join("") || "<tr><td>None yet.</td></tr>"}</table></section>`);
   });

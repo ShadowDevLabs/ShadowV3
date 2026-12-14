@@ -11,6 +11,9 @@ import { mkdirSync, chmodSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+/** Bump when the Dusq survey changes: partial answers to older versions are asked again. */
+export const DUSQ_SURVEY = 2;
+
 const derive = promisify(argon2);
 const token = () => randomBytes(32).toString("base64url");
 const digest = (value) =>
@@ -757,16 +760,19 @@ export function accounts(
       async status(req) {
         const uid = memberSession(req)?.uid;
         if (!uid || !(await approved("https://" + req.headers.host))) return null;
-        const row = sql("SELECT complete FROM dusq_answers WHERE uid=?").get(uid);
-        // asked: any answer, partial too, so the survey doesn't come back on other mirrors.
-        return { accountId: uid, complete: !!row?.complete, asked: !!row };
+        const row = sql("SELECT complete, record FROM dusq_answers WHERE uid=?").get(uid);
+        // asked: a finished answer, or a partial one to the current survey, so it doesn't come back
+        // on other mirrors. A partial answer to an older version gets the current one.
+        let version = 1;
+        try { version = JSON.parse(row?.record ?? "{}").v ?? 1; } catch {}
+        return { accountId: uid, complete: !!row?.complete, asked: !!row && (!!row.complete || version >= DUSQ_SURVEY) };
       },
       save(uid, answer) {
         limit("dusq:" + uid, 12);
         const accountName = sql("SELECT name FROM users WHERE id=?").get(uid).name;
         const games = sql("SELECT game, label, plays, seconds FROM game_plays WHERE uid=? ORDER BY seconds DESC, game").all(uid);
         const seconds = games.reduce((sum, game) => sum + game.seconds, 0);
-        const record = { ...answer, accountId: uid, accountName, gamesPlayed: games.length,
+        const record = { ...answer, v: DUSQ_SURVEY, accountId: uid, accountName, gamesPlayed: games.length,
           totalPlays: games.reduce((sum, game) => sum + game.plays, 0), hoursPlayed: seconds / 3600,
           playHistory: games.map((game) => ({ ...game, hours: game.seconds / 3600 })) };
         sql(`INSERT INTO dusq_answers(uid,complete,record) VALUES(?,?,?) ON CONFLICT(uid) DO UPDATE

@@ -257,6 +257,14 @@ test(
     assert.equal((await hit(mirror, survey, { ...answer, partial: true }, cookie)).status, 204);
     const afterPartial = (await hit(mirror, survey + "/status", undefined, cookie)).body;
     assert.deepEqual([afterPartial.complete, afterPartial.asked], [false, true]);
+    // A partial answer to an older survey version is asked again; the next answer replaces it.
+    {
+      const { DatabaseSync } = await import("node:sqlite");
+      const raw = new DatabaseSync(join(dir, "accounts.sqlite"));
+      raw.prepare("UPDATE dusq_answers SET record=json_remove(record, '$.v') WHERE uid=?").run(accountId);
+      raw.close();
+      assert.equal((await hit(mirror, survey + "/status", undefined, cookie)).body.asked, false);
+    }
     assert.equal((await hit(mirror, survey, answer, cookie)).status, 204);
     assert.equal((await hit(mirror, survey + "/status", undefined, cookie)).body.complete, true);
     await play("Three", 60);
