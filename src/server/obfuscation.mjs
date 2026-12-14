@@ -846,7 +846,7 @@ export function installObfuscation(app, { publicPath, runtime = new Map(), pass 
   app.get("/v1/api/config", (req, res) => {
     res.set("Cache-Control", "no-store");
     // lib: where this domain serves the ad network's loader (ad-loader.mjs), when index.js mounts it.
-    res.json(enabled ? { ...site(req.hostname).config, ...(libMounted ? { lib: libPath(req.hostname) } : {}) } : {});
+    res.json(enabled ? { ...site(req.hostname).config, ...(process.env.SHADOW_WISP_ACCESS_DB ? { restrictedWisp: true } : {}), ...(libMounted ? { lib: libPath(req.hostname) } : {}) } : {});
   });
   if (!enabled) return;
   site(); // build the default site at startup, so a broken source fails now and not on a request
