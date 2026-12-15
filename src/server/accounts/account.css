@@ -556,7 +556,11 @@ button:disabled {
   border: 4px solid transparent;
   border-radius: 999px;
   background-clip: padding-box;
+  min-height: 32px;
 }
+::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active { background-color: color-mix(in srgb, var(--accent) 70%, transparent); }
 
 /* Storage-access gate: the browser wants this site opened in its own window once before the
    embedded page may use its sign-in. */

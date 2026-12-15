@@ -533,8 +533,6 @@ html:has(.admin-page) { background: var(--primary); }
   max-height: 60vh;
   overflow: auto;
   tab-size: 2;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 /* JSON keys, strings and numbers, coloured by pretty() */
 .admin-pre .admin-jk { color: var(--accent-light, #93c5fd); }
@@ -760,18 +758,11 @@ html:has(.admin-page) { background: var(--primary); }
   .admin-live i, .admin-table tr[data-fresh] td { animation: none !important; }
 }
 
-/* Tables: cells line up on one baseline; a wide table scrolls with a thin, quiet bar instead of the
-   system one, and the Signals column takes the spare width and wraps its tags. */
+/* Tables: cells line up on one baseline; a wide table scrolls (themes.css styles the bar), and the
+   Signals column takes the spare width and wraps its tags. */
 .admin-table td { vertical-align: middle; }
 .admin-table td.admin-mono { line-height: 1.5; }
 .admin-table .admin-grow { width: 100%; min-width: 180px; }
 .admin-table .admin-tags { flex-wrap: wrap; }
-.admin-table-wrap {
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
-}
-.admin-table-wrap::-webkit-scrollbar { height: 8px; }
-.admin-table-wrap::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 999px; }
-.admin-table-wrap::-webkit-scrollbar-track { background: transparent; }
 .admin-table tr[data-click]:focus-visible td { background: var(--surface-hover); outline: none; }
 .admin-table td:not(.admin-grow) { white-space: nowrap; }

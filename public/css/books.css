@@ -267,10 +267,6 @@ input[type="search"]::placeholder { color: var(--text-muted); opacity: .4; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-::-webkit-scrollbar { width: 5px; }
-::-webkit-scrollbar-track { background: var(--primary-dark); }
-::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: var(--accent); }
 
 @media (max-width: 600px) {
   header, .controls, .shelf { padding-left: 14px; padding-right: 14px; }

@@ -188,3 +188,25 @@
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
+
+/* Scrollbars, everywhere in Shadow's own pages: a slim inset thumb with no track, accent while
+   hovered or dragged. Don't set scrollbar-width/scrollbar-color on an element to tweak these:
+   Chrome drops every ::-webkit-scrollbar rule for an element that has either. (scrollbar-width:
+   none, to hide one, is fine.) Firefox, which has no ::-webkit-scrollbar, gets the thin version. */
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border: 4px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+  min-height: 32px;
+  min-width: 32px;
+}
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active { background-color: color-mix(in srgb, var(--accent) 70%, transparent); }
+::-webkit-scrollbar-button { display: none; }
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+}

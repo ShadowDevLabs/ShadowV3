@@ -176,16 +176,6 @@ body {
   color: var(--hover-danger);
 }
 
-::-webkit-scrollbar {
-  width: 10px;
-}
-
-::-webkit-scrollbar-thumb {
-  background: var(--line-strong);
-  border-radius: 10px;
-  border: 3px solid transparent;
-  background-clip: content-box;
-}
 
 /* ---- search, grouping, per-entry delete ---- */
 
