@@ -374,6 +374,9 @@ app.get(process.env.SHADOW_SINGLEFILE_PACK_PATH || "/v1/api/sf/pack", (req, res)
 const metrics = await createMetrics({
   file: join(dirname(fileURLToPath(import.meta.url)), "data", "metrics.sqlite"),
   secret: process.env.SHADOW_PASS_SECRET || process.env.SHADOW_UI_SEED || "",
+  // Every worker writes pings into the same file; the first one takes the minute samples.
+  sampler: !cluster.isWorker || cluster.worker.id === 1,
+  worker: cluster.worker?.id ?? 0,
   gauges: {
     wisp: () => [...wispOpen.values()].reduce((a, b) => a + b, 0),
     wispClients: () => wispOpen.size,

@@ -569,6 +569,10 @@ function liveFeed(max = 200) {
     (e) => (e.type === "report" ? showReport(e.row.code) : openBlock(blockRow(e.row))),
     { max, placeholder: "Waiting for new activity…" },
   );
+  // Only the feed's own kinds: anything else on the socket (the traffic numbers, or a kind a newer
+  // server sends to a page loaded before it) isn't a line here.
+  const add = t.add;
+  t.add = (e) => (e.type === "pass" || e.type === "report" || (e.type === "failure" && e.row.reason)) && add(e);
   return t;
 }
 
