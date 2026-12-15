@@ -391,8 +391,39 @@ app.post("/v1/api/presence", presenceLimit, express.text({ type: "*/*", limit: "
   let body = {};
   try { body = JSON.parse(req.body || "{}"); } catch {}
   if (body.leave) metrics.leave(body.id);
-  else metrics.ping({ id: body.id, scope: presenceScope(req.ip), ua: req.get("User-Agent") ?? "", host: req.hostname, visible: body.visible });
+  else {
+    // Signed-in members count as such (the member cookie on this mirror), and their account's "seen".
+    let uid = null;
+    try { uid = accountService?.userId(req) ?? null; } catch {}
+    metrics.ping({ id: body.id, scope: presenceScope(req.ip), ua: req.get("User-Agent") ?? "", host: req.hostname, visible: body.visible, uid });
+    if (uid != null) try { accountService.touch(uid); } catch {}
+  }
   res.status(204).end();
+});
+// A game on screen (public/pages/embed/index.html), once a minute: players per game.
+app.post("/v1/api/presence/game", presenceLimit, express.text({ type: "*/*", limit: "1kb" }), (req, res) => {
+  let body = {};
+  try { body = JSON.parse(req.body || "{}"); } catch {}
+  metrics.game({ id: body.id, scope: presenceScope(req.ip), ua: req.get("User-Agent") ?? "", game: body.game, label: body.label });
+  res.status(204).end();
+});
+const adminOnly = async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  if (await Promise.resolve(accountService?.isAdmin(req)).catch(() => false)) return true;
+  res.status(403).json({ error: "admin" });
+  return false;
+};
+// Accounts: totals, sign-ups and activity per day, members' games (src/server/accounts).
+app.get("/v1/api/admin/members", async (req, res) => {
+  if (!(await adminOnly(req, res))) return;
+  if (!accountService?.stats) return res.status(404).json({ error: "Accounts aren't enabled on this server." });
+  res.json({ ...accountService.stats({ days: 30 }), online: metrics.current().signedIn });
+});
+// Astra cloud games: demand, also when Astra is off here now (what it logged before).
+app.get("/v1/api/admin/cloud", async (req, res) => {
+  if (!(await adminOnly(req, res))) return;
+  const days = Math.min(Math.max(Math.floor(Number(req.query.days)) || 7, 1), 90);
+  res.json({ enabled: !!astra.enabled, ...(await astra.demandSummary(days)) });
 });
 app.get("/v1/api/admin/metrics", async (req, res) => {
   res.set("Cache-Control", "private, no-store");
@@ -414,7 +445,7 @@ app.get("/v1/api/admin/overview", async (req, res) => {
     uptime: up < 3600 ? `${Math.round(up / 60)} min` : up < 86400 ? `${Math.round(up / 3600)} h` : `${Math.round(up / 86400)} d`,
     ops: opsInfo && { commit: opsInfo.commit, installedAt: opsInfo.installedAt },
     pass: !!pagePass,
-    astra: !!astra.enabled,
+    astra: !!astra.enabled || (await astra.demandSummary(30).then((d) => d.days.some((x) => x.joins || x.starts), () => false)),
     accounts: !!accountService,
   });
 });

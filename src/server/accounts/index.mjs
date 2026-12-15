@@ -101,6 +101,11 @@ export function accounts(
   // Each account's sync code (public/assets/js/sync.js): signed-in members sync through it.
   if (!sql("PRAGMA table_info(users)").all().some((c) => c.name === "sync"))
     db.exec("ALTER TABLE users ADD COLUMN sync TEXT");
+  // For the admin dashboard's Members numbers: when an account was made (unknown before this column)
+  // and when it last had Shadow open (the shell's presence ping, at most every 5 minutes).
+  for (const col of ["created", "seen"])
+    if (!sql("PRAGMA table_info(users)").all().some((c) => c.name === col))
+      db.exec(`ALTER TABLE users ADD COLUMN ${col} INTEGER`);
   // What members play and favourite (the games library and the embed page report these).
   db.exec(`CREATE TABLE IF NOT EXISTS game_plays(uid INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, game TEXT NOT NULL,
       label TEXT NOT NULL DEFAULT '', plays INTEGER NOT NULL DEFAULT 0, seconds INTEGER NOT NULL DEFAULT 0, last INTEGER NOT NULL DEFAULT 0,
@@ -346,8 +351,8 @@ export function accounts(
     }
     if (registering) {
       user = sql(
-        "INSERT INTO users(name,salt,hash) VALUES(?,?,?) ON CONFLICT(name) DO NOTHING RETURNING id",
-      ).get(name.toLowerCase(), salt, hash);
+        "INSERT INTO users(name,salt,hash,created,seen) VALUES(?,?,?,?,?) ON CONFLICT(name) DO NOTHING RETURNING id",
+      ).get(name.toLowerCase(), salt, hash, Date.now(), Date.now());
       if (!user) fail(409, "That username is unavailable.");
     } else if (!user || !timingSafeEqual(hash, user.hash))
       fail(401, "Username or password is incorrect.");
@@ -770,6 +775,43 @@ export function accounts(
     allowed,
     /** The signed-in member's id on this site, if any. */
     userId: (req) => memberSession(req)?.uid,
+    /** Notes that a member has Shadow open (presence pings); writes at most every 5 minutes. */
+    touch(uid) {
+      const t = Date.now();
+      sql("UPDATE users SET seen=? WHERE id=? AND (seen IS NULL OR seen < ?)").run(t, uid, t - 300_000);
+    },
+    /** Account numbers for the admin dashboard. */
+    stats({ days = 30 } = {}) {
+      const t = Date.now();
+      const count = (where = "1", ...args) => sql(`SELECT COUNT(*) n FROM users WHERE ${where}`).get(...args).n;
+      const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
+      const since = t - days * 86_400_000;
+      const signups = new Map();
+      for (const r of sql("SELECT created FROM users WHERE created >= ?").all(since)) {
+        const d = dayOf(r.created);
+        signups.set(d, (signups.get(d) ?? 0) + 1);
+      }
+      const games = sql(`SELECT game, MAX(label) label, COUNT(*) players, SUM(plays) plays, SUM(seconds) seconds
+        FROM game_plays GROUP BY game ORDER BY players DESC, seconds DESC LIMIT 25`).all();
+      const recentGames = sql(`SELECT game, MAX(label) label, COUNT(*) players, SUM(seconds) seconds
+        FROM game_plays WHERE last >= ? GROUP BY game ORDER BY players DESC, seconds DESC LIMIT 25`).all(t - 7 * 86_400_000);
+      return {
+        total: count(),
+        linked: count("discord IS NOT NULL"),
+        premium: count("premium = 1"),
+        boosters: count("boost = 1"),
+        createdKnown: count("created IS NOT NULL"),
+        new24h: count("created >= ?", t - 86_400_000),
+        new7d: count("created >= ?", t - 7 * 86_400_000),
+        active24h: count("seen >= ?", t - 86_400_000),
+        active7d: count("seen >= ?", t - 7 * 86_400_000),
+        active30d: count("seen >= ?", t - 30 * 86_400_000),
+        signups: [...signups].map(([day, n]) => ({ day, n })).sort((a, b) => a.day.localeCompare(b.day)),
+        games,
+        recentGames,
+        survey: sql("SELECT COUNT(*) n FROM dusq_answers WHERE complete = 1").get().n,
+      };
+    },
     /** Whether the signed-in member is a Shadow administrator (SHADOW_ADMIN_DISCORD_IDS). */
     async isAdmin(req) {
       const uid = memberSession(req)?.uid;

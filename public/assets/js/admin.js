@@ -2,7 +2,8 @@
 //   /v1/api/admin/overview              what this mirror runs (index.js)
 //   /v1/api/session/admin/*             bot gate stats, lookups, support codes (shadow-ops page pass)
 //   /v1/api/dusq/admin?format=json      Dusq interest survey (dusq.mjs)
-//   /v1/api/play/demand                 cloud game queue demand (astra.mjs / cloud-queue.mjs)
+//   /v1/api/admin/cloud                 cloud game queue demand (astra.mjs / cloud-queue.mjs)
+//   /v1/api/admin/metrics, /members     traffic, games and accounts (metrics.mjs, accounts)
 // Every route checks the signed-in account itself; this page only draws what it gets.
 // Class names are static literals (`class:`) so the obfuscation renamer can follow them; state goes in
 // data- attributes.
@@ -47,6 +48,8 @@ const parse = (json, fallback = null) => {
 function card(title, hint, ...body) {
   return h("section", { class: "admin-card" }, h("div", { class: "admin-card-head" }, h("h2", {}, title), hint ? h("span", { class: "admin-hint" }, hint) : null), ...body);
 }
+/** Two (or more) cards sharing a full row, so a pair doesn't leave the grid's third column empty. */
+const pair = (...cards) => h("div", { class: "admin-pair" }, ...cards);
 function wide(el) {
   el.dataset.wide = "";
   return el;
@@ -129,9 +132,11 @@ function areaChart(points, key, { line, label = key, lineLabel = line, start, en
   const W = 1000, H = 220, top = 10, bottom = 6, left = 0;
   const t0 = start ?? points[0].t, t1 = Math.max(end ?? points.at(-1).t, t0 + 1);
   const max = Math.max(4, ...points.map((p) => Math.max(p[key] || 0, line ? p[line] || 0 : 0)));
+  // Four even ticks on round numbers (1, 2, 2.5 or 5 times a power of ten).
   const nice = (() => {
-    const step = 10 ** Math.floor(Math.log10(max));
-    return Math.ceil(max / step) * step;
+    const raw = max / 4, mag = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 2, 2.5, 5, 10].map((f) => f * mag).find((v) => v >= raw);
+    return Math.max(4, Math.round(step * 4));
   })();
   const x = (t) => left + ((t - t0) / (t1 - t0)) * (W - left - 4);
   const y = (v) => top + (1 - v / nice) * (H - top - bottom);
@@ -575,6 +580,8 @@ let overview = null;
 const SECTIONS = [
   { id: "overview", label: "Overview", render: renderOverview },
   { id: "traffic", label: "Traffic", render: renderTraffic },
+  { id: "games", label: "Games", render: renderGames },
+  { id: "members", label: "Members", when: () => overview?.accounts, render: renderMembers },
   { id: "gate", label: "Bot gate", when: () => overview?.pass, render: renderGate },
   { id: "codes", label: "Support codes", when: () => overview?.pass, render: renderCodes },
   { id: "lookup", label: "Lookup", when: () => overview?.pass, render: renderLookup },
@@ -610,7 +617,7 @@ async function render() {
   try {
     const nodes = await section.render();
     if (token !== renderToken) return;
-    view.replaceChildren(...[nodes].flat());
+    view.replaceChildren(...[nodes].flat().filter(Boolean));
     view.style.animation = "none";
     void view.offsetWidth;
     view.style.animation = "";
@@ -631,7 +638,7 @@ async function renderOverview() {
     getJson(`/v1/api/admin/metrics?hours=${hours()}`).catch(() => null),
     overview.pass ? getJson(`/v1/api/session/admin/stats?hours=${hours()}`).catch(() => null) : null,
     getJson("/v1/api/dusq/admin?format=json").catch(() => null),
-    overview.astra ? getJson(`/v1/api/play/demand?days=${Math.max(1, Math.ceil(hours() / 24))}`).catch(() => null) : null,
+    overview.astra ? getJson(`/v1/api/admin/cloud?days=${Math.max(1, Math.ceil(hours() / 24))}`).catch(() => null) : null,
     overview.pass ? getJson("/v1/api/session/admin/reports").catch(() => null) : null,
   ]);
   const out = [];
@@ -714,8 +721,9 @@ async function renderTraffic() {
   const n = m.now;
   const k = {
     users: kpi(num(n.users), "online now", "good"),
-    windows: kpi(num(n.windows), "Shadow windows open"),
-    visible: kpi(num(n.visible), "in the foreground"),
+    windows: kpi(num(n.windows), `windows open · ${num(n.visible)} in front`),
+    signedIn: kpi(num(n.signedIn), "signed in now"),
+    gaming: kpi(num(n.gaming), "playing games now"),
     wisp: kpi(num(n.wisp), "proxy connections"),
   };
   const peak = kpi(num(m.peak?.users ?? 0), m.peak ? `peak · ${when(m.peak.at)}` : `peak, ${rangeLabel()}`, "warn");
@@ -737,7 +745,8 @@ async function renderTraffic() {
     const r = e.row;
     setKpi(k.users, r.users);
     setKpi(k.windows, r.windows);
-    setKpi(k.visible, r.visible);
+    setKpi(k.signedIn, r.signedIn);
+    setKpi(k.gaming, r.gaming);
     setKpi(k.wisp, r.wisp);
     // The newest bucket takes the busiest reading it sees; a new bucket starts every step.
     const t = Math.floor(r.at / m.step) * m.step;
@@ -754,18 +763,137 @@ async function renderTraffic() {
     hosts = fresh;
   };
   return [
-    h("div", { class: "admin-kpis" }, [k.users, k.windows, k.visible, k.wisp, peak, kpi(num(todayVisitors), "visitors today (UTC)")]),
+    h("div", { class: "admin-kpis" }, [k.users, k.signedIn, k.gaming, k.windows, k.wisp, peak]),
     h(
       "div",
       { class: "admin-grid" },
       wide(chartCard),
-      wide(card("Visitors per day", "distinct people (network + browser), last 30 days", legend([["visitors", "visitors"]]), daily)),
-      hostsCard,
-      card("How these are counted", null, h("p", { class: "admin-hint" }, "Each open Shadow window pings the server once a minute. People are distinct /24 networks + browsers among windows that pinged in the last 2½ minutes; visitors per day count the same, hashed with a daily salt. Proxy connections are open wisp sockets.")),
+      wide(card("Visitors per day", `distinct people (network + browser), last 30 days · ${num(todayVisitors)} today (UTC)`, legend([["visitors", "visitors"]]), daily)),
+      pair(hostsCard, card("How these are counted", null, h("p", { class: "admin-hint" }, "Each open Shadow window pings the server once a minute. People are distinct /24 networks + browsers among windows that pinged in the last 2½ minutes; visitors per day count the same, hashed with a daily salt. Proxy connections are open wisp sockets."))),
     ),
   ];
 }
 const hostCols = [["Domain", (r) => r.host || "—"], ["People", (r) => num(r.users), { num: true }], ["Windows", (r) => num(r.windows), { num: true }]];
+
+// ------------------------------------------------------------------ games
+// Players per game from the game page's minute pings (everyone, signed in or not), plus Astra's
+// cloud game demand.
+async function renderGames() {
+  const days = Math.max(1, Math.ceil(hours() / 24));
+  const [m, cloud] = await Promise.all([
+    getJson(`/v1/api/admin/metrics?hours=${hours()}`),
+    overview.astra ? getJson(`/v1/api/admin/cloud?days=${days}`).catch(() => null) : null,
+  ]);
+  if (!m) return empty("Game numbers aren't available.");
+  const n = m.now;
+  const k = {
+    gaming: kpi(num(n.gaming), "playing now", "good"),
+    titles: kpi(num(n.games.length), "games being played"),
+  };
+  const minutes = m.games.reduce((a, g) => a + g.minutes, 0);
+  const nowBars = () => bars(n.games.slice(0, 15).map((g) => [g.label, g.players, `${num(g.players)} playing`]));
+  let live = nowBars();
+  const liveCard = card("Playing right now", "people per game · live", live);
+  const chartCard = card("In games", `${rangeLabel()} · busiest minute per ${Math.round(m.step / 60000)} min`);
+  let plot = areaChart(m.series, "gaming", { label: "in games", start: Date.now() - hours() * 3_600_000, end: Date.now() });
+  chartCard.append(plot);
+  const series = m.series.slice();
+  onLive = (e) => {
+    if (e.type !== "metrics") return;
+    n.games = e.row.games ?? [];
+    setKpi(k.gaming, e.row.gaming);
+    setKpi(k.titles, n.games.length);
+    const next = nowBars();
+    live.replaceWith(next);
+    live = next;
+    const t = Math.floor(e.row.at / m.step) * m.step;
+    const last = series.at(-1);
+    if (last && last.t === t) last.gaming = Math.max(last.gaming ?? 0, e.row.gaming);
+    else series.push({ t, gaming: e.row.gaming });
+    const p = areaChart(series, "gaming", { label: "in games", start: Date.now() - hours() * 3_600_000, end: Date.now() });
+    plot.replaceWith(p);
+    plot = p;
+  };
+  const perDay = m.gameDays.slice(-30);
+  const grid = [
+    pair(liveCard, card("Most played", `${rangeLabel()} · minutes played`, bars(m.games.slice(0, 15).map((g) => [g.label, g.minutes, `${hoursOf(g.minutes)} · ${num(g.players)} players`])))),
+    wide(chartCard),
+    wide(card("Hours played per day", "all games, last 30 days", legend([["visitors", "hours"]]), chart(perDay.map((d) => ({ label: d.day, segs: { visitors: Math.round(d.minutes / 6) / 10 } })), ["visitors"], [perDay[0]?.day ?? "", "today"]))),
+    wide(card("Every game", `${rangeLabel()} · players are distinct per day, added up across days`, table(m.games, [
+      ["Game", (g) => g.label, { clip: true }],
+      ["Playing now", (g) => num(n.games.find((x) => x.game === g.game)?.players ?? 0), { num: true }],
+      ["Players", (g) => num(g.players), { num: true }],
+      ["Played", (g) => hoursOf(g.minutes), { num: true }],
+      ["Busiest minute", (g) => num(g.peak), { num: true }],
+    ], null, { placeholder: "No game play logged in this range yet. Numbers start when people open games after this update." }))),
+  ];
+  if (cloud) {
+    const sum = (key) => cloud.days.reduce((a, x) => a + (x[key] || 0), 0);
+    grid.push(wide(card(
+      `Cloud games (Astra)${cloud.enabled ? "" : " · off here"}`,
+      `${days} day${days > 1 ? "s" : ""} · ${num(sum("joins"))} joins · ${num(sum("starts"))} started · ${num(sum("gaveUpInLine"))} gave up in line · open Cloud games for more`,
+      h("div", { class: "admin-split" },
+        h("div", {}, legend([["starts", "started"], ["joins", "joined the line"]]), chart(cloud.days.map((x) => ({ label: x.day, segs: { starts: x.starts, joins: Math.max(0, x.joins - x.starts) } })), ["starts", "joins"], [cloud.days[0]?.day ?? "", "today"])),
+        bars(cloud.topGames.slice(0, 10).map((g) => [g.g, g.joins, `${num(g.joins)} joins · ${num(g.starts)} started`])),
+      ),
+    )));
+  }
+  return [h("div", { class: "admin-kpis" }, [k.gaming, k.titles, kpi(hoursOf(minutes), `played, ${rangeLabel()}`), kpi(m.games[0]?.label ?? "—", "top game")]), h("div", { class: "admin-grid" }, grid)];
+}
+const hoursOf = (minutes) => (minutes < 60 ? `${num(minutes)} min` : `${num(Math.round(minutes / 6) / 10)} h`);
+
+// ------------------------------------------------------------------ members
+async function renderMembers() {
+  const [a, m] = await Promise.all([getJson("/v1/api/admin/members"), getJson(`/v1/api/admin/metrics?hours=${hours()}`)]);
+  if (!a) return empty("Accounts aren't enabled on this server.");
+  const online = kpi(num(m?.now.signedIn ?? a.online), "signed in now", "good");
+  const daily = (rows, key, label) => {
+    const byDay = new Map(rows.map((r) => [r.day, r[key]]));
+    const list = [];
+    for (let i = 29; i >= 0; i--) {
+      const d = new Date(Date.now() - i * 86_400_000).toISOString().slice(0, 10);
+      list.push({ label: d, segs: { [label]: byDay.get(d) ?? 0 } });
+    }
+    return chart(list, [label], [list[0].label, "today"]);
+  };
+  const chartCard = card("Signed in", `${rangeLabel()} · busiest minute per ${Math.round((m?.step ?? 60000) / 60000)} min · live`);
+  let plot = m ? areaChart(m.series, "signedIn", { label: "signed in", start: Date.now() - hours() * 3_600_000, end: Date.now() }) : empty("—");
+  chartCard.append(plot);
+  const series = m?.series.slice() ?? [];
+  onLive = (e) => {
+    if (e.type !== "metrics") return;
+    setKpi(online, e.row.signedIn);
+    const t = Math.floor(e.row.at / (m?.step ?? 60000)) * (m?.step ?? 60000);
+    const last = series.at(-1);
+    if (last && last.t === t) last.signedIn = Math.max(last.signedIn ?? 0, e.row.signedIn);
+    else series.push({ t, signedIn: e.row.signedIn });
+    const p = areaChart(series, "signedIn", { label: "signed in", start: Date.now() - hours() * 3_600_000, end: Date.now() });
+    plot.replaceWith(p);
+    plot = p;
+  };
+  const gameCols = [["Game", (g) => g.label || g.game, { clip: true }], ["Members", (g) => num(g.players), { num: true }], ["Played", (g) => hoursOf(Math.round((g.seconds || 0) / 60)), { num: true }]];
+  return [
+    h("div", { class: "admin-kpis" }, [
+      kpi(num(a.total), "accounts"),
+      online,
+      kpi(num(a.active24h), "active today"),
+      kpi(num(a.active7d), "active this week"),
+      kpi(num(a.new7d), a.createdKnown < a.total ? "new this week (since tracking)" : "new this week"),
+      kpi(num(a.linked), `Discord linked · ${num(a.premium)} premium · ${num(a.boosters)} boosters`),
+    ]),
+    h(
+      "div",
+      { class: "admin-grid" },
+      wide(chartCard),
+      wide(card("Members active per day", "signed-in members who had Shadow open, last 30 days", legend([["visitors", "members"]]), daily(m?.memberDays ?? [], "members", "visitors"))),
+      wide(card("Sign-ups per day", "last 30 days (counted from this update on)", legend([["starts", "sign-ups"]]), daily(a.signups, "n", "starts"))),
+      pair(
+        card("Members' top games", "all time · from members' play history", table(a.games, gameCols)),
+        card("Members' games this week", "played in the last 7 days", table(a.recentGames, gameCols)),
+      ),
+    ),
+  ];
+}
 
 async function renderGate() {
   const g = await getJson(`/v1/api/session/admin/stats?hours=${hours()}`);
@@ -894,10 +1022,12 @@ async function renderDusq() {
 
 async function renderCloud() {
   const days = Math.max(1, Math.ceil(hours() / 24));
-  const d = await getJson(`/v1/api/play/demand?days=${days}`);
+  const d = await getJson(`/v1/api/admin/cloud?days=${days}`);
   if (!d) return empty("Cloud game stats are unavailable.");
+  const off = d.enabled ? null : h("p", { class: "admin-hint" }, "Astra is off on this server (no ASTRA_SECRET_KEY, or SHADOW_ASTRA=off): this is the demand it logged before.");
   const sum = (k) => d.days.reduce((s, x) => s + (x[k] || 0), 0);
   return [
+    off,
     h("div", { class: "admin-kpis" }, [
       kpi(num(sum("joins")), "joins"),
       kpi(num(sum("starts")), "games started", "good"),
@@ -908,8 +1038,11 @@ async function renderCloud() {
     h(
       "div",
       { class: "admin-grid" },
+      wide(card("Per day", "joins and games started", legend([["starts", "started"], ["joins", "joined the line"]]), chart(d.days.map((x) => ({ label: x.day, segs: { starts: x.starts, joins: Math.max(0, x.joins - x.starts) } })), ["starts", "joins"], [d.days[0]?.day ?? "", "today"]))),
+      pair(
       card("By hour of day", d.tz, legend([["joins", "joins"], ["starts", "starts"]]), chart(d.byHour.map((x) => ({ label: `${x.hour}:00`, segs: { starts: x.starts, joins: Math.max(0, x.joins - x.starts) } })), ["starts", "joins"], ["0:00", "23:00"])),
-      card("Top games", null, bars(d.topGames.map((g) => [g.g, g.joins, `${num(g.joins)} joins · ${num(g.starts)} started`]))),
+      card("Top games", null, bars(d.topGames.map((g) => [g.g, g.joins, `${num(g.joins)} joins · ${num(g.starts)} started`])))
+      ),
       wide(
         card(
           "Days",

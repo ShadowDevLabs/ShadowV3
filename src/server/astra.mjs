@@ -136,7 +136,8 @@ export function createAstra({
   demand,
 } = {}) {
   const enabled = !!key && process.env.SHADOW_ASTRA !== "off";
-  demand ??= enabled ? createDemandLog({ worker }) : { log() {}, read: async () => [] };
+  // Read even when Astra is off here, so the dashboard still shows the demand it logged before.
+  demand ??= createDemandLog({ worker });
   const up = new URL(upstream);
   const agent = new https.Agent({ keepAlive: true, maxSockets: 256, maxFreeSockets: 64, scheduling: "lifo", servername: up.hostname });
   const cache = lru(cacheMb * 1024 * 1024);
@@ -473,5 +474,7 @@ export function createAstra({
     refresh();
     warmup();
   }
-  return { enabled, router, middleware, upgrade, begin, queue, demand, _cache: cache };
+  /** The demand summary for the admin dashboard (the same as GET /v1/api/play/demand). */
+  const demandSummary = async (days = 7) => summarize(await demand.read(days + 1));
+  return { enabled, router, middleware, upgrade, begin, queue, demand, demandSummary, _cache: cache };
 }
