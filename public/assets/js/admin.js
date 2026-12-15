@@ -253,8 +253,17 @@ const outcomeTone = (o) => (o === "granted" ? "good" : o === "blocked" ? "bad" :
 // ------------------------------------------------------------------ drawer (details)
 
 const drawer = $("drawer");
-function openDrawer(title, ...body) {
+/** key: [label, value] for the header's "Copy ref" / "Copy code" button. */
+let drawerKey = null;
+function openDrawer(title, key, ...body) {
   $("drawerTitle").textContent = title;
+  drawerKey = key;
+  const b = $("drawerCopyKey");
+  b.hidden = !key;
+  if (key) {
+    b.querySelector("span").textContent = `Copy ${key[0]}`;
+    b.title = `Copy ${key[1]}`;
+  }
   $("drawerBody").replaceChildren(...body);
   drawer.hidden = false;
   $("drawerClose").focus();
@@ -268,6 +277,13 @@ $("drawerCopy").addEventListener("click", async () => {
   const ok = await copyText(`${$("drawerTitle").textContent}\n\n${$("drawerBody").innerText}`);
   label.textContent = ok ? "Copied" : "Copy failed";
   setTimeout(() => (label.textContent = "Copy all"), 1600);
+});
+$("drawerCopyKey").addEventListener("click", async () => {
+  if (!drawerKey) return;
+  const [name, value] = drawerKey;
+  const label = $("drawerCopyKey").querySelector("span");
+  label.textContent = (await copyText(value)) ? "Copied" : "Copy failed";
+  setTimeout(() => drawerKey?.[1] === value && (label.textContent = `Copy ${name}`), 1600);
 });
 drawer.addEventListener("click", (e) => e.target === drawer && closeDrawer());
 addEventListener("keydown", (e) => e.key === "Escape" && !drawer.hidden && closeDrawer());
@@ -354,7 +370,7 @@ function loading(where) {
 }
 
 async function showRef(ref) {
-  openDrawer(`Request ${ref}`, empty("Loading…"));
+  openDrawer(`Request ${ref}`, ["ref", ref], empty("Loading…"));
   const data = await getJson(`/v1/api/session/admin/ref/${encodeURIComponent(ref)}`).catch((e) => ({ error: e.message }));
   if (!data || data.error) return $("drawerBody").replaceChildren(empty(data?.error ?? "No request with that ref (older than the log keeps, another server, or mistyped)."));
   const p = data.pass;
@@ -387,6 +403,15 @@ async function showRef(ref) {
   }
   $("drawerBody").replaceChildren(...body);
 }
+function refLink(ref) {
+  if (!ref) return "—";
+  const a = h("a", { href: "#", class: "admin-mono" }, ref);
+  a.addEventListener("click", (e) => {
+    e.preventDefault();
+    showRef(ref);
+  });
+  return a;
+}
 function deviceLink(id) {
   if (!id) return "—";
   const a = h("a", { href: "#", class: "admin-mono" }, id);
@@ -397,7 +422,7 @@ function deviceLink(id) {
   return a;
 }
 async function showDevice(id) {
-  openDrawer(`Device ${id}`, empty("Loading…"));
+  openDrawer(`Device ${id}`, ["device id", id], empty("Loading…"));
   const data = await getJson(`/v1/api/session/admin/device/${encodeURIComponent(id)}?hours=720`).catch((e) => ({ error: e.message }));
   if (!data || data.error) return $("drawerBody").replaceChildren(empty(data?.error ?? "Nothing logged for this device."));
   const latest = data.failures.find((f) => f.device);
@@ -416,11 +441,15 @@ async function showDevice(id) {
   );
 }
 async function showReport(code) {
-  openDrawer(`Support code ${code}`, empty("Loading…"));
+  openDrawer(`Support code ${code}`, ["code", code], empty("Loading…"));
   const r = await getJson(`/v1/api/session/admin/reports/${encodeURIComponent(code)}`).catch((e) => ({ error: e.message }));
   if (!r || r.error) return $("drawerBody").replaceChildren(empty(r?.error ?? "No report with that code: it expired (an hour after it was made, unless opened) or the code is wrong."));
   const s = r.server ?? {};
   const recent = s.recent ?? {};
+  // The browser's newest ref ("Ref: …" line, or the last "ref" in a step), to open or copy.
+  const text = r.text ?? "";
+  const ref = /^Ref: ([\w-]{4,})$/m.exec(text)?.[1] ?? [...text.matchAll(/"ref":"([\w-]{4,})"/g)].at(-1)?.[1] ?? null;
+  if (ref) drawerKey = ["ref", ref], ($("drawerCopyKey").querySelector("span").textContent = "Copy ref"), ($("drawerCopyKey").hidden = false);
   $("drawerBody").replaceChildren(
     kv([
       ["Sent", `${when(r.at)} (${ago(r.at)})`],
@@ -429,6 +458,7 @@ async function showReport(code) {
       ["Network", r.ip_scope],
       ["IP", r.ip],
       ["User agent", r.ua],
+      ["Latest ref", ref ? refLink(ref) : null],
       ["Pass", s.pass ? `${s.pass.state}${s.pass.expiresAt ? " · expires " + new Date(s.pass.expiresAt).toLocaleString() : ""}` : "—"],
     ]),
     h("h3", {}, "This network's pass requests, the hour before"),

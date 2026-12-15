@@ -182,13 +182,23 @@ class Dewasper {
         return Promise.race([fetched, new Promise((r) => setTimeout(r, 1500))]);
     }
 
+    /** The newest page pass ref this tab saw (shadow-ops pass-client.js trail), for an admin's Lookup. */
+    lastRef() {
+        try {
+            const attempts = JSON.parse(sessionStorage.getItem("__sp") || "[]");
+            for (const a of [...attempts].reverse())
+                for (const step of [...(a.steps ?? [])].reverse()) if (step.detail?.ref) return step.detail.ref;
+        } catch {}
+        return null;
+    }
+
     passSection() {
         let attempts = null;
         try {
             attempts = JSON.parse(sessionStorage.getItem("__sp") || "null");
         } catch {}
         if (!this.passStatus && !attempts) return "";
-        const lines = ["", "Page pass"];
+        const lines = ["", "Page pass", `  Ref: ${this.lastRef() ?? "none"}`];
         const s = this.passStatus;
         if (s?.pass) {
             lines.push(`  Pass: ${s.pass.state}${s.pass.expiresAt ? ` (expires ${s.pass.expiresAt})` : ""}`);

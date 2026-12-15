@@ -2522,6 +2522,19 @@ class Tab {
               () => toast("Couldn't reach the clipboard.", { timeout: 2000 }),
             ),
       },
+      // The page pass ref alone: what an admin types into Lookup.
+      ...(window.dewasper?.lastRef?.()
+        ? [{
+            label: "Copy page pass ref",
+            onclick: () => {
+              const ref = window.dewasper.lastRef();
+              navigator.clipboard.writeText(ref).then(
+                () => toast(`Copied ref ${ref}.`, { timeout: 1500 }),
+                () => toast(`Ref: ${ref}`, { timeout: 8000 }),
+              );
+            },
+          }]
+        : []),
       {
         // The same text to the server, for someone who can't paste it anywhere: answers a 4-digit code
         // an admin opens at /v1/api/session/debug (shadow-ops page pass; absent without it).
