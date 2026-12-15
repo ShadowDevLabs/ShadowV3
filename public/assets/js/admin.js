@@ -51,8 +51,21 @@ function wide(el) {
   el.dataset.wide = "";
   return el;
 }
+const today = () => new Date().toISOString().slice(0, 10);
+/** Changes a kpi()'s number in place (live updates), with a brief flash when it moved. */
+function setKpi(el, n) {
+  const v = el.valueEl;
+  const text = num(n);
+  if (v.textContent === text) return;
+  v.textContent = text;
+  el.dataset.fresh = "";
+  setTimeout(() => delete el.dataset.fresh, 1200);
+}
 function kpi(value, label, tone) {
-  return h("div", { class: "admin-kpi", dataset: tone ? { tone } : {} }, h("span", { class: "admin-kpi-value" }, value), h("span", { class: "admin-kpi-label" }, label));
+  const v = h("span", { class: "admin-kpi-value" }, value);
+  const el = h("div", { class: "admin-kpi", dataset: tone ? { tone } : {} }, v, h("span", { class: "admin-kpi-label" }, label));
+  el.valueEl = v;
+  return el;
 }
 function empty(text) {
   return h("p", { class: "admin-empty" }, text);
@@ -98,6 +111,65 @@ function chart(columns, keys, axis) {
     ),
     h("div", { class: "admin-axis" }, h("span", {}, axis[0]), h("span", {}, axis[1])),
   );
+}
+// SVG, which h() can't make (it makes HTML elements).
+const SVGNS = "http://www.w3.org/2000/svg";
+function svg(tag, attrs = {}, ...kids) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, v);
+  el.append(...kids.flat().filter(Boolean));
+  return el;
+}
+/**
+ * An area chart of points [{ t, ...values }]: `key` filled, `line` (optional) as a thin second line.
+ * Hovering shows the nearest point. Keeps its own size: 1000 x 220 user units, stretched to fit.
+ */
+function areaChart(points, key, { line, label = key, lineLabel = line, start, end } = {}) {
+  if (!points.length) return empty("No samples yet. They start a minute after the server does.");
+  const W = 1000, H = 220, top = 10, bottom = 6, left = 0;
+  const t0 = start ?? points[0].t, t1 = Math.max(end ?? points.at(-1).t, t0 + 1);
+  const max = Math.max(4, ...points.map((p) => Math.max(p[key] || 0, line ? p[line] || 0 : 0)));
+  const nice = (() => {
+    const step = 10 ** Math.floor(Math.log10(max));
+    return Math.ceil(max / step) * step;
+  })();
+  const x = (t) => left + ((t - t0) / (t1 - t0)) * (W - left - 4);
+  const y = (v) => top + (1 - v / nice) * (H - top - bottom);
+  const path = (k) => points.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p[k] || 0).toFixed(1)}`).join("");
+  // The SVG stretches to the card, so text and the hover dot are HTML on top of it (they'd stretch too).
+  const pct = (v, of) => `${((v / of) * 100).toFixed(2)}%`;
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(nice * f));
+  const grid = ticks.map((v) => svg("line", { x1: left, x2: W, y1: y(v), y2: y(v), class: "admin-grid-line" }));
+  const labels = ticks.map((v) => h("span", { class: "admin-axis-text", style: { top: pct(y(v), H) } }, num(v)));
+  const area = `${path(key)}L${x(points.at(-1).t).toFixed(1)},${y(0)}L${x(points[0].t).toFixed(1)},${y(0)}Z`;
+  const dot = h("span", { class: "admin-area-dot", hidden: true });
+  const tip = h("div", { class: "admin-tip", hidden: true });
+  const plot = svg(
+    "svg",
+    { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", class: "admin-area" },
+    grid,
+    svg("path", { d: area, class: "admin-area-fill" }),
+    svg("path", { d: path(key), class: "admin-area-line", "vector-effect": "non-scaling-stroke" }),
+    line ? svg("path", { d: path(line), class: "admin-area-line2", "vector-effect": "non-scaling-stroke" }) : null,
+  );
+  const wrap = h("div", { class: "admin-area-wrap" }, h("div", { class: "admin-area-box" }, labels, h("div", { class: "admin-area-inner" }, plot, dot, tip)), h("div", { class: "admin-axis" }, h("span", {}, when(t0)), h("span", {}, "now")));
+  plot.addEventListener("pointermove", (e) => {
+    const r = plot.getBoundingClientRect();
+    const t = t0 + ((e.clientX - r.left) / r.width * W - left) / (W - left - 4) * (t1 - t0);
+    let best = points[0];
+    for (const p of points) if (Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
+    dot.style.left = pct(x(best.t), W);
+    dot.style.top = pct(y(best[key] || 0), H);
+    dot.hidden = false;
+    tip.hidden = false;
+    tip.textContent = `${when(best.t)} · ${num(best[key])} ${label}${line ? ` · ${num(best[line])} ${lineLabel}` : ""}`;
+    tip.style.left = `${Math.min(Math.max(e.clientX - r.left, 80), r.width - 80)}px`;
+  });
+  plot.addEventListener("pointerleave", () => {
+    dot.hidden = true;
+    tip.hidden = true;
+  });
+  return wrap;
 }
 function legend(items) {
   return h("div", { class: "admin-legend" }, items.map(([k, label]) => h("span", {}, h("span", { class: "admin-dot", dataset: { k } }), label)));
@@ -472,6 +544,7 @@ let overview = null;
 
 const SECTIONS = [
   { id: "overview", label: "Overview", render: renderOverview },
+  { id: "traffic", label: "Traffic", render: renderTraffic },
   { id: "gate", label: "Bot gate", when: () => overview?.pass, render: renderGate },
   { id: "codes", label: "Support codes", when: () => overview?.pass, render: renderCodes },
   { id: "lookup", label: "Lookup", when: () => overview?.pass, render: renderLookup },
@@ -524,7 +597,8 @@ function denied() {
 }
 
 async function renderOverview() {
-  const [gate, dusq, cloud, reports] = await Promise.all([
+  const [traffic, gate, dusq, cloud, reports] = await Promise.all([
+    getJson(`/v1/api/admin/metrics?hours=${hours()}`).catch(() => null),
     overview.pass ? getJson(`/v1/api/session/admin/stats?hours=${hours()}`).catch(() => null) : null,
     getJson("/v1/api/dusq/admin?format=json").catch(() => null),
     overview.astra ? getJson(`/v1/api/play/demand?days=${Math.max(1, Math.ceil(hours() / 24))}`).catch(() => null) : null,
@@ -533,13 +607,17 @@ async function renderOverview() {
   const out = [];
   const sum = (rows, pick) => (rows ?? []).reduce((s, r) => s + (pick(r) || 0), 0);
   const kpis = [];
+  let online = null;
+  if (traffic) {
+    online = kpi(num(traffic.now.users), "online now", "good");
+    kpis.push(online, kpi(num(traffic.visitors.at(-1)?.day === today() ? traffic.visitors.at(-1).visitors : 0), "visitors today"));
+  }
   if (gate && !gate.unavailable) {
     const total = sum(gate.outcomes, (o) => o.requests);
     const blocked = sum(gate.outcomes, (o) => (o.outcome === "blocked" || o.outcome === "would-block" ? o.requests : 0));
     kpis.push(
       kpi(num(total), `pass requests, ${rangeLabel()}`),
       kpi(num(blocked), total ? `blocked (${Math.round((blocked / total) * 100)}%)` : "blocked", blocked ? "bad" : "good"),
-      kpi(num(sum(gate.outcomes, (o) => (o.path === "fallback" && o.outcome === "granted" ? o.requests : 0))), "no-CAPTCHA passes", "warn"),
       kpi(num(sum(gate.failures, (f) => (f.reason.startsWith("client:") || f.reason.startsWith("server:") ? f.count : 0))), "CAPTCHA failures", "warn"),
     );
   }
@@ -557,16 +635,19 @@ async function renderOverview() {
   ];
   if (gate?.gate) facts.push(["Gate", `${gate.gate.bits} bits · CAPTCHA ${gate.gate.captcha}${gate.gate.fallbackBits ? " · fallback " + gate.gate.fallbackBits : ""} · risk ${gate.gate.risk} ≥${gate.gate.blockScore}`]);
   const grid = [card("This mirror", null, h("div", { class: "admin-facts" }, facts.map(([k, v]) => h("div", { class: "admin-fact" }, h("span", {}, k), h("b", {}, v)))))];
+  if (traffic?.series?.length) grid.push(card("Online", `${rangeLabel()} · open Traffic for more`, areaChart(traffic.series, "users", { label: "people", start: Date.now() - hours() * 3_600_000, end: Date.now() })));
   if (gate?.hourly) grid.push(card("Pass requests", rangeLabel(), legend([["granted", "granted"], ["captcha", "CAPTCHA failed"], ["blocked", "blocked"]]), gateChart(gate)));
   let blocks = null;
   if (gate?.recentBlocks) {
     blocks = blockTable(gate.recentBlocks.slice(0, 8), { max: 8 });
     grid.push(wide(card("Latest blocks", "live · click for details", blocks)));
   }
+  if (!overview.pass && online) onLive = (e) => e.type === "metrics" && setKpi(online, e.row.users);
   if (overview.pass) {
     const feed = liveFeed(40);
     grid.unshift(wide(card("Live", "new passes, gate failures and support codes while this page is open", feed)));
     onLive = (e) => {
+      if (e.type === "metrics") return online && setKpi(online, e.row.users);
       feed.add(e);
       if (blocks && e.type === "pass" && e.row.outcome !== "granted") blocks.add(blockRow(e.row));
     };
@@ -597,6 +678,65 @@ function gateChart(gate) {
   );
 }
 
+async function renderTraffic() {
+  const m = await getJson(`/v1/api/admin/metrics?hours=${hours()}`);
+  if (!m) return empty("Traffic numbers aren't available.");
+  const n = m.now;
+  const k = {
+    users: kpi(num(n.users), "online now", "good"),
+    windows: kpi(num(n.windows), "Shadow windows open"),
+    visible: kpi(num(n.visible), "in the foreground"),
+    wisp: kpi(num(n.wisp), "proxy connections"),
+  };
+  const peak = kpi(num(m.peak?.users ?? 0), m.peak ? `peak · ${when(m.peak.at)}` : `peak, ${rangeLabel()}`, "warn");
+  const todayVisitors = m.visitors.find((d) => d.day === today())?.visitors ?? 0;
+  const series = m.series.slice();
+  const chartCard = card("Online", `${rangeLabel()} · busiest minute per ${Math.round(m.step / 60000)} min · ${num(m.sessions)} windows opened · live`, legend([["users", "people"], ["windows", "windows"]]));
+  let plot = areaChart(series, "users", { line: "windows", label: "people", lineLabel: "windows", start: Date.now() - hours() * 3_600_000, end: Date.now() });
+  chartCard.append(plot);
+  let hosts = table(n.byHost, hostCols, null, { placeholder: "Nobody has Shadow open right now." });
+  const hostsCard = card("Mirrors right now", "people and windows per domain", hosts);
+  const days = m.visitors.slice(-30);
+  const daily = chart(
+    days.map((d) => ({ label: d.day, segs: { visitors: d.visitors } })),
+    ["visitors"],
+    [days[0]?.day ?? "", "today"],
+  );
+  onLive = (e) => {
+    if (e.type !== "metrics") return;
+    const r = e.row;
+    setKpi(k.users, r.users);
+    setKpi(k.windows, r.windows);
+    setKpi(k.visible, r.visible);
+    setKpi(k.wisp, r.wisp);
+    // The newest bucket takes the busiest reading it sees; a new bucket starts every step.
+    const t = Math.floor(r.at / m.step) * m.step;
+    const last = series.at(-1);
+    if (last && last.t === t) {
+      last.users = Math.max(last.users, r.users);
+      last.windows = Math.max(last.windows, r.windows);
+    } else series.push({ t, users: r.users, windows: r.windows, visible: r.visible, sessions: 0 });
+    const next = areaChart(series, "users", { line: "windows", label: "people", lineLabel: "windows", start: Date.now() - hours() * 3_600_000, end: Date.now() });
+    plot.replaceWith(next);
+    plot = next;
+    const fresh = table(r.byHost, hostCols, null, { placeholder: "Nobody has Shadow open right now." });
+    hosts.replaceWith(fresh);
+    hosts = fresh;
+  };
+  return [
+    h("div", { class: "admin-kpis" }, [k.users, k.windows, k.visible, k.wisp, peak, kpi(num(todayVisitors), "visitors today (UTC)")]),
+    h(
+      "div",
+      { class: "admin-grid" },
+      wide(chartCard),
+      wide(card("Visitors per day", "distinct people (network + browser), last 30 days", legend([["visitors", "visitors"]]), daily)),
+      hostsCard,
+      card("How these are counted", null, h("p", { class: "admin-hint" }, "Each open Shadow window pings the server once a minute. People are distinct /24 networks + browsers among windows that pinged in the last 2½ minutes; visitors per day count the same, hashed with a daily salt. Proxy connections are open wisp sockets.")),
+    ),
+  ];
+}
+const hostCols = [["Domain", (r) => r.host || "—"], ["People", (r) => num(r.users), { num: true }], ["Windows", (r) => num(r.windows), { num: true }]];
+
 async function renderGate() {
   const g = await getJson(`/v1/api/session/admin/stats?hours=${hours()}`);
   if (!g || g.unavailable) return empty("The pass log isn't available on this server (SHADOW_PASS_LOG_DB).");
@@ -604,6 +744,7 @@ async function renderGate() {
   const blocks = blockTable(g.recentBlocks);
   const feed = liveFeed();
   onLive = (e) => {
+    if (e.type === "metrics") return;
     feed.add(e);
     if (e.type === "pass" && e.row.outcome !== "granted") blocks.add(blockRow(e.row));
   };

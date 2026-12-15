@@ -19,6 +19,7 @@ import { runtimeFiles } from "./src/server/runtime-files.mjs";
 import { domainMatcher, installObfuscation } from "./src/server/obfuscation.mjs";
 import { ops, opsInfo } from "./src/server/ops.mjs";
 import { createAdLoader } from "./src/server/ad-loader.mjs";
+import { createMetrics } from "./src/server/metrics.mjs";
 import { syncRouter } from "./src/server/sync.js";
 import { clientKey, rateLimit } from "./src/server/ratelimit.js";
 import { loadSignupGuard } from "./src/server/accounts/signup-guard.mjs";
@@ -366,6 +367,37 @@ app.get(process.env.SHADOW_SINGLEFILE_PACK_PATH || "/v1/api/sf/pack", (req, res)
   res.set({ "Cache-Control": "no-cache", ETag: etag, "Content-Type": "application/octet-stream" });
   if (req.get("If-None-Match") === etag) return res.sendStatus(304);
   res.sendFile(join(singlefilePack, "pack.bin"));
+});
+
+// Traffic for the admin dashboard (src/server/metrics.mjs): open Shadow windows ping /v1/api/presence
+// once a minute (public/assets/js/presence.js); open wisp connections are sampled alongside.
+const metrics = await createMetrics({
+  file: join(dirname(fileURLToPath(import.meta.url)), "data", "metrics.sqlite"),
+  secret: process.env.SHADOW_PASS_SECRET || process.env.SHADOW_UI_SEED || "",
+  gauges: {
+    wisp: () => [...wispOpen.values()].reduce((a, b) => a + b, 0),
+    wispClients: () => wispOpen.size,
+  },
+});
+// /24 (IPv4) or /64 (IPv6), like the page pass: enough to tell visitors apart, not who they are.
+const presenceScope = (ip = "") => {
+  const v4 = ip.replace(/^::ffff:/, "");
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(v4)) return "4:" + v4.split(".").slice(0, 3).join(".");
+  return "6:" + ip.split(":").slice(0, 4).join(":");
+};
+// Loose: a whole school can share one address, each window pinging once a minute.
+const presenceLimit = rateLimit(3000);
+app.post("/v1/api/presence", presenceLimit, express.text({ type: "*/*", limit: "1kb" }), (req, res) => {
+  let body = {};
+  try { body = JSON.parse(req.body || "{}"); } catch {}
+  if (body.leave) metrics.leave(body.id);
+  else metrics.ping({ id: body.id, scope: presenceScope(req.ip), ua: req.get("User-Agent") ?? "", host: req.hostname, visible: body.visible });
+  res.status(204).end();
+});
+app.get("/v1/api/admin/metrics", async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  if (!(await Promise.resolve(accountService?.isAdmin(req)).catch(() => false))) return res.status(403).json({ error: "admin" });
+  res.json(metrics.report(Math.min(720, Math.max(1, Number(req.query.hours) || 24))));
 });
 
 // The admin dashboard (public/admin.html, shadow://admin): what this mirror runs, for administrators.
@@ -863,7 +895,7 @@ server.once("listening", () => {
 });
 
 // Admin dashboard live feed (public/assets/js/admin.js): new passes, gate failures and support codes
-// as they happen. Same-origin, signed-in administrators only; re-checked every few minutes.
+// as they happen, and the traffic numbers every 10 seconds. Same-origin, signed-in administrators only; re-checked every few minutes.
 const ADMIN_LIVE_PATH = "/v1/api/admin/live";
 const adminLive = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false });
 async function openAdminLive(req, socket, head) {
@@ -872,15 +904,16 @@ async function openAdminLive(req, socket, head) {
   };
   let origin = null;
   try { origin = new URL(req.headers.origin).host; } catch {}
-  if (!pagePass?.live) return refuse("404 Not Found");
   if (!origin || origin !== req.headers.host) return refuse("403 Forbidden");
   const isAdmin = () => accountService?.isAdmin(req).then(Boolean, () => false) ?? false;
   if (!(await isAdmin())) return refuse("403 Forbidden");
   if (socket.destroyed) return;
   adminLive.handleUpgrade(req, socket, head, (ws) => {
-    const off = pagePass.live((event) => {
+    const send = (event) => {
       if (ws.readyState === ws.OPEN && ws.bufferedAmount < 1 << 20) ws.send(JSON.stringify(event));
-    });
+    };
+    const offs = [pagePass?.live?.(send), metrics.subscribe(send)].filter(Boolean);
+    const off = () => offs.forEach((f) => f());
     // Pings keep proxies from closing an idle feed; the admin check drops one whose admin lost access.
     const ping = setInterval(() => ws.ping(), 25_000);
     const recheck = setInterval(async () => (await isAdmin()) || ws.close(4403, "no longer an administrator"), 300_000);
