@@ -116,6 +116,7 @@ function table(rows, cols, onRow, { max = 300, placeholder = "Nothing in this ra
         if (o?.num) td.classList.add("admin-num");
         if (o?.mono) td.classList.add("admin-mono");
         if (o?.clip) td.classList.add("admin-ellipsis");
+        if (o?.wide) td.classList.add("admin-grow");
         return td;
       }),
     );
@@ -367,6 +368,27 @@ async function showReport(code) {
   );
 }
 
+// The blocked / CAPTCHA-failed list. One shape on Overview, Bot gate and in the live feed: every
+// row opens its request (by ref), or its device when the row is older than refs.
+const blockRow = (r) => ({ ...r, device: r.device ?? r.device_id, network: r.network ?? r.ip_scope });
+const openBlock = (b) => (b.ref ? showRef(b.ref) : b.device ? showDevice(b.device) : null);
+function blockTable(rows, opts) {
+  return table(
+    rows.map(blockRow),
+    [
+      ["When", (b) => since(b.at)],
+      ["Outcome", (b) => pill(b.outcome, outcomeTone(b.outcome))],
+      ["Path", (b) => b.path],
+      ["Score", (b) => num(b.score), { num: true }],
+      ["OS", (b) => b.os ?? "—"],
+      ["Network", (b) => b.network ?? "—", { mono: true }],
+      ["Signals", (b) => tags(b.signals, HARD), { wide: true }],
+    ],
+    openBlock,
+    { placeholder: "No blocks or CAPTCHA failures in this range.", ...opts },
+  );
+}
+
 // ------------------------------------------------------------------ live feed
 // /v1/api/admin/live (index.js) pushes { type: "pass" | "failure" | "report", row } for each new row
 // in the pass log. The open section's onLive gets them; the header shows whether the feed is up.
@@ -435,9 +457,9 @@ function liveFeed(max = 200) {
       ["Host", (e) => e.row.host ?? "—", { clip: true }],
       ["Network", (e) => e.row.ip_scope ?? "—", { mono: true }],
       ["Score", (e) => (e.type === "pass" ? num(e.row.score) : "—"), { num: true }],
-      ["Signals", (e) => (e.type === "pass" ? tags(e.row.signals, HARD) : "—")],
+      ["Signals", (e) => (e.type === "pass" ? tags(e.row.signals, HARD) : "—"), { wide: true }],
     ],
-    (e) => (e.type === "report" ? showReport(e.row.code) : e.type === "pass" ? e.row.ref && showRef(e.row.ref) : e.row.device_id && showDevice(e.row.device_id)),
+    (e) => (e.type === "report" ? showReport(e.row.code) : openBlock(blockRow(e.row))),
     { max, placeholder: "Waiting for new activity…" },
   );
   return t;
@@ -538,7 +560,7 @@ async function renderOverview() {
   if (gate?.hourly) grid.push(card("Pass requests", rangeLabel(), legend([["granted", "granted"], ["captcha", "CAPTCHA failed"], ["blocked", "blocked"]]), gateChart(gate)));
   let blocks = null;
   if (gate?.recentBlocks) {
-    blocks = table(gate.recentBlocks.slice(0, 8), [["When", (b) => since(b.at)], ["Outcome", (b) => pill(b.outcome, outcomeTone(b.outcome))], ["Path", (b) => b.path], ["Score", (b) => num(b.score), { num: true }], ["OS", (b) => b.os ?? "—"], ["Signals", (b) => tags(b.signals, HARD)]], (b) => showRef(b.ref), { max: 8 });
+    blocks = blockTable(gate.recentBlocks.slice(0, 8), { max: 8 });
     grid.push(wide(card("Latest blocks", "live · click for details", blocks)));
   }
   if (overview.pass) {
@@ -546,7 +568,7 @@ async function renderOverview() {
     grid.unshift(wide(card("Live", "new passes, gate failures and support codes while this page is open", feed)));
     onLive = (e) => {
       feed.add(e);
-      if (blocks && e.type === "pass" && e.row.outcome !== "granted") blocks.add(e.row);
+      if (blocks && e.type === "pass" && e.row.outcome !== "granted") blocks.add(blockRow(e.row));
     };
   }
   out.push(h("div", { class: "admin-grid" }, grid));
@@ -579,11 +601,11 @@ async function renderGate() {
   const g = await getJson(`/v1/api/session/admin/stats?hours=${hours()}`);
   if (!g || g.unavailable) return empty("The pass log isn't available on this server (SHADOW_PASS_LOG_DB).");
   const total = g.outcomes.reduce((s, o) => s + o.requests, 0);
-  const blocks = table(g.recentBlocks, [["When", (b) => since(b.at)], ["Outcome", (b) => pill(b.outcome, outcomeTone(b.outcome))], ["Path", (b) => b.path], ["Score", (b) => num(b.score), { num: true }], ["OS", (b) => b.os ?? "—"], ["Network", (b) => b.network, { mono: true }], ["Signals", (b) => tags(b.signals, HARD)], ["Ref", (b) => b.ref, { mono: true }]], (b) => showRef(b.ref));
+  const blocks = blockTable(g.recentBlocks);
   const feed = liveFeed();
   onLive = (e) => {
     feed.add(e);
-    if (e.type === "pass" && e.row.outcome !== "granted") blocks.add({ ...e.row, network: e.row.ip_scope });
+    if (e.type === "pass" && e.row.outcome !== "granted") blocks.add(blockRow(e.row));
   };
   return [
     h("div", { class: "admin-kpis" }, [
@@ -597,6 +619,7 @@ async function renderGate() {
       "div",
       { class: "admin-grid" },
       wide(card("Live", "every pass, gate failure and support code as it happens, while this page is open", feed)),
+      wide(card("Blocks and CAPTCHA failures", "newest first · live · click for details", blocks)),
       wide(card("Over time", rangeLabel(), legend([["granted", "granted"], ["captcha", "CAPTCHA failed"], ["blocked", "blocked"]]), gateChart(g))),
       card("Outcomes", "by path", table(g.outcomes, [["Path", (o) => o.path], ["Outcome", (o) => pill(o.outcome, outcomeTone(o.outcome))], ["Requests", (o) => num(o.requests), { num: true }], ["Devices", (o) => num(o.devices), { num: true }], ["Avg score", (o) => o.avgScore ?? "—", { num: true }]])),
       card("Failures", "CAPTCHA and gate", bars(g.failures.map((f) => [f.reason, f.count, `${num(f.count)} · ${num(f.devices)} devices`]))),
@@ -606,9 +629,8 @@ async function renderGate() {
         "granted, low-score passes; caps must stay above max",
         table(g.rates, [["OS", (r) => r.os], ["Passes", (r) => num(r.passes), { num: true }], ["Median", (r) => num(r.p50) + "/s", { num: true }], ["95th", (r) => num(r.p95) + "/s", { num: true }], ["Max", (r) => num(r.max) + "/s", { num: true }]]),
       ),
-      card("Devices to look at", "blocked, or seen on more than one network", table(g.devices, [["Device", (d) => deviceLink(d.device), { mono: true }], ["OS", (d) => d.os ?? "—"], ["Requests", (d) => num(d.requests), { num: true }], ["Blocked", (d) => num(d.blocked), { num: true }], ["Networks", (d) => num(d.networks), { num: true }], ["Max score", (d) => num(d.maxScore), { num: true }]])),
+      card("Devices to look at", "blocked, or seen on more than one network", table(g.devices, [["Device", (d) => d.device, { mono: true }], ["OS", (d) => d.os ?? "—"], ["Requests", (d) => num(d.requests), { num: true }], ["Blocked", (d) => num(d.blocked), { num: true }], ["Networks", (d) => num(d.networks), { num: true }], ["Max score", (d) => num(d.maxScore), { num: true }]], (d) => showDevice(d.device))),
       card("Networks", "/24 or /64", table(g.networks, [["Network", (n) => n.network, { mono: true }], ["Requests", (n) => num(n.requests), { num: true }], ["Blocked", (n) => num(n.blocked), { num: true }], ["Devices", (n) => num(n.devices), { num: true }]])),
-      wide(card("Blocks and CAPTCHA failures", "newest first · live · click for details", blocks)),
     ),
   ];
 }
