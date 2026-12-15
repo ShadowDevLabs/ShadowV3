@@ -531,6 +531,7 @@ function connectLive(attempt = 0) {
       return;
     }
     if (e?.type === "hello" || !e?.row) return;
+    if (e.type === "alert") raiseAlert(e.row);
     try {
       onLive?.(e);
     } catch (err) {
@@ -545,6 +546,48 @@ function connectLive(attempt = 0) {
     setTimeout(() => connectLive(opened ? 0 : attempt + 1), wait);
   });
 }
+// Watched user agents (index.js watchRequest: Lightspeed's crawlers). Each sighting stays on screen
+// until dismissed, and the tab title says so while the tab is in the background.
+const alertsBox = $("alerts");
+const baseTitle = document.title;
+let unseenAlerts = 0;
+function raiseAlert(s) {
+  const close = h("button", { class: "admin-btn admin-icon", type: "button", "aria-label": "Dismiss" }, "×");
+  const open = h("button", { class: "admin-btn", type: "button" }, "Details");
+  const el = h(
+    "div",
+    { class: "admin-alert" },
+    h("span", { class: "admin-alert-dot", "aria-hidden": "true" }),
+    h("div", { class: "admin-alert-text" },
+      h("strong", {}, `${s.kind} spotted`),
+      h("span", {}, ` ${s.host ?? ""}${s.path ?? ""} · ${s.ip ?? "?"} · ${when(s.at)}`),
+      h("span", { class: "admin-alert-ua" }, s.ua ?? ""),
+    ),
+    open,
+    close,
+  );
+  close.addEventListener("click", () => el.remove());
+  open.addEventListener("click", () => showSighting(s));
+  alertsBox.prepend(el);
+  while (alertsBox.children.length > 5) alertsBox.lastElementChild.remove();
+  if (document.hidden) document.title = `(${++unseenAlerts}) ${s.kind} spotted · ${baseTitle}`;
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  unseenAlerts = 0;
+  document.title = baseTitle;
+});
+function showSighting(s) {
+  openDrawer(`${s.kind} sighting`, ["user agent", s.ua ?? ""], kv([
+    ["When", `${when(s.at)} (${ago(s.at)})`],
+    ["Host", s.host],
+    ["Path", s.path],
+    ["IP", s.ip],
+    ["Network", s.ip_scope],
+  ]), block("User agent", s.ua ?? ""));
+}
+const sightingCols = [["When", (s) => since(s.at)], ["Agent", (s) => pill(s.kind, "bad")], ["Host", (s) => s.host || "—", { clip: true }], ["Path", (s) => s.path || "—", { mono: true, clip: true }], ["IP", (s) => s.ip || "—", { mono: true }], ["User agent", (s) => s.ua, { clip: true }]];
+
 // Keeps the "… ago" times true without a reload.
 setInterval(() => {
   for (const el of document.querySelectorAll("[data-at]")) el.textContent = ago(Number(el.dataset.at));
@@ -676,6 +719,7 @@ async function renderOverview() {
   ];
   if (gate?.gate) facts.push(["Gate", `${gate.gate.bits} bits · CAPTCHA ${gate.gate.captcha}${gate.gate.fallbackBits ? " · fallback " + gate.gate.fallbackBits : ""} · risk ${gate.gate.risk} ≥${gate.gate.blockScore}`]);
   const grid = [card("This mirror", null, h("div", { class: "admin-facts" }, facts.map(([k, v]) => h("div", { class: "admin-fact" }, h("span", {}, k), h("b", {}, v)))))];
+  if (traffic?.sightings?.length) grid.unshift(wide(card("Lightspeed sightings", "click for details · Traffic has the full list", table(traffic.sightings.slice(0, 5), sightingCols, showSighting))));
   if (traffic?.series?.length) grid.push(card("Online", `${rangeLabel()} · open Traffic for more`, areaChart(traffic.series, "users", { label: "people", start: Date.now() - hours() * 3_600_000, end: Date.now() })));
   if (gate?.hourly) grid.push(card("Pass requests", rangeLabel(), legend([["granted", "granted"], ["captcha", "CAPTCHA failed"], ["blocked", "blocked"]]), gateChart(gate)));
   let blocks = null;
@@ -737,6 +781,7 @@ async function renderTraffic() {
   let plot = areaChart(series, "users", { line: "windows", label: "people", lineLabel: "windows", start: Date.now() - hours() * 3_600_000, end: Date.now() });
   chartCard.append(plot);
   let hosts = table(n.byHost, hostCols, null, { placeholder: "Nobody has Shadow open right now." });
+  const sightings = table(m.sightings ?? [], sightingCols, showSighting, { placeholder: "None yet. You'll get an alert at the top of this page if one shows up." });
   const hostsCard = card("Mirrors right now", "people and windows per domain", hosts);
   const days = m.visitors.slice(-30);
   const daily = chart(
@@ -745,6 +790,7 @@ async function renderTraffic() {
     [days[0]?.day ?? "", "today"],
   );
   onLive = (e) => {
+    if (e.type === "alert") return sightings.add(e.row);
     if (e.type !== "metrics") return;
     const r = e.row;
     setKpi(k.users, r.users);
@@ -773,6 +819,7 @@ async function renderTraffic() {
       { class: "admin-grid" },
       wide(chartCard),
       wide(card("Visitors per day", `distinct people (network + browser), last 30 days · ${num(todayVisitors)} today (UTC)`, legend([["visitors", "visitors"]]), daily)),
+      wide(card("Lightspeed sightings", "requests whose user agent names Lightspeed (only logged and alerted, served as usual) · last 90 days", sightings)),
       pair(hostsCard, card("How these are counted", null, h("p", { class: "admin-hint" }, "Each open Shadow window pings the server once a minute. People are distinct /24 networks + browsers among windows that pinged in the last 2½ minutes; visitors per day count the same, hashed with a daily salt. Proxy connections are open wisp sockets."))),
     ),
   ];

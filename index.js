@@ -58,6 +58,11 @@ if (!isBuilt()) {
   await build({ quiet: true });
 }
 const app = express();
+// Watched user agents (Lightspeed's crawlers; see watchRequest): noted before anything else runs.
+app.use((req, _res, next) => {
+  try { watchRequest(req); } catch {}
+  next();
+});
 const server = createServer(app);
 app.disable("x-powered-by");
 // req.ip comes from Caddy's X-Forwarded-For; other requests keep their socket address.
@@ -368,6 +373,20 @@ app.get(process.env.SHADOW_SINGLEFILE_PACK_PATH || "/v1/api/sf/pack", (req, res)
   if (req.get("If-None-Match") === etag) return res.sendStatus(304);
   res.sendFile(join(singlefilePack, "pack.bin"));
 });
+
+// User agents to watch for (SHADOW_WATCH_UA, a regex; default: Lightspeed's crawlers). A match is only
+// logged and raised as an alert on the admin dashboard; the request is served as usual.
+const watchUa = (() => {
+  try { return new RegExp(process.env.SHADOW_WATCH_UA || "lightspeed|lssrocket", "i"); } catch { return /lightspeed|lssrocket/i; }
+})();
+function watchRequest(req, upgrade = false) {
+  const ua = req.headers["user-agent"] ?? "";
+  if (!watchUa.test(ua)) return;
+  const ip = req.ip ?? upgradeIp(req);
+  const path = (req.originalUrl ?? req.url ?? "").split("?")[0];
+  if (metrics.sighting({ kind: /lssrocket/i.test(ua) ? "Lightspeed Rocket" : /lightspeed/i.test(ua) ? "Lightspeed" : "watched agent", host: req.headers.host, path: upgrade ? path + " (websocket)" : path, ua, ip, scope: presenceScope(ip) }))
+    console.warn(`[watch] ${ua} from ${ip} on ${req.headers.host}${path}`);
+}
 
 // Traffic for the admin dashboard (src/server/metrics.mjs): open Shadow windows ping /v1/api/presence
 // once a minute (public/assets/js/presence.js); open wisp connections are sampled alongside.
@@ -962,6 +981,7 @@ async function openAdminLive(req, socket, head) {
 }
 
 server.on("upgrade", (req, socket, head) => {
+  try { watchRequest(req, true); } catch {}
   if (accountService?.isLoginHost(req.headers.host)) return socket.end();
   if (req.url.split("?")[0] === ADMIN_LIVE_PATH) return void openAdminLive(req, socket, head).catch(() => socket.destroy());
   // The Host header without its port (also for [ipv6]:port).

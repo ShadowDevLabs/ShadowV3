@@ -51,7 +51,10 @@ export async function createMetrics({ file, secret = "", keepDays = 30, gauges =
         PRIMARY KEY(day, game)) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS game_players(day TEXT NOT NULL, game TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY(day, game, key)) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS game_labels(game TEXT PRIMARY KEY, label TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS member_days(day TEXT NOT NULL, uid INTEGER NOT NULL, PRIMARY KEY(day, uid)) WITHOUT ROWID;`);
+      CREATE TABLE IF NOT EXISTS member_days(day TEXT NOT NULL, uid INTEGER NOT NULL, PRIMARY KEY(day, uid)) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS sightings(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, host TEXT, path TEXT,
+        ua TEXT, ip TEXT, ip_scope TEXT);
+      CREATE INDEX IF NOT EXISTS sightings_at ON sightings(at);`);
   } catch (err) {
     log.warn(`[metrics] SQLite unavailable (${err.message}); the dashboard's traffic numbers are off`);
     db = null;
@@ -60,7 +63,7 @@ export async function createMetrics({ file, secret = "", keepDays = 30, gauges =
     return {
       ping: () => false, game: () => false, leave() {}, current: () => ({ at: now(), ...EMPTY_NOW }),
       report: () => ({ now: { at: now(), ...EMPTY_NOW }, games: [], gameDays: [], memberDays: [], step: MINUTE, series: [], peak: null, peakToday: null, sessions: 0, visitors: [] }),
-      subscribe: () => () => {}, close() {}, _sample() {}, _gauges() {},
+      subscribe: () => () => {}, close() {}, _sample() {}, _gauges() {}, sighting() {},
     };
   }
   const q = (sql) => db.prepare(sql);
@@ -132,14 +135,23 @@ export async function createMetrics({ file, secret = "", keepDays = 30, gauges =
   writeGauges();
   const timers = [setInterval(writeGauges, 10_000)];
   if (sampler) timers.push(setInterval(sample, MINUTE));
-  // Live numbers for this worker's open dashboards, every 10 seconds.
+  // Live numbers for this worker's open dashboards, every 10 seconds, and any new sightings (from any
+  // worker, so read from the table) as alerts.
+  let lastSighting = q("SELECT COALESCE(MAX(id), 0) n FROM sightings").get().n;
+  const send = (event) => {
+    for (const fn of listeners) {
+      try { fn(event); } catch { listeners.delete(fn); }
+    }
+  };
   timers.push(setInterval(() => {
+    let fresh = [];
+    try { fresh = q("SELECT * FROM sightings WHERE id > ? ORDER BY id LIMIT 50").all(lastSighting); } catch {}
+    if (fresh.length) lastSighting = fresh.at(-1).id;
     if (!listeners.size) return;
+    for (const row of fresh) send({ type: "alert", row });
     let row;
     try { row = current(); } catch { return; }
-    for (const fn of listeners) {
-      try { fn({ type: "metrics", row }); } catch { listeners.delete(fn); }
-    }
+    send({ type: "metrics", row });
   }, 10_000));
   timers.forEach((t) => t.unref?.());
 
@@ -177,6 +189,24 @@ export async function createMetrics({ file, secret = "", keepDays = 30, gauges =
         if (name) st.label.run(game, name);
       } catch (err) {
         log.warn(`[metrics] game ping failed (${err.message})`);
+        return false;
+      }
+      return true;
+    },
+    /**
+     * A request from a user agent worth knowing about (a filter's crawler): logged for the dashboard,
+     * which raises an alert. Nothing else happens to the request. One row per address and path a minute.
+     */
+    sighting({ kind, host, path, ua, ip, scope }) {
+      const t = now();
+      try {
+        const seen = q("SELECT 1 FROM sightings WHERE ip = ? AND path = ? AND at > ?").get(String(ip ?? ""), String(path ?? "").slice(0, 300), t - MINUTE);
+        if (seen) return false;
+        q("INSERT INTO sightings(at,kind,host,path,ua,ip,ip_scope) VALUES(?,?,?,?,?,?,?)")
+          .run(t, String(kind), String(host ?? "").slice(0, 120), String(path ?? "").slice(0, 300), String(ua ?? "").slice(0, 512), String(ip ?? ""), scope ?? null);
+        q("DELETE FROM sightings WHERE at < ?").run(t - 90 * DAY);
+      } catch (err) {
+        log.warn(`[metrics] sighting failed (${err.message})`);
         return false;
       }
       return true;
@@ -220,6 +250,7 @@ export async function createMetrics({ file, secret = "", keepDays = 30, gauges =
         FROM game_minutes m LEFT JOIN game_labels l ON l.game = m.game WHERE m.day >= ? GROUP BY m.game ORDER BY minutes DESC LIMIT 40`).all(fromDay, fromDay);
       return {
         now: current(t),
+        sightings: q("SELECT * FROM sightings ORDER BY id DESC LIMIT 100").all(),
         games,
         gameDays: q("SELECT day, SUM(minutes) minutes FROM game_minutes WHERE day >= ? GROUP BY day ORDER BY day").all(from),
         memberDays: q("SELECT day, COUNT(*) members FROM member_days WHERE day >= ? GROUP BY day ORDER BY day").all(from),

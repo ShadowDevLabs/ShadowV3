@@ -1,6 +1,6 @@
 {
   "name": "shadow",
-  "version": "3.5.0-slop",
+  "version": "3.5.1-slop",
   "description": "Shadow proxy",
   "type": "module",
   "engines": {

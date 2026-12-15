@@ -811,3 +811,24 @@ html:has(.admin-page) { background: var(--primary); }
 .admin-table th.admin-num { text-align: right; }
 .admin-split { align-items: center; }
 .admin-kpi-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+
+/* ---- alerts: watched user agents (Lightspeed) ---- */
+.admin-alerts { display: grid; gap: 10px; }
+.admin-alerts:empty { display: none; }
+.admin-alert {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, #ef4444 14%, var(--surface));
+  border: 1px solid color-mix(in srgb, #ef4444 45%, transparent);
+  animation: admin-alert-in 0.35s var(--ease-out, ease);
+}
+.admin-alert-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: #ef4444; animation: admin-alert-pulse 1.6s ease-out infinite; }
+.admin-alert-text { flex: 1; min-width: 0; display: grid; gap: 2px; font-size: 13.5px; }
+.admin-alert-text strong { color: #fca5a5; font-weight: 600; }
+.admin-alert-ua { color: var(--muted); font: 12px ui-monospace, Menlo, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@keyframes admin-alert-in { from { opacity: 0; transform: translateY(-6px); } }
+@keyframes admin-alert-pulse { 0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.6); } 70%, 100% { box-shadow: 0 0 0 8px rgba(239, 68, 68, 0); } }
+.admin-alerts:not(:empty) { margin-bottom: 14px; }
