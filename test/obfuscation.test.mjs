@@ -314,3 +314,54 @@ test("with a page pass gate, forged swap headers get the decoy (or 403) until th
   assert.doesNotMatch(real.body, /__fnSwapped/);
   assert.equal(real.headers["Cache-Control"], "private, no-cache", "shared caches must not keep a gated page");
 });
+
+test("a missing path gets the decoy site's 404 until the visitor holds a page pass, then Shadow's", needsOps, async () => {
+  Object.assign(process.env, { SHADOW_UI_SEED: "decoy", SHADOW_OBFUSCATE: "on", SHADOW_DOMAINS: "mirror.example" });
+  let holds = false;
+  const pass = { check: () => holds };
+  const obfuscation = installObfuscation({ get() {}, use() {} }, { publicPath: fileURLToPath(new URL("../public", import.meta.url)), pass });
+  for (const name of ["SHADOW_UI_SEED", "SHADOW_OBFUSCATE", "SHADOW_DOMAINS"]) delete process.env[name];
+  const missing = (hostname, headers = {}) => new Promise((resolve) => {
+    const req = { method: "GET", path: "/no/such/page", hostname, get: (h) => headers[h] };
+    const res = { statusCode: 200, headers: {}, varied: [], contentType: "", status(c) { this.statusCode = c; return this; }, set(k, v) { this.headers[k] = v; return this; },
+      vary(h) { this.varied.push(h); return this; }, type(t) { this.contentType = t; return this; },
+      send: (b) => resolve({ body: String(b), status: res.statusCode, headers: res.headers, varied: res.varied, type: res.contentType }),
+      sendFile: (f) => resolve({ file: f, status: res.statusCode }) };
+    obfuscation.notFound(req, res);
+  });
+  const shadow404 = obfuscation.page("/404.html", "localhost");
+  assert.ok(shadow404, "Shadow's own 404 is built");
+  for (const host of ["localhost", "mirror.example", "cdn-mirror.example"]) {
+    for (const headers of [{}, { "X-Requested-With": "XMLHttpRequest" }, { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin" }]) {
+      const got = await missing(host, headers);
+      assert.equal(got.status, 404);
+      assert.equal(got.type, "html");
+      assert.equal(got.body, installed.notFound.toString(), `no pass on ${host} with ${JSON.stringify(headers)}: the decoy's 404`);
+      assert.notEqual(got.body, shadow404);
+      assert.equal(got.headers["Cache-Control"], "private, no-store", "a shared cache must not keep either 404");
+      for (const h of ["Cookie", "X-Shadow-Pass"]) assert.ok(got.varied.includes(h), `varies by ${h}`);
+    }
+  }
+  holds = true;
+  const real = await missing("localhost");
+  assert.equal(real.status, 404);
+  assert.equal(real.body, shadow404, "with a valid pass, Shadow's own 404");
+  assert.equal(real.headers["Cache-Control"], "private, no-store");
+  assert.equal((await missing("mirror.example")).body, obfuscation.page("/404.html", "mirror.example"), "each domain's own Shadow 404");
+});
+
+test("without a page pass gate, a missing path gets Shadow's 404 only when asked as Shadow's own pages are", needsOps, async () => {
+  Object.assign(process.env, { SHADOW_UI_SEED: "decoy", SHADOW_OBFUSCATE: "on" });
+  const obfuscation = installObfuscation({ get() {}, use() {} }, { publicPath: fileURLToPath(new URL("../public", import.meta.url)) });
+  for (const name of ["SHADOW_UI_SEED", "SHADOW_OBFUSCATE"]) delete process.env[name];
+  const missing = (headers = {}) => new Promise((resolve) => {
+    const req = { method: "GET", path: "/nope", hostname: "localhost", get: (h) => headers[h] };
+    const res = { statusCode: 200, headers: {}, status(c) { this.statusCode = c; return this; }, set(k, v) { this.headers[k] = v; return this; }, vary() { return this; }, type() { return this; },
+      send: (b) => resolve({ body: String(b), status: res.statusCode }) };
+    obfuscation.notFound(req, res);
+  });
+  const shadow404 = obfuscation.page("/404.html", "localhost");
+  assert.equal((await missing()).body, installed.notFound.toString(), "a direct visit gets the decoy's 404");
+  assert.equal((await missing({ "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "cross-site" })).body, installed.notFound.toString(), "so does another site framing it");
+  assert.equal((await missing({ "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin" })).body, shadow404, "Shadow's own tabs get Shadow's");
+});

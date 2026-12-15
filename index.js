@@ -287,6 +287,11 @@ app.use("/books/files/", (req, res) => {
   if (process.env.GAMES_TOKEN) headers["x-games-token"] = process.env.GAMES_TOKEN;
   const upstream = gamesClient
     .get(sourceUrl, { headers, timeout: 20000, agent: gamesAgent, method: req.method }, (sourceResponse) => {
+      // The mirror's own 404 page (Shadow's, if it runs Shadow) would name the site: answer with ours.
+      if (sourceResponse.statusCode === 404) {
+        sourceResponse.resume();
+        return notFound(req, res);
+      }
       const outHeaders = { ...sourceResponse.headers };
       delete outHeaders["set-cookie"]; // the mirror's cookies would land on this site
       // Game assets never change in place, so let browsers and CDNs cache them.
@@ -788,12 +793,14 @@ app.use(
   }),
 );
 
-app.use((req, res) => {
-  const page = obfuscation?.page("/404.html", req.hostname);
-  if (page) return res.status(404).type("html").send(page);
+app.use(notFound);
+// Every 404 page a visitor can reach. With obfuscation on it goes through the decoy's gate: until the
+// visitor holds a page pass it is the decoy site's 404, never Shadow's, which would name the site.
+function notFound(req, res) {
+  if (obfuscation) return obfuscation.notFound(req, res);
   res.status(404);
   res.sendFile(join(publicPath, "404.html"));
-});
+}
 
 // Block port 25 so the server's IP doesn't get blacklisted for spam. Everything else stays open.
 wisp.options.port_blacklist = [25];

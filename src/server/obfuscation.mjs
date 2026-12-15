@@ -22,8 +22,12 @@ import { ops } from "./ops.mjs";
 // with a study-guide page unless asked with X-Requested-With (its own loader and the service worker ask)
 // and, with the page pass on, a pass cookie. Without it, shell pages are served directly.
 const minify = (code) => transformSync(code, { minify: true, legalComments: "none" }).code.trim();
-const { decoy: DECOY = null, studyText: STUDY_TEXT = "", domCover: DOM_COVER = "" } = ops?.loadDecoy({ minify }) ?? {};
+const { decoy: DECOY = null, studyText: STUDY_TEXT = "", domCover: DOM_COVER = "", notFound: DECOY_404 = null } = ops?.loadDecoy({ minify }) ?? {};
 const DECOY_HEADER = "X-Requested-With";
+// The 404 for anyone who may not see Shadow yet: the decoy site's own (shadow-ops' not-found.html). A
+// shadow-ops from before it existed gets a bare page that names nobody, never Shadow's.
+const NOT_FOUND = DECOY && (DECOY_404 ?? Buffer.from("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>404 Not Found</title></head><body><h1>Not Found</h1><p>The requested URL was not found on this server.</p></body></html>\n"));
+if (DECOY && !DECOY_404) console.warn("[obfuscation] the installed shadow-ops has no decoy 404 page: pull shadow-ops and run npm run ops");
 // STUDY_TEXT: plain study text added to every shell page after the font cipher, so it stays readable.
 // DOM_COVER: runs before the page's other scripts, so in-page reads of the whole document return the decoy.
 const withStudyText = (html) => {
@@ -851,6 +855,13 @@ export function installObfuscation(app, { publicPath, runtime = new Map(), pass 
   if (!enabled) return;
   site(); // build the default site at startup, so a broken source fails now and not on a request
 
+  // Whether this request may see Shadow itself rather than the decoy: with a page pass gate, only with a
+  // valid pass; without one, only when asked as the decoy's loader and Shadow's own tabs ask.
+  const mayShowShadow = (req) => {
+    if (pass) return pass.check(req);
+    return req.get(DECOY_HEADER) === "XMLHttpRequest" || (req.get("Sec-Fetch-Dest") === "iframe" && req.get("Sec-Fetch-Site") === "same-origin");
+  };
+
   app.use((req, res, next) => {
     if (req.method !== "GET" && req.method !== "HEAD") return next();
     let path;
@@ -897,12 +908,31 @@ export function installObfuscation(app, { publicPath, runtime = new Map(), pass 
     if (asset.job.gzip || !req.acceptsEncodings("gzip")) return send(asset.job);
     asset.job.want().then(send, next);
   });
+  const page = (path, host) => {
+    const asset = site(host).served.get(path);
+    if (!asset) return undefined;
+    const bytes = asset.job.body ?? gunzipSync(asset.job.gzip);
+    return path.endsWith(".wasm") ? Buffer.from(bytes) : bytes.toString();
+  };
   return {
-    page: (path, host) => {
-      const asset = site(host).served.get(path);
-      if (!asset) return undefined;
-      const bytes = asset.job.body ?? gunzipSync(asset.job.gzip);
-      return path.endsWith(".wasm") ? Buffer.from(bytes) : bytes.toString();
+    page,
+    /**
+     * Answers a missing path. Shadow's own 404 names the site, so until the visitor may see Shadow (see
+     * mayShowShadow) it is the decoy site's 404 instead: a made-up URL on any domain or mirror looks like the
+     * study site. Not cacheable by shared caches (Bunny included): the answer depends on the pass.
+     */
+    notFound(req, res) {
+      res.status(404);
+      if (DECOY) {
+        res.vary(DECOY_HEADER).vary("Sec-Fetch-Dest").vary("Sec-Fetch-Site");
+        if (pass) res.vary("Cookie").vary("X-Shadow-Pass");
+        res.set("Cache-Control", "private, no-store");
+        if (!mayShowShadow(req)) return res.type("html").send(NOT_FOUND);
+      }
+      res.vary("Host");
+      const shadow404 = page("/404.html", req.hostname);
+      if (shadow404) return res.type("html").send(shadow404);
+      res.sendFile(join(publicPath, "404.html"));
     },
     wispPath: (host) => site(host).wispPath,
     /** Serve `handle` at each domain's seeded ad-loader path, and announce it in /v1/api/config. */
