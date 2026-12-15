@@ -8,6 +8,7 @@ import cookieParser from "cookie-parser";
 import * as cheerio from "cheerio";
 import { doubleCsrf } from "csrf-csrf";
 import { createServer } from "http";
+import { WebSocketServer } from "ws";
 import { randomBytes } from "node:crypto";
 import { createRequire } from "module";
 import { fileURLToPath } from "url";
@@ -861,8 +862,41 @@ server.once("listening", () => {
     .catch((e) => console.warn("[h3-relay] off:", e.message));
 });
 
+// Admin dashboard live feed (public/assets/js/admin.js): new passes, gate failures and support codes
+// as they happen. Same-origin, signed-in administrators only; re-checked every few minutes.
+const ADMIN_LIVE_PATH = "/v1/api/admin/live";
+const adminLive = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false });
+async function openAdminLive(req, socket, head) {
+  const refuse = (status) => {
+    socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  };
+  let origin = null;
+  try { origin = new URL(req.headers.origin).host; } catch {}
+  if (!pagePass?.live) return refuse("404 Not Found");
+  if (!origin || origin !== req.headers.host) return refuse("403 Forbidden");
+  const isAdmin = () => accountService?.isAdmin(req).then(Boolean, () => false) ?? false;
+  if (!(await isAdmin())) return refuse("403 Forbidden");
+  if (socket.destroyed) return;
+  adminLive.handleUpgrade(req, socket, head, (ws) => {
+    const off = pagePass.live((event) => {
+      if (ws.readyState === ws.OPEN && ws.bufferedAmount < 1 << 20) ws.send(JSON.stringify(event));
+    });
+    // Pings keep proxies from closing an idle feed; the admin check drops one whose admin lost access.
+    const ping = setInterval(() => ws.ping(), 25_000);
+    const recheck = setInterval(async () => (await isAdmin()) || ws.close(4403, "no longer an administrator"), 300_000);
+    ws.on("close", () => {
+      off();
+      clearInterval(ping);
+      clearInterval(recheck);
+    });
+    ws.on("error", () => ws.terminate());
+    ws.send(JSON.stringify({ type: "hello", at: Date.now() }));
+  });
+}
+
 server.on("upgrade", (req, socket, head) => {
   if (accountService?.isLoginHost(req.headers.host)) return socket.end();
+  if (req.url.split("?")[0] === ADMIN_LIVE_PATH) return void openAdminLive(req, socket, head).catch(() => socket.destroy());
   // The Host header without its port (also for [ipv6]:port).
   const wispPath = obfuscation?.wispPath(req.headers.host?.replace(/:\d+$/, "")) ?? "/g4n8q2x/";
   const path = req.url.split("?")[0];

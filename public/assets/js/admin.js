@@ -102,46 +102,72 @@ function chart(columns, keys, axis) {
 function legend(items) {
   return h("div", { class: "admin-legend" }, items.map(([k, label]) => h("span", {}, h("span", { class: "admin-dot", dataset: { k } }), label)));
 }
-/** cols: [header, render(row), { num, mono }]; onRow(row) makes rows clickable. */
-function table(rows, cols, onRow) {
-  if (!rows.length) return empty("Nothing in this range.");
-  return h(
-    "div",
-    { class: "admin-table-wrap" },
-    h(
-      "table",
-      { class: "admin-table" },
-      h("thead", {}, h("tr", {}, cols.map(([head, , o]) => {
-        const th = h("th", {}, head);
-        if (o?.num) th.classList.add("admin-num");
-        return th;
-      }))),
-      h(
-        "tbody",
-        {},
-        rows.map((r) => {
-          const tr = h(
-            "tr",
-            {},
-            cols.map(([, render, o]) => {
-              const td = h("td", {}, render(r));
-              if (o?.num) td.classList.add("admin-num");
-              if (o?.mono) td.classList.add("admin-mono");
-              if (o?.clip) td.classList.add("admin-ellipsis");
-              return td;
-            }),
-          );
-          if (onRow) {
-            tr.dataset.click = "";
-            tr.tabIndex = 0;
-            tr.addEventListener("click", () => onRow(r));
-            tr.addEventListener("keydown", (e) => e.key === "Enter" && onRow(r));
-          }
-          return tr;
-        }),
-      ),
-    ),
+/**
+ * cols: [header, render(row), { num, mono }]; onRow(row) makes rows clickable. The result has
+ * add(row), which puts a new row on top (the live feed) and keeps at most `max` rows.
+ */
+function table(rows, cols, onRow, { max = 300, placeholder = "Nothing in this range." } = {}) {
+  const row = (r) => {
+    const tr = h(
+      "tr",
+      {},
+      cols.map(([, render, o]) => {
+        const td = h("td", {}, render(r));
+        if (o?.num) td.classList.add("admin-num");
+        if (o?.mono) td.classList.add("admin-mono");
+        if (o?.clip) td.classList.add("admin-ellipsis");
+        return td;
+      }),
+    );
+    if (onRow) {
+      tr.dataset.click = "";
+      tr.tabIndex = 0;
+      tr.addEventListener("click", () => onRow(r));
+      tr.addEventListener("keydown", (e) => isEnter(e) && onRow(r));
+    }
+    return tr;
+  };
+  const body = h("tbody", {}, rows.map(row));
+  const grid = h(
+    "table",
+    { class: "admin-table" },
+    h("thead", {}, h("tr", {}, cols.map(([head, , o]) => {
+      const th = h("th", {}, head);
+      if (o?.num) th.classList.add("admin-num");
+      return th;
+    }))),
+    body,
   );
+  const none = empty(placeholder);
+  grid.hidden = !rows.length;
+  const wrap = h("div", { class: "admin-table-wrap" }, rows.length ? null : none, grid);
+  wrap.add = (r) => {
+    none.remove();
+    grid.hidden = false;
+    const tr = row(r);
+    tr.dataset.fresh = "";
+    setTimeout(() => delete tr.dataset.fresh, 2400);
+    body.prepend(tr);
+    while (body.rows.length > max) body.lastElementChild.remove();
+  };
+  return wrap;
+}
+const isEnter = (e) => (e.key === "Enter" || e.keyCode === 13) && !e.isComposing;
+// "5m ago" that stays true: the live feed's ticker (below) rewrites these every 20 seconds.
+const since = (t) => h("span", { class: "admin-ago", dataset: { at: String(t) }, title: when(t) }, ago(t));
+/**
+ * A search box: Enter submits it (as a form, so phone keyboards' Go key and IME Enter work too),
+ * and so does the button.
+ */
+function searchBox(input, label, open) {
+  const go = h("button", { class: "admin-btn admin-primary", type: "submit" }, label);
+  const form = h("form", { class: "admin-search", autocomplete: "off" }, input, go);
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    open();
+  });
+  input.enterKeyHint = "search";
+  return form;
 }
 function tags(list, hard = new Set()) {
   const items = (Array.isArray(list) ? list : parse(list, []) ?? []).map((s) => (typeof s === "string" ? s : s.id));
@@ -341,6 +367,82 @@ async function showReport(code) {
   );
 }
 
+// ------------------------------------------------------------------ live feed
+// /v1/api/admin/live (index.js) pushes { type: "pass" | "failure" | "report", row } for each new row
+// in the pass log. The open section's onLive gets them; the header shows whether the feed is up.
+
+let onLive = null;
+const liveDot = $("live");
+function liveState(state, title) {
+  liveDot.hidden = false;
+  liveDot.dataset.state = state;
+  liveDot.title = title;
+  liveDot.querySelector("span").textContent = state === "on" ? "Live" : state === "connecting" ? "Connecting" : "Offline";
+}
+function connectLive(attempt = 0) {
+  const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/v1/api/admin/live`;
+  let ws;
+  try {
+    ws = new WebSocket(url);
+  } catch {
+    return liveState("off", "This browser couldn't open the live feed.");
+  }
+  let opened = false;
+  liveState("connecting", "Connecting to the live feed");
+  ws.addEventListener("open", () => {
+    opened = true;
+    attempt = 0;
+    liveState("on", "New lines appear as they happen");
+  });
+  ws.addEventListener("message", (m) => {
+    let e;
+    try {
+      e = JSON.parse(m.data);
+    } catch {
+      return;
+    }
+    if (e?.type === "hello" || !e?.row) return;
+    try {
+      onLive?.(e);
+    } catch (err) {
+      console.warn("[admin] live update failed", err);
+    }
+  });
+  ws.addEventListener("close", (e) => {
+    // 4403: no longer an administrator. Otherwise retry, backing off to 30 s.
+    if (e.code === 4403) return liveState("off", "Signed out of the administrator account");
+    const wait = Math.min(30_000, 2000 * 2 ** (opened ? 0 : attempt));
+    liveState("off", `Live feed offline; retrying in ${Math.round(wait / 1000)} s`);
+    setTimeout(() => connectLive(opened ? 0 : attempt + 1), wait);
+  });
+}
+// Keeps the "… ago" times true without a reload.
+setInterval(() => {
+  for (const el of document.querySelectorAll("[data-at]")) el.textContent = ago(Number(el.dataset.at));
+}, 20_000);
+
+/** The "Live" card: one line per event, newest on top. */
+function liveFeed(max = 200) {
+  const kindOf = (e) => (e.type === "pass" ? e.row.outcome : e.type === "report" ? "support code" : "gate failure");
+  const tone = (e) => (e.type === "report" ? "warn" : e.type === "failure" ? "warn" : outcomeTone(e.row.outcome));
+  const what = (e) => (e.type === "pass" ? e.row.path : e.type === "report" ? e.row.code : e.row.reason);
+  const t = table(
+    [],
+    [
+      ["When", (e) => since(e.row.at)],
+      ["Event", (e) => pill(kindOf(e), tone(e))],
+      ["What", (e) => what(e), { mono: true }],
+      ["Host", (e) => e.row.host ?? "—", { clip: true }],
+      ["Network", (e) => e.row.ip_scope ?? "—", { mono: true }],
+      ["Score", (e) => (e.type === "pass" ? num(e.row.score) : "—"), { num: true }],
+      ["Signals", (e) => (e.type === "pass" ? tags(e.row.signals, HARD) : "—")],
+    ],
+    (e) => (e.type === "report" ? showReport(e.row.code) : e.type === "pass" ? e.row.ref && showRef(e.row.ref) : e.row.device_id && showDevice(e.row.device_id)),
+    { max, placeholder: "Waiting for new activity…" },
+  );
+  return t;
+}
+
 // ------------------------------------------------------------------ sections
 
 const hours = () => Number($("range").value) || 24;
@@ -376,6 +478,7 @@ function select(id) {
 let renderToken = 0;
 async function render() {
   const token = ++renderToken;
+  onLive = null;
   const section = SECTIONS.find((s) => s.id === current && (!s.when || s.when())) ?? SECTIONS[0];
   current = section.id;
   loading(view);
@@ -433,8 +536,19 @@ async function renderOverview() {
   if (gate?.gate) facts.push(["Gate", `${gate.gate.bits} bits · CAPTCHA ${gate.gate.captcha}${gate.gate.fallbackBits ? " · fallback " + gate.gate.fallbackBits : ""} · risk ${gate.gate.risk} ≥${gate.gate.blockScore}`]);
   const grid = [card("This mirror", null, h("div", { class: "admin-facts" }, facts.map(([k, v]) => h("div", { class: "admin-fact" }, h("span", {}, k), h("b", {}, v)))))];
   if (gate?.hourly) grid.push(card("Pass requests", rangeLabel(), legend([["granted", "granted"], ["captcha", "CAPTCHA failed"], ["blocked", "blocked"]]), gateChart(gate)));
-  if (gate?.recentBlocks?.length)
-    grid.push(wide(card("Latest blocks", "click for details", table(gate.recentBlocks.slice(0, 8), [["When", (b) => ago(b.at)], ["Outcome", (b) => pill(b.outcome, outcomeTone(b.outcome))], ["Path", (b) => b.path], ["Score", (b) => num(b.score), { num: true }], ["OS", (b) => b.os ?? "—"], ["Signals", (b) => tags(b.signals, HARD)]], (b) => showRef(b.ref)))));
+  let blocks = null;
+  if (gate?.recentBlocks) {
+    blocks = table(gate.recentBlocks.slice(0, 8), [["When", (b) => since(b.at)], ["Outcome", (b) => pill(b.outcome, outcomeTone(b.outcome))], ["Path", (b) => b.path], ["Score", (b) => num(b.score), { num: true }], ["OS", (b) => b.os ?? "—"], ["Signals", (b) => tags(b.signals, HARD)]], (b) => showRef(b.ref), { max: 8 });
+    grid.push(wide(card("Latest blocks", "live · click for details", blocks)));
+  }
+  if (overview.pass) {
+    const feed = liveFeed(40);
+    grid.unshift(wide(card("Live", "new passes, gate failures and support codes while this page is open", feed)));
+    onLive = (e) => {
+      feed.add(e);
+      if (blocks && e.type === "pass" && e.row.outcome !== "granted") blocks.add(e.row);
+    };
+  }
   out.push(h("div", { class: "admin-grid" }, grid));
   return out;
 }
@@ -465,6 +579,12 @@ async function renderGate() {
   const g = await getJson(`/v1/api/session/admin/stats?hours=${hours()}`);
   if (!g || g.unavailable) return empty("The pass log isn't available on this server (SHADOW_PASS_LOG_DB).");
   const total = g.outcomes.reduce((s, o) => s + o.requests, 0);
+  const blocks = table(g.recentBlocks, [["When", (b) => since(b.at)], ["Outcome", (b) => pill(b.outcome, outcomeTone(b.outcome))], ["Path", (b) => b.path], ["Score", (b) => num(b.score), { num: true }], ["OS", (b) => b.os ?? "—"], ["Network", (b) => b.network, { mono: true }], ["Signals", (b) => tags(b.signals, HARD)], ["Ref", (b) => b.ref, { mono: true }]], (b) => showRef(b.ref));
+  const feed = liveFeed();
+  onLive = (e) => {
+    feed.add(e);
+    if (e.type === "pass" && e.row.outcome !== "granted") blocks.add({ ...e.row, network: e.row.ip_scope });
+  };
   return [
     h("div", { class: "admin-kpis" }, [
       kpi(num(total), "pass requests"),
@@ -476,6 +596,7 @@ async function renderGate() {
     h(
       "div",
       { class: "admin-grid" },
+      wide(card("Live", "every pass, gate failure and support code as it happens, while this page is open", feed)),
       wide(card("Over time", rangeLabel(), legend([["granted", "granted"], ["captcha", "CAPTCHA failed"], ["blocked", "blocked"]]), gateChart(g))),
       card("Outcomes", "by path", table(g.outcomes, [["Path", (o) => o.path], ["Outcome", (o) => pill(o.outcome, outcomeTone(o.outcome))], ["Requests", (o) => num(o.requests), { num: true }], ["Devices", (o) => num(o.devices), { num: true }], ["Avg score", (o) => o.avgScore ?? "—", { num: true }]])),
       card("Failures", "CAPTCHA and gate", bars(g.failures.map((f) => [f.reason, f.count, `${num(f.count)} · ${num(f.devices)} devices`]))),
@@ -487,7 +608,7 @@ async function renderGate() {
       ),
       card("Devices to look at", "blocked, or seen on more than one network", table(g.devices, [["Device", (d) => deviceLink(d.device), { mono: true }], ["OS", (d) => d.os ?? "—"], ["Requests", (d) => num(d.requests), { num: true }], ["Blocked", (d) => num(d.blocked), { num: true }], ["Networks", (d) => num(d.networks), { num: true }], ["Max score", (d) => num(d.maxScore), { num: true }]])),
       card("Networks", "/24 or /64", table(g.networks, [["Network", (n) => n.network, { mono: true }], ["Requests", (n) => num(n.requests), { num: true }], ["Blocked", (n) => num(n.blocked), { num: true }], ["Devices", (n) => num(n.devices), { num: true }]])),
-      wide(card("Blocks and CAPTCHA failures", "newest first · click for details", table(g.recentBlocks, [["When", (b) => ago(b.at)], ["Outcome", (b) => pill(b.outcome, outcomeTone(b.outcome))], ["Path", (b) => b.path], ["Score", (b) => num(b.score), { num: true }], ["OS", (b) => b.os ?? "—"], ["Network", (b) => b.network, { mono: true }], ["Signals", (b) => tags(b.signals, HARD)], ["Ref", (b) => b.ref, { mono: true }]], (b) => showRef(b.ref)))),
+      wide(card("Blocks and CAPTCHA failures", "newest first · live · click for details", blocks)),
     ),
   ];
 }
@@ -495,35 +616,26 @@ async function renderGate() {
 async function renderCodes() {
   const rows = (await getJson("/v1/api/session/admin/reports")) ?? [];
   const input = h("input", { class: "admin-input", placeholder: "4-digit code", inputMode: "numeric", maxLength: 4 });
-  const go = h("button", { class: "admin-btn admin-primary", type: "button" }, "Open");
   const open = () => /^\d{4}$/.test(input.value.trim()) && showReport(input.value.trim());
-  go.addEventListener("click", open);
-  input.addEventListener("keydown", (e) => e.key === "Enter" && open());
+  const recent = table(rows, codeCols, (r) => showReport(r.code), { placeholder: "No support codes yet. New ones show up here as they're sent." });
+  onLive = (e) => e.type === "report" && recent.add(e.row);
   return h(
     "div",
     { class: "admin-grid" },
-    wide(card("Open a code", "codes expire an hour after they're made; opening one saves it", h("div", { class: "admin-search" }, input, go))),
-    wide(
-      card(
-        "Recent codes",
-        `${rows.length}`,
-        table(rows, [["Code", (r) => h("span", { class: "admin-code" }, r.code)], ["Sent", (r) => `${ago(r.at)}`], ["Status", (r) => (r.saved ? pill("saved", "good") : pill(`expires in ${Math.max(1, Math.round((r.expires - Date.now()) / 60000))} min`, "warn"))], ["Network", (r) => r.ip_scope, { mono: true }], ["User agent", (r) => r.ua, { clip: true }]], (r) => showReport(r.code)),
-      ),
-    ),
+    wide(card("Open a code", "codes expire an hour after they're made; opening one saves it", searchBox(input, "Open", open))),
+    wide(card("Recent codes", "newest first · live", recent)),
   );
 }
+const codeCols = [["Code", (r) => h("span", { class: "admin-code" }, r.code)], ["Sent", (r) => since(r.at)], ["Status", (r) => (r.saved ? pill("saved", "good") : pill(`expires in ${Math.max(1, Math.round((r.expires - Date.now()) / 60000))} min`, "warn"))], ["Network", (r) => r.ip_scope, { mono: true }], ["User agent", (r) => r.ua, { clip: true }]];
 
 async function renderLookup() {
   const input = h("input", { class: "admin-input", placeholder: "Ref (7 chars), device id (16 hex) or support code (4 digits)" });
-  const go = h("button", { class: "admin-btn admin-primary", type: "button" }, "Look up");
   const open = () => {
     const v = input.value.trim();
     if (/^\d{4}$/.test(v)) showReport(v);
     else if (/^[0-9a-f]{16}$/i.test(v)) showDevice(v.toLowerCase());
     else if (v) showRef(v);
   };
-  go.addEventListener("click", open);
-  input.addEventListener("keydown", (e) => e.key === "Enter" && open());
   setTimeout(() => input.focus());
   return h(
     "div",
@@ -532,7 +644,7 @@ async function renderLookup() {
       card(
         "Find a request, device or report",
         null,
-        h("div", { class: "admin-search" }, input, go),
+        searchBox(input, "Look up", open),
         h("p", { class: "admin-hint" }, "A ref comes from a user's debug info (“failed … ref”). A device id comes from a ref or a report."),
       ),
     ),
@@ -755,6 +867,11 @@ async function renderPerks() {
     perkState.query = search.value;
     drawList();
   });
+  search.addEventListener("keydown", (e) => {
+    if (!isEnter(e)) return;
+    e.preventDefault();
+    list.querySelector("button")?.click();
+  });
   drawList();
   drawPane();
   return h(
@@ -804,6 +921,7 @@ try {
   $("adminHost").textContent = `${overview.host} · administrator`;
   drawNav();
   await render();
+  if (overview.pass) connectLive();
 } catch (err) {
   if (err.denied) denied();
   else view.replaceChildren(empty(err.message));
