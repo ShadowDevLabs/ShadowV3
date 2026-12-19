@@ -770,6 +770,8 @@ export function accounts(
     "https://" + host === primary || !!mirrorForLogin("https://" + host);
   return {
     isLoginHost,
+    /** Whether "https://host" is one of Shadow's approved mirrors (or a CDN mirror of one). */
+    approvedOrigin: (origin) => approved(origin),
     /** POST/DELETE/GET CDN mirror hostnames with SHADOW_CDN_KEY; mount at /v1/api/cdn-hosts. */
     cdnHosts: cdnHostRouter(cdnHosts, env.SHADOW_CDN_KEY),
     allowed,

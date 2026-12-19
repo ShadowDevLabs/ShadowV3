@@ -30,6 +30,7 @@
 - 🔊 **Tab sound indicator and mute**: a speaker appears on tabs that are playing audio; click it (or `Alt+M`) to mute the tab. Works on websites; games from the built-in library are best effort.
 - 🕘 **Recently closed tabs** under menu → History.
 - ⚡ Scramjet now **boots lazily** on the first proxied page, the address bar **prewarms** connections, and the service worker **precaches** the shell.
+- 🎵 **Music** (`shadow://music`): sign in with Spotify or Apple Music and play your own playlists, or use the free sources (YouTube via Invidious, Audius) with no account. Keeps playing across tabs; mini player in the toolbar.
 - 📲 **Installable PWA**: the shell and Shadow's own pages still open with no connection.
 
 ### Keyboard shortcuts
@@ -67,6 +68,15 @@ Settings → Sync creates a sync code on one device; entering it on another link
 ## Post-quantum TLS
 
 Every site loaded through Shadow is fetched over a TLS connection the browser makes itself (epoxy-tls), tunneled through the wisp relay. Shadow ships a rebuilt epoxy (`vendor/epoxy/`) that prefers the hybrid post-quantum key exchange X25519MLKEM768, the same one Chrome, Firefox and Safari use, so traffic recorded today can't be decrypted later by a quantum computer. Sites without it fall back to X25519 in the same round trip. Two pieces stay classical: hosts that drop to the libcurl transport after an HTTP/2 failure (mbedTLS has no ML-KEM), and the outer browser-to-Caddy connection on Caddy older than 2.10 (2.10+ negotiates X25519MLKEM768 by default; check with `caddy version`). Details and build steps are in `vendor/epoxy/SOURCE.txt`.
+
+## Music (`shadow://music`)
+A player that lives in the shell, so it keeps going while you switch tabs (toolbar note button = mini player; menu → Music for the full page). Sources:
+
+- **Free, no account**: YouTube audio through Shadow's own Invidious (when `/in/` is healthy) and the open [Audius](https://audius.co) catalog, proxied through `/v1/api/music/audius/*` so filters that block audius.co don't matter. Nothing to configure.
+- **Spotify**: users sign in and play their playlists and Liked Songs. Set `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` and register exactly one redirect URI in the Spotify app: `<SHADOW_MUSIC_AUTH_ORIGIN>/v1/api/music/spotify/callback` (the auth origin defaults to `SHADOW_ACCOUNT_ORIGIN`). Every mirror sends its sign-in through that origin; the tokens come back to the mirror the user started on (only `SHADOW_DOMAINS` / approved account mirrors are accepted). Spotify's own limits apply: playing in a browser needs Premium, and an app in Development Mode only works for the handful of accounts on its allowlist until Spotify grants Extended Quota. Tracks that can't play (no Premium, Spotify blocked on the network, no DRM) are matched to the same song on the free source automatically.
+- **Apple Music**: set `APPLE_MUSIC_TEAM_ID`, `APPLE_MUSIC_KEY_ID` and the MusicKit key as `APPLE_MUSIC_PRIVATE_KEY` (PEM, `\n` escapes fine) or `APPLE_MUSIC_PRIVATE_KEY_FILE`. No redirect URI: MusicKit runs its own sign-in window, so it works on every mirror. Non-subscribers get previews.
+
+Other knobs: `SHADOW_MUSIC_SECRET` (signs the sign-in state; derived from the Spotify secret otherwise, and must match across servers), `SHADOW_AUDIUS=off`, `AUDIUS_API_BASE`, `AUDIUS_APP_NAME`. Spotify's player and MusicKit load from Spotify's and Apple's own servers (sdk.scdn.co, js-cdn.music.apple.com), so a network that blocks those can still use the free sources.
 
 ## Invidious at /in/
 

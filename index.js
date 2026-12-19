@@ -37,6 +37,7 @@ import { startH3Relay } from "./src/server/h3-relay.mjs";
 import { storeListing, storeIcon } from "./src/server/webstore.mjs";
 import { invidiousHealth, invidiousProxy, startInvidious } from "./src/server/invidious.mjs";
 import { ASTRA_ROUTES, createAstra } from "./src/server/astra.mjs";
+import { musicRouter } from "./src/server/music.mjs";
 import cluster from "node:cluster";
 import { subresourceFallback } from "./src/server/subresource-fallback.mjs";
 import { Readable } from "node:stream";
@@ -501,6 +502,16 @@ app.get("/v1/api/egress", (_req, res) => res.set("Cache-Control", "public, max-a
 app.use("/v1/api/sync", syncRouter());
 // Site icons for Shadow's own UI, fetched and cached here instead of by each browser (favicons.mjs).
 app.get("/v1/api/favicon", faviconRoute({ dir: join(dirname(fileURLToPath(import.meta.url)), "data", "favicons") }));
+// Music (src/server/music.mjs): Spotify sign-in through one auth origin, Apple Music developer tokens,
+// and the free Audius catalog. Sign-ins may return to any of Shadow's own domains.
+const musicDomain = process.env.SHADOW_DOMAINS ? domainMatcher(process.env.SHADOW_DOMAINS) : null;
+app.use("/v1/api/music", musicRouter({
+  invidious: invidious.enabled,
+  allowReturn: async (origin) => {
+    const hostname = new URL(origin).hostname;
+    return !!musicDomain?.(hostname) || !!(await accountService?.approvedOrigin?.(origin).catch(() => false));
+  },
+}));
 // Dusq interest survey answers and their admin view (src/server/dusq.mjs).
 app.use("/v1/api/dusq", dusqRouter({
   file: join(dirname(fileURLToPath(import.meta.url)), "data", "dusq-interest.jsonl"),
