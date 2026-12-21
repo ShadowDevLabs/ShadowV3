@@ -8,7 +8,6 @@ const load = async (path) => {
   return existsSync(url) ? await import(url) : null;
 };
 export const ops = await load("./ops/decoy/index.mjs");
-export const opsRelay = await load("./ops/relay/hosts.mjs");
 export const opsSinglefile = await load("./ops/singlefile/routes.mjs");
 const info = new URL("./ops/ops.json", import.meta.url);
 export const opsInfo = existsSync(info) ? JSON.parse(readFileSync(info, "utf8")) : null;

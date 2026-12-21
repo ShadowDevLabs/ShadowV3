@@ -17,7 +17,7 @@ import { users, port, brokenSites } from "./config.js";
 import { build, isBuilt } from "./scripts/build.mjs";
 import { runtimeFiles } from "./src/server/runtime-files.mjs";
 import { domainMatcher, installObfuscation } from "./src/server/obfuscation.mjs";
-import { ops, opsInfo, opsRelay, opsSinglefile } from "./src/server/ops.mjs";
+import { ops, opsInfo, opsSinglefile } from "./src/server/ops.mjs";
 import { createAdLoader } from "./src/server/ad-loader.mjs";
 import { createMetrics } from "./src/server/metrics.mjs";
 import { syncRouter } from "./src/server/sync.js";
@@ -70,9 +70,6 @@ app.disable("x-powered-by");
 app.set("trust proxy", "loopback");
 // gzip/brotli for text responses.
 app.use(compression());
-// shadow-ops hosts with their own site, answered before anything Shadow serves.
-const relayHosts = opsRelay?.createRelayHosts() ?? null;
-if (relayHosts) app.use(relayHosts.middleware);
 const accountService = process.env.SHADOW_ACCOUNT_ORIGIN
   ? (await import("./src/server/accounts/index.mjs")).accounts(process.env, fetch, fetch, await loadSignupGuard())
   : null;
@@ -997,7 +994,6 @@ server.on("upgrade", (req, socket, head) => {
   try { watchRequest(req, true); } catch {}
   if (accountService?.isLoginHost(req.headers.host)) return socket.end();
   if (req.url.split("?")[0] === ADMIN_LIVE_PATH) return void openAdminLive(req, socket, head).catch(() => socket.destroy());
-  if (relayHosts?.upgrade(req, socket, head, upgradeIp(req), admitWisp)) return;
   // The Host header without its port (also for [ipv6]:port).
   const wispPath = obfuscation?.wispPath(req.headers.host?.replace(/:\d+$/, "")) ?? "/g4n8q2x/";
   const path = req.url.split("?")[0];
