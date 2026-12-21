@@ -16,7 +16,9 @@
 // file holding every relay site block, checks it with `caddy adapt`, and reloads Caddy. The main
 // Caddyfile needs one line, once, at the top level:
 //
-//   import /etc/caddy/shadow-relays.caddy
+//   import /etc/caddy/shadow-relays*.caddy
+//
+// (A glob, so Caddy still starts before this script has ever run.)
 //
 // Singlefile builds take a registered hostname in place of a full URL and fill in its path:
 //   npm run singlefile -- --wisp relay.example.com
@@ -212,7 +214,13 @@ export const renderCaddy = (state, { upstream = UPSTREAM, decoyRoot = DECOY_ROOT
             `\t}`,
             `\thandle @relay_${kind}_${i} {`,
             `\t\turi strip_prefix ${p.slice(0, -1)}`,
-            `\t\treverse_proxy ${upstream}`,
+            `\t\treverse_proxy ${upstream} {`,
+            // Same as shadow_routes in the caddyfiles repo: one clean client IP for FinalWisp's
+            // --trusted-proxy, overwriting anything the client sent. Written out, not imported,
+            // so this file still adapts on its own.
+            `\t\t\theader_up X-Real-IP {client_ip}`,
+            `\t\t\theader_up X-Forwarded-For {client_ip}`,
+            `\t\t}`,
             `\t}`,
           ].join("\n"),
         ),

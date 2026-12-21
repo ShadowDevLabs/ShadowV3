@@ -215,7 +215,7 @@ The WebTransport relay (games, desktop-joined Roblox) also listens for HTTP/3 on
 
 ## Relay-only hosts (`npm run relay`)
 
-A hostname that serves only a Wisp relay (FinalWisp, `compose.finalwisp.yaml`) at a random secret path, plus a decoy site of its own (not the shell's decoy) for every other request. Add `import /etc/caddy/shadow-relays.caddy` to the main Caddyfile once, then:
+A hostname that serves only a Wisp relay (FinalWisp, `compose.finalwisp.yaml`) at a random secret path, plus a decoy site of its own (not the shell's decoy) for every other request. The main Caddyfile (ShadowDevLabs/caddyfiles) imports `/etc/caddy/shadow-relays*.caddy`, so:
 
 ```sh
 sudo npm run relay -- add relay.example.com        # random path, random decoy, writes the Caddy file and reloads

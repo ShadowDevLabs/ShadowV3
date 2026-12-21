@@ -46,6 +46,7 @@ test("Caddy config: upgrades on the secret and retired paths go to Wisp, everyth
   }
   assert.equal((block.match(/header_regexp Upgrade \(\?i\)\^websocket\$/g) ?? []).length, 2);
   assert.equal((block.match(/method CONNECT/g) ?? []).length, 2);
+  assert.equal((block.match(/header_up X-Forwarded-For \{client_ip\}/g) ?? []).length, 4);
   assert.ok(block.includes("root * /var/www/relay-decoys/relay.example.com"));
   assert.ok(block.includes("handle_errors 404"));
   // Braces balance, and b.example.net sorts first.
