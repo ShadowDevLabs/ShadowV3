@@ -115,7 +115,7 @@ const CLOSED_TABS_KEY = "shadow-closed-tabs";
 // Back/Forward entries kept per tab.
 const MAX_TAB_HISTORY = 50;
 const wsScheme = location.protocol === "https:" ? "wss" : "ws";
-// A single-file build (scripts/singlefile.mjs) has no server of its own: its page sets self.__sfw
+// A single-file build has no server of its own: its page sets self.__sfw
 // to the external relay it picked, and self.__sfl to every relay host it knows.
 const defaultWisp = self.__sfw || `${wsScheme}://${location.host}/g4n8q2x/`;
 
@@ -240,7 +240,7 @@ async function invidiousBase() {
   }
   return (await invidiousHealth.ok) ? "/in" : PUBLIC_INVIDIOUS;
 }
-// The site's root: "" normally, the folder a single-file build runs in (scripts/singlefile.mjs).
+// The site's root: "" normally, the folder a single-file build runs in.
 const siteBase = self.__sfb || "";
 const sitePath = (pathname) => (siteBase && pathname.startsWith(siteBase + "/") ? pathname.slice(siteBase.length) : pathname);
 // Shadow pages and blob: downloads load directly, never through the proxy.

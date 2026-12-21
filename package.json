@@ -16,8 +16,8 @@
     "test": "node --test",
     "postinstall": "node scripts/ops-install.mjs && node scripts/build.mjs",
     "pretty": "prettier --write \"./**/*.{js,jsx,mjs,cjs,ts,tsx,json,html,css}\"",
-    "singlefile": "node scripts/singlefile.mjs",
-    "relay": "node scripts/wisp-relay.mjs",
+    "singlefile": "node scripts/ops-run.mjs singlefile/build.mjs",
+    "relay": "node scripts/ops-run.mjs relay/cli.mjs",
     "ops": "node scripts/ops-install.mjs"
   },
   "keywords": [

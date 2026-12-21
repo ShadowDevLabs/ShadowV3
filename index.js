@@ -17,7 +17,7 @@ import { users, port, brokenSites } from "./config.js";
 import { build, isBuilt } from "./scripts/build.mjs";
 import { runtimeFiles } from "./src/server/runtime-files.mjs";
 import { domainMatcher, installObfuscation } from "./src/server/obfuscation.mjs";
-import { ops, opsInfo } from "./src/server/ops.mjs";
+import { ops, opsInfo, opsRelay, opsSinglefile } from "./src/server/ops.mjs";
 import { createAdLoader } from "./src/server/ad-loader.mjs";
 import { createMetrics } from "./src/server/metrics.mjs";
 import { syncRouter } from "./src/server/sync.js";
@@ -38,7 +38,6 @@ import { storeListing, storeIcon } from "./src/server/webstore.mjs";
 import { invidiousHealth, invidiousProxy, startInvidious } from "./src/server/invidious.mjs";
 import { ASTRA_ROUTES, createAstra } from "./src/server/astra.mjs";
 import { musicRouter } from "./src/server/music.mjs";
-import { createRelayHosts } from "./src/server/relay-hosts.mjs";
 import cluster from "node:cluster";
 import { subresourceFallback } from "./src/server/subresource-fallback.mjs";
 import { Readable } from "node:stream";
@@ -71,9 +70,9 @@ app.disable("x-powered-by");
 app.set("trust proxy", "loopback");
 // gzip/brotli for text responses.
 app.use(compression());
-// Relay-only hosts (src/server/relay-hosts.mjs): their decoy blog, before anything Shadow serves.
-const relayHosts = createRelayHosts();
-app.use(relayHosts.middleware);
+// shadow-ops hosts with their own site, answered before anything Shadow serves.
+const relayHosts = opsRelay?.createRelayHosts() ?? null;
+if (relayHosts) app.use(relayHosts.middleware);
 const accountService = process.env.SHADOW_ACCOUNT_ORIGIN
   ? (await import("./src/server/accounts/index.mjs")).accounts(process.env, fetch, fetch, await loadSignupGuard())
   : null;
@@ -362,22 +361,8 @@ app.post("/v1/api/native-join", rateLimit(30), express.json({ limit: "80kb" }), 
 });
 */
 
-// The site pack that single-file external builds download through a relay (scripts/singlefile.mjs
-// --pack writes it). Read per request, so a rebuilt pack ships without a restart; an unchanged one
-// answers 304 to the ETag the file sends.
-const singlefilePack = join(dirname(fileURLToPath(import.meta.url)), "dist", "singlefile", "pack");
-app.get(process.env.SHADOW_SINGLEFILE_PACK_PATH || "/v1/api/sf/pack", (req, res) => {
-  let etag;
-  try {
-    statSync(join(singlefilePack, "pack.bin"));
-    etag = readFileSync(join(singlefilePack, "pack.etag"), "utf8").trim();
-  } catch {
-    return res.sendStatus(404);
-  }
-  res.set({ "Cache-Control": "no-cache", ETag: etag, "Content-Type": "application/octet-stream" });
-  if (req.get("If-None-Match") === etag) return res.sendStatus(304);
-  res.sendFile(join(singlefilePack, "pack.bin"));
-});
+// shadow-ops routes (see src/server/ops.mjs).
+opsSinglefile?.mountSinglefile(app, dirname(fileURLToPath(import.meta.url)));
 
 // User agents to watch for (SHADOW_WATCH_UA, a regex; default: Lightspeed's crawlers). A match is only
 // logged and raised as an alert on the admin dashboard; the request is served as usual.
@@ -1012,8 +997,7 @@ server.on("upgrade", (req, socket, head) => {
   try { watchRequest(req, true); } catch {}
   if (accountService?.isLoginHost(req.headers.host)) return socket.end();
   if (req.url.split("?")[0] === ADMIN_LIVE_PATH) return void openAdminLive(req, socket, head).catch(() => socket.destroy());
-  // Relay-only hosts: their secret path tunnels to FinalWisp, anything else is refused.
-  if (relayHosts.upgrade(req, socket, head, upgradeIp(req), admitWisp)) return;
+  if (relayHosts?.upgrade(req, socket, head, upgradeIp(req), admitWisp)) return;
   // The Host header without its port (also for [ipv6]:port).
   const wispPath = obfuscation?.wispPath(req.headers.host?.replace(/:\d+$/, "")) ?? "/g4n8q2x/";
   const path = req.url.split("?")[0];

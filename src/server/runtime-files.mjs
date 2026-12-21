@@ -1,6 +1,6 @@
 // The proxy runtime's files by their well-known URL: Scramjet, its controller, the transports,
 // eruda and our bundles (scripts/build.mjs). index.js serves them (at seeded paths with
-// obfuscation on); scripts/singlefile.mjs packs them.
+// obfuscation on); the shadow-ops single-file build packs them.
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
