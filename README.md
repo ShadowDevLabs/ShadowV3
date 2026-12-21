@@ -215,14 +215,15 @@ The WebTransport relay (games, desktop-joined Roblox) also listens for HTTP/3 on
 
 ## Relay-only hosts (`npm run relay`)
 
-A hostname that serves only a Wisp relay (FinalWisp, `compose.finalwisp.yaml`) at a random secret path, plus a decoy site of its own (not the shell's decoy) for every other request. The main Caddyfile (ShadowDevLabs/caddyfiles) imports `/etc/caddy/shadow-relays*.caddy`, so:
+A hostname that serves only a Wisp tunnel (to FinalWisp, `compose.finalwisp.yaml`) at a secret path, and a small, complete decoy blog to everyone else: home, posts, archive, about, RSS, sitemap. Each host gets its own blog name, author, look, posts and dates, from a seed, unrelated to the shell decoy.
 
 ```sh
-sudo npm run relay -- add relay.example.com        # random path, random decoy, writes the Caddy file and reloads
-npm run singlefile -- --wisp relay.example.com     # the build fills in the secret path
+sudo install -d -o "$USER" -m 755 /var/lib/shadow-relays   # once
+npm run relay -- add relay.example.com                      # live within 10 s, no Caddy change or reload
+npm run singlefile -- --wisp relay.example.com              # the build fills in the secret path
 ```
 
-`rotate` gives a host a new path (the old one keeps working until `prune`), `redecoy` a new decoy, `list`/`urls` print the `wss://` URLs. Paths live in `data/relays.json`, which isn't committed. Settings are at the top of `scripts/wisp-relay.mjs`.
+A host is a relay host when a file with its name is in `/var/lib/shadow-relays` (`SHADOW_RELAY_DIR`). Caddy checks that folder with a `file` matcher and sends those hosts to Shadow, which serves the decoy and opens the tunnel only for a WebSocket upgrade on the exact secret path. The path is an HMAC of the host under `data/relay-path.key` (`SHADOW_RELAY_KEY`), so it is never stored or committed. `rotate` gives a host a new path (the old one keeps working until `prune`), `redecoy` a new blog, `list`/`urls` print the `wss://` URLs. The host still needs DNS pointed here and approval in the TLS registry, like any mirror. Code: `src/server/relay-hosts.mjs`, `src/server/relay-decoy.mjs`, `scripts/wisp-relay.mjs`.
 
 ## Single-file builds (`npm run singlefile`)
 

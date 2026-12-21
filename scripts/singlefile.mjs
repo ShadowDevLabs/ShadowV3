@@ -34,7 +34,7 @@ import { transform } from "esbuild";
 import { build as buildDist, isBuilt } from "./build.mjs";
 import { __testing, resolveCloak } from "../src/server/obfuscation.mjs";
 import { runtimeFiles } from "../src/server/runtime-files.mjs";
-import { loadState as loadRelays, registeredRelay } from "./wisp-relay.mjs";
+import { registeredRelay } from "./wisp-relay.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const publicDir = join(root, "public");
@@ -54,13 +54,12 @@ const fail = (message) => {
   console.error(`singlefile: ${message}`);
   process.exit(1);
 };
-let relayState;
 const relayList = (text) =>
   (text ?? "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean)
-    .map((entry) => registeredRelay(entry, (relayState ??= loadRelays())) ?? entry)
+    .map((entry) => registeredRelay(entry) ?? entry)
     .map((entry) => {
       let url;
       try {

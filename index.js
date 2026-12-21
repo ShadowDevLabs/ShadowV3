@@ -38,6 +38,7 @@ import { storeListing, storeIcon } from "./src/server/webstore.mjs";
 import { invidiousHealth, invidiousProxy, startInvidious } from "./src/server/invidious.mjs";
 import { ASTRA_ROUTES, createAstra } from "./src/server/astra.mjs";
 import { musicRouter } from "./src/server/music.mjs";
+import { createRelayHosts } from "./src/server/relay-hosts.mjs";
 import cluster from "node:cluster";
 import { subresourceFallback } from "./src/server/subresource-fallback.mjs";
 import { Readable } from "node:stream";
@@ -70,6 +71,9 @@ app.disable("x-powered-by");
 app.set("trust proxy", "loopback");
 // gzip/brotli for text responses.
 app.use(compression());
+// Relay-only hosts (src/server/relay-hosts.mjs): their decoy blog, before anything Shadow serves.
+const relayHosts = createRelayHosts();
+app.use(relayHosts.middleware);
 const accountService = process.env.SHADOW_ACCOUNT_ORIGIN
   ? (await import("./src/server/accounts/index.mjs")).accounts(process.env, fetch, fetch, await loadSignupGuard())
   : null;
@@ -929,6 +933,19 @@ const upgradeIp = (req) => {
 // it stops one machine from opening thousands of them.
 const WISP_PER_IP = Number(process.env.SHADOW_WISP_PER_IP) || 256;
 const wispOpen = new Map();
+// Counts one more open wisp connection for this client, or refuses at the limit.
+function admitWisp(socket, req) {
+  const key = clientKey(upgradeIp(req));
+  const open = wispOpen.get(key) ?? 0;
+  if (open >= WISP_PER_IP) return false;
+  wispOpen.set(key, open + 1);
+  socket.once("close", () => {
+    const left = (wispOpen.get(key) ?? 1) - 1;
+    if (left > 0) wispOpen.set(key, left);
+    else wispOpen.delete(key);
+  });
+  return true;
+}
 
 // WebTransport for proxied pages whose network blocks the real host (public/assets/js/webtransport-shim.js).
 const relayWebTransport = createWebTransportRelay({
@@ -995,21 +1012,15 @@ server.on("upgrade", (req, socket, head) => {
   try { watchRequest(req, true); } catch {}
   if (accountService?.isLoginHost(req.headers.host)) return socket.end();
   if (req.url.split("?")[0] === ADMIN_LIVE_PATH) return void openAdminLive(req, socket, head).catch(() => socket.destroy());
+  // Relay-only hosts: their secret path tunnels to FinalWisp, anything else is refused.
+  if (relayHosts.upgrade(req, socket, head, upgradeIp(req), admitWisp)) return;
   // The Host header without its port (also for [ipv6]:port).
   const wispPath = obfuscation?.wispPath(req.headers.host?.replace(/:\d+$/, "")) ?? "/g4n8q2x/";
   const path = req.url.split("?")[0];
   if (astra.enabled && astra.upgrade(req, socket, head, req.headers.host?.replace(/:\d+$/, "") ?? "")) return;
   if (path.endsWith(wispPath + "wt")) relayWebTransport(req, socket, head);
   else if (req.url.endsWith(wispPath)) {
-    const key = clientKey(upgradeIp(req));
-    const open = wispOpen.get(key) ?? 0;
-    if (open >= WISP_PER_IP) return socket.destroy();
-    wispOpen.set(key, open + 1);
-    socket.once("close", () => {
-      const left = (wispOpen.get(key) ?? 1) - 1;
-      if (left > 0) wispOpen.set(key, left);
-      else wispOpen.delete(key);
-    });
+    if (!admitWisp(socket, req)) return socket.destroy();
     wisp.routeRequest(req, socket, head);
   }
   else socket.end();
