@@ -213,6 +213,17 @@ Server B serves the games it already has from `public/books/files`; anything mis
 
 The WebTransport relay (games, desktop-joined Roblox) also listens for HTTP/3 on UDP, on the same port number as the site, so game packets aren't held up behind TCP. Open that UDP port in the firewall; pages fall back to the WebSocket when it's blocked. Settings in `src/server/h3-relay.mjs`.
 
+## Relay-only hosts (`npm run relay`)
+
+A hostname that serves only a Wisp relay (FinalWisp, `compose.finalwisp.yaml`) at a random secret path, plus a decoy site of its own (not the shell's decoy) for every other request. Add `import /etc/caddy/shadow-relays.caddy` to the main Caddyfile once, then:
+
+```sh
+sudo npm run relay -- add relay.example.com        # random path, random decoy, writes the Caddy file and reloads
+npm run singlefile -- --wisp relay.example.com     # the build fills in the secret path
+```
+
+`rotate` gives a host a new path (the old one keeps working until `prune`), `redecoy` a new decoy, `list`/`urls` print the `wss://` URLs. Paths live in `data/relays.json`, which isn't committed. Settings are at the top of `scripts/wisp-relay.mjs`.
+
 ## Single-file builds (`npm run singlefile`)
 
 Shadow as one `.svg` or `.html` that any static host can serve, with an external relay. Each build writes the file plus a small loader `.js`, and the two go in the same folder: the host's root or any subfolder.

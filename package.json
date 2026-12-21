@@ -17,6 +17,7 @@
     "postinstall": "node scripts/ops-install.mjs && node scripts/build.mjs",
     "pretty": "prettier --write \"./**/*.{js,jsx,mjs,cjs,ts,tsx,json,html,css}\"",
     "singlefile": "node scripts/singlefile.mjs",
+    "relay": "node scripts/wisp-relay.mjs",
     "ops": "node scripts/ops-install.mjs"
   },
   "keywords": [
