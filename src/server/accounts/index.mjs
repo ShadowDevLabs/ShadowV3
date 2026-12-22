@@ -20,6 +20,9 @@ const token = () => randomBytes(32).toString("base64url");
 const digest = (value) =>
   createHash("sha256").update(value).digest("base64url");
 const day = 86400_000;
+// Both sign-ins (the login site's account session and a mirror's session) last this long and slide:
+// used at least a day after they were last renewed, they're pushed out to the full length again.
+const SESSION_TTL = 30 * day;
 const api = "/v1/api/account";
 const cookie = { httpOnly: true, secure: true, sameSite: "lax", path: "/" };
 const accountCookie = "__Host-shadow-account";
@@ -140,6 +143,15 @@ export function accounts(
     return sql(
       "SELECT * FROM tickets WHERE key=? AND kind=? AND site=? AND expires>?",
     ).get(digest(raw), kind, site, now());
+  }
+  // Slides a session that is in use back out to SESSION_TTL (at most once a day per session), and
+  // re-sets its cookie when one is given.
+  function renew(raw, login, res, cookieName, options) {
+    if (!login || login.expires - now() > SESSION_TTL - day) return;
+    const expires = now() + SESSION_TTL;
+    sql("UPDATE tickets SET expires=? WHERE key=? AND kind=?").run(expires, digest(raw), login.kind);
+    login.expires = expires;
+    if (cookieName) res.cookie(cookieName, raw, { ...options, maxAge: SESSION_TTL });
   }
   function limit(key, max) {
     const { hits } =
@@ -356,9 +368,9 @@ export function accounts(
       if (!user) fail(409, "That username is unavailable.");
     } else if (!user || !timingSafeEqual(hash, user.hash))
       fail(401, "Username or password is incorrect.");
-    const session = issue("account", user.id, req.accountOrigin, null, day);
+    const session = issue("account", user.id, req.accountOrigin, null, SESSION_TTL);
     if (req.accountOrigin === primary)
-      res.cookie(accountCookie, session, { ...accountCookieOptions, maxAge: day });
+      res.cookie(accountCookie, session, { ...accountCookieOptions, maxAge: SESSION_TTL });
     res.json({ session });
   });
   auth.use((req, res, next) => {
@@ -371,9 +383,13 @@ export function accounts(
         ...accountCookieOptions,
         maxAge: req.login.expires - now(),
       });
-    if (!req.login && saved)
+    let raw = bearer;
+    if (!req.login && saved) {
       req.login = read(saved, "account", req.accountOrigin);
+      raw = saved;
+    }
     if (!req.login) fail(401, "Please sign in.");
+    renew(raw, req.login, res, central ? accountCookie : null, accountCookieOptions);
     next();
   });
   auth.post("/status", async (req, res) =>
@@ -552,11 +568,13 @@ export function accounts(
   });
   auth.use((_req, res) => res.sendStatus(404));
   const shell = express.Router();
-  shell.use(cookieParser(), (_req, res, next) => {
+  shell.use(cookieParser(), (req, res, next) => {
     res.set({
       "Cache-Control": "private, no-store",
       "Referrer-Policy": "no-referrer",
     });
+    const raw = req.cookies[shellCookie];
+    renew(raw, read(raw, "mirror", req.accountOrigin), res, shellCookie, cookie);
     next();
   });
   shell.get("/enabled", (req, res) =>
@@ -618,7 +636,7 @@ export function accounts(
         WHERE key=? AND kind='grant' AND site IN (?, ?) AND binding=? AND expires>?`).run(
         digest(session),
         req.accountOrigin,
-        now() + 30 * day,
+        now() + SESSION_TTL,
         digest(req.query.code),
         req.accountOrigin,
         cdnMirror(req) ?? req.accountOrigin,
@@ -628,7 +646,7 @@ export function accounts(
     )
       fail(400, "Sign-in expired. Open Accounts on this mirror again.");
     res.clearCookie(challengeCookie, cookie);
-    res.cookie(shellCookie, session, { ...cookie, maxAge: 30 * day });
+    res.cookie(shellCookie, session, { ...cookie, maxAge: SESSION_TTL });
     if (req.query.tab === "1") return res.sendStatus(204);
     res.redirect(303, "/");
   });
