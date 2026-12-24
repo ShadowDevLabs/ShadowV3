@@ -58,9 +58,9 @@ let csrfToken = null;
 // Shadow AI plans, for display: names, order and what to suggest next. The server (AI_TIERS in
 // src/server/ai.mjs) decides what each plan gets and enforces it.
 const PLANS = {
-  free: { rank: 0, name: "Free plan", next: "Boost the server or get Shadow Plus for more messages and models." },
-  booster: { rank: 1, name: "Booster", next: "Shadow Plus adds file uploads, GLM 5.4 and more messages." },
-  plus: { rank: 2, name: "Shadow Plus", next: "Shadow Premium adds GPT 6.2 Sol and more messages." },
+  free: { rank: 0, name: "Free plan", next: "Boost the server for more messages, or get Shadow Plus for more models too." },
+  booster: { rank: 1, name: "Booster", next: "Shadow Plus adds Gemini 4 Neon, image and text file uploads and more messages." },
+  plus: { rank: 2, name: "Shadow Plus", next: "Shadow Premium adds more messages and a bigger allowance." },
   premium: { rank: 3, name: "Shadow Premium", next: "Long chats and files use more allowance." },
 };
 let tier = "free"; // this visitor's plan, as the server reported it
@@ -706,6 +706,7 @@ async function readUpload(file) {
     }
   }
   if (file.type === "application/pdf" || /\.pdf$/i.test(name)) {
+    if (!modelSelector.querySelector("[data-files]")) throw new Error("None of the current models can read PDFs. Paste the text instead.");
     if (file.size > MAX_PDF_BYTES) throw new Error(`${name} is over 4 MB.`);
     const url = (await readDataUrl(file)).replace(/^data:[^;,]*;base64,/, "data:application/pdf;base64,");
     return { name, part: { type: "file", file: { filename: name, file_data: url } } };
