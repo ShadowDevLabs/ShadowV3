@@ -189,6 +189,7 @@ Open **Shadow Settings → Shadow account**, create or sign in to your account, 
 | Roblox player | Everyone | Shadow's Roblox launcher, player page, native join and Roblox relay sessions |
 | Shadow AI | Everyone | The AI page and the server endpoint that calls WaveAI |
 | Invidious video | Everyone | Shadow's built-in video service under `/in/` |
+| Desktops | Shadow Premium and imported premium roles | Linking and using your own PCs at `shadow://desktops` |
 
 To make AI premium-only, select **Shadow AI**, clear **Everyone (including guests)**, check your Premium role, and save. To also allow boosters, check **Active server boosters**. Any checked group grants access. Clearing every group disables the feature for everyone, including admins. An admin can always reopen the panel to change the rule. Roblox permissions apply to Shadow's integrated player and relay. General web browsing is a separate feature.
 
@@ -199,6 +200,12 @@ Rules apply to subsequent requests across mirrors immediately. Discord membershi
 Use a private window to check a guest against a restricted feature (for example `curl -i https://mirror-one.example.org/ai.html` should return 403 after restricting AI). Sign in as a member with the selected role, wait for the account page to confirm the mirror sign-in, then reopen the feature. Repeat on a second mirror. The account and permissions are shared, and each mirror gets its own host-only session. To test fallback, block the central login origin in browser DevTools and reopen Accounts. The tab automatically tries the mirror login port. The account entry is hidden when registration in the local domain registry cannot be confirmed. A regular linked user should see their benefits and no admin controls.
 
 Passwords use Argon2id with a random 128-bit salt per account, 64 MiB of memory and three passes. Account management runs on a separate browser origin. Discord user tokens are never persisted.
+
+## Desktops (`shadow://desktops`)
+
+Premium members link their own PCs and use them in a Shadow tab. This is an optional private add-on: its page, server part and PC installer come from the `shadowdesk` repo. Without that repo, Desktops is off and hidden.
+
+Clone `shadowdesk` next to this checkout (or to `/usr/local/lib/shadowdesk`, or set `SHADOWDESK_DIR`). `npm install` then installs it into `src/server/desk/`, and so does `npm run desk`. Pull it and run that again to update. Its `shadow/README.md` covers the server and the settings.
 
 ## Moving the games to a new server
 

@@ -114,10 +114,13 @@ const perkNames = {
   aiPremium: "AI Premium plan",
   video: "Invidious",
   cloudPriority: "Cloud games: no line",
+  desktop: "Desktops",
 };
 let lastPerks = "";
 let userName = "";
 function display(status) {
+  // Opened by Desktops in a normal browser tab for a sign-in: back there once it's done.
+  if (!embedded && params.get("next") === "desktops") return location.replace("/desktops");
   el("resumeSession").hidden = true;
   if (status.name) userName = status.name;
   el("title").textContent = userName ? "Hey, " + userName : "My Account";

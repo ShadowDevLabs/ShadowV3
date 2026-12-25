@@ -15,6 +15,7 @@ export const features = {
   aiPlus: "Shadow AI: Shadow Plus plan",
   aiPremium: "Shadow AI: Shadow Premium plan",
   cloudPriority: "Cloud games: skip the line",
+  desktop: "Desktops: your own PCs in Shadow",
 };
 // Who skips the cloud-games line at first, besides the premium roles (add Supporter etc. in the admin panel).
 const CLOUD_PRIORITY_ROLES = ["boost", ...AI_PLAN_ROLES.aiPlus, ...AI_PLAN_ROLES.aiPremium];
@@ -50,6 +51,8 @@ export function permissionStore(db, premiumRoles) {
           ? ["boost", ...premiumRoles]
           : key === "cloudPriority"
             ? [...new Set([...CLOUD_PRIORITY_ROLES, ...premiumRoles])]
+          : key === "desktop"
+            ? [...new Set([...AI_PLAN_ROLES.aiPremium, ...premiumRoles])]
           : Object.hasOwn(AI_PLAN_ROLES, key)
             ? AI_PLAN_ROLES[key]
             : ["public"],

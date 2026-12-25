@@ -106,7 +106,7 @@ const GLOBE_ICON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://
 const googleFavicon = (host) => `/v1/api/favicon?host=${encodeURIComponent(host)}&sz=32`;
 // Tab-strip names of Shadow's pages (which have no <title>). The games library is titled Books, so a tab list doesn't say "Games".
 const PAGE_TITLES = {
-  home: "Home", new: "New Tab", login: "My Account", admin: "Admin", games: "Books", books: "Books", ai: "AI", credits: "Credits", downloads: "Downloads", music: "Music",
+  home: "Home", new: "New Tab", login: "My Account", desktops: "Desktops", admin: "Admin", games: "Books", books: "Books", ai: "AI", credits: "Credits", downloads: "Downloads", music: "Music",
   extensions: "Extensions", history: "History", privacy: "Privacy", roblox: "Roblox", settings: "Settings", store: "Store",
 };
 const MAX_CLOSED_TABS = 25;
@@ -196,14 +196,20 @@ const ICON = {
   more: "M240-400q-33 0-56.500-23.500T160-480q0-33 23.500-56.500T240-560q33 0 56.500 23.500T320-480q0 33-23.500 56.500T240-400Zm240 0q-33 0-56.500-23.500T400-480q0-33 23.500-56.500T480-560q33 0 56.500 23.500T560-480q0 33-23.500 56.500T480-400Zm240 0q-33 0-56.500-23.500T640-480q0-33 23.500-56.500T720-560q33 0 56.500 23.500T800-480q0 33-23.500 56.500T720-400Z",
   bookmark: "m354-287 126-76 126 77-33-144 111-96-146-13-58-136-58 135-146 13 111 97-33 143ZM233-120l65-281L80-590l288-25 112-265 112 265 288 25-218 189 65 281-247-149-247 149Z",
   zoom: "M784-120 532-372q-30 24-69 38t-83 14q-109 0-184.5-75.5T120-580q0-109 75.5-184.5T380-840q109 0 184.5 75.5T640-580q0 44-14 83t-38 69l252 252-56 56ZM380-400q75 0 127.5-52.5T560-580q0-75-52.5-127.5T380-760q-75 0-127.5 52.5T200-580q0 75 52.5 127.5T380-400Zm-40-60v-80h-80v-80h80v-80h80v80h80v80h-80v80h-80Z",
+  desktops: "M320-120v-80h80v-80H160q-33 0-56.500-23.500T80-360v-400q0-33 23.500-56.500T160-840h640q33 0 56.500 23.500T880-760v400q0 33-23.500 56.500T800-280H560v80h80v80H320ZM160-360h640v-400H160v400Z",
   fullscreen: "M120-120v-200h80v120h120v80H120Zm520 0v-80h120v-120h80v200H640ZM120-640v-200h200v80H200v120h-80Zm640 0v-120H640v-80h200v200h-80Z",
 };
 
 // Whether this mirror offers Shadow accounts (decides if the menu shows My Account).
 let accountsEnabled = false;
+// ...and members' own PCs (shadow://desktops).
+let desktopsEnabled = false;
 fetch("/v1/api/account/enabled", { cache: "no-store" })
   .then((r) => (r.ok ? r.json() : {}))
-  .then((c) => (accountsEnabled = !!c.enabled))
+  .then((c) => {
+    accountsEnabled = !!c.enabled;
+    desktopsEnabled = accountsEnabled && !!c.desktops;
+  })
   .catch(() => {});
 
 const isInternal = (url) => url.startsWith("shadow://");
@@ -215,6 +221,7 @@ const SHADOW_PAGES = [
   { name: "settings" },
   { name: "invidious", aliases: ["in", "youtube", "yt", "video"] },
   { name: "login", aliases: ["account", "accounts"] },
+  { name: "desktops", aliases: ["desktop", "pc", "remote"] },
   { name: "store", aliases: ["extensions", "webstore"] },
   { name: "history" },
   { name: "downloads" },
@@ -1821,7 +1828,7 @@ class Tab {
     if (path === "/in" || path.startsWith("/in/")) return "shadow://in" + path.slice(3) + loc.search + loc.hash;
     // Local pages that aren't shadow:// pages (the arcade, embeds) keep their path.
     if (isLocalPath(tab.url ?? "") && !tab.url.startsWith("blob:") && loc.pathname.startsWith(tab.url.split(/[?#]/)[0].replace(/[^/]*$/, ""))) return tab.url;
-    if (path === "/v1/api/account/start") return "shadow://login";
+    if (path === "/v1/api/account/start") return /[?&]page=desktops\b/.test(loc.search) ? "shadow://desktops" : "shadow://login";
     // Before its redirect, a page sits at its seeded path (internalPath).
     const pathname = pageAtPath.has(loc.pathname) ? `/pages/${pageAtPath.get(loc.pathname)}.html` : path;
     const page = pathname.replace(".html", "").replace("/pages/", "").replace(/\//g, "");
@@ -1837,7 +1844,7 @@ class Tab {
   titleFor(tab) {
     if (tab.title) return tab.title;
     // Fixed names: the cloak rewrites these pages' <title>.
-    const start = (tab.pendingUrl ?? tab.url ?? "").match(/^shadow:\/\/(home|new|login|games|books)\/?$/)?.[1];
+    const start = (tab.pendingUrl ?? tab.url ?? "").match(/^shadow:\/\/(home|new|login|desktops|games|books)\/?$/)?.[1];
     if (start) return PAGE_TITLES[start];
     let title = "";
     if (!tab.pendingUrl) {
@@ -2463,6 +2470,7 @@ class Tab {
         { label: "Page tools", icon: ICON.tools, submenu: () => toolsMenuItems(this) },
         { separator: true },
         ...(accountsEnabled ? [{ label: "My Account", icon: ICON.account, onclick: () => this.createTab("shadow://login") }] : []),
+        ...(desktopsEnabled ? [{ label: "Desktops", icon: ICON.desktops, onclick: () => this.createTab("shadow://desktops") }] : []),
         { label: "Settings", icon: ICON.settings, onclick: () => this.createTab("shadow://settings") },
         { label: "Games", icon: ICON.games, onclick: () => this.createTab("shadow://books") },
         { label: "AI", icon: ICON.ai, onclick: () => this.createTab("shadow://ai") },

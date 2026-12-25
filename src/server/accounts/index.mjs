@@ -4,6 +4,7 @@ import { accountDomains } from "./domains.mjs";
 import { cdnHostRouter, cdnHostStore } from "./cdn-hosts.mjs";
 import { posix } from "node:path";
 import { features, permissionStore } from "./permissions.mjs";
+import { createDesktops } from "../desk.mjs";
 import cookieParser from "cookie-parser";
 import { createHash, randomBytes, timingSafeEqual, argon2 } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -240,6 +241,8 @@ export function accounts(
       favorites: favoritesOf(uid),
     };
   }
+  // A member's own PCs (../desk.mjs); null unless ShadowDesk is installed and SHADOW_DESK_ORIGIN is set.
+  const desktops = createDesktops?.({ express, db, env, primary, limit, fail, member });
   const auth = express.Router();
   auth.use(cookieParser());
   auth.use((_req, res, next) => {
@@ -281,7 +284,7 @@ export function accounts(
     }
     res.send("shadow-accounts");
   });
-  auth.get(["/", "/discord/callback"], async (req, res) => {
+  auth.get(["/", "/discord/callback", ...(desktops ? ["/desktops"] : [])], async (req, res) => {
     const site = req.query.mirror;
     if (site !== undefined) {
       if (
@@ -291,6 +294,7 @@ export function accounts(
         return res.sendStatus(403);
       framed(res, site);
     }
+    if (req.path === "/desktops") return desktops.page(res);
     if (signup?.pagePolicy) res.set("Content-Security-Policy", signup.pagePolicy(res.get("Content-Security-Policy"), req.accountOrigin));
     res.sendFile(asset("account.html"));
   });
@@ -311,6 +315,7 @@ export function accounts(
     );
   for (const file of ["account.js", "account.css"])
     auth.get("/" + file, (_req, res) => res.sendFile(asset(file)));
+  desktops?.open(auth);
   auth.use(
     (req, res, next) =>
       req.method === "POST" &&
@@ -399,6 +404,7 @@ export function accounts(
       ...gameStats(req.login.uid),
     }),
   );
+  desktops?.routes(auth);
   async function guildRoles() {
     const r = await discordFetch(
       "https://discord.com/api/v10/guilds/" + guild + "/roles",
@@ -578,7 +584,7 @@ export function accounts(
     next();
   });
   shell.get("/enabled", (req, res) =>
-    res.json({ enabled: true, primary, fallback: fallback(req.accountOrigin) }),
+    res.json({ enabled: true, primary, fallback: fallback(req.accountOrigin), ...(desktops && { desktops: true }) }),
   );
   shell.get("/entry.js", (_req, res) =>
     res.sendFile(asset("../../../public/assets/js/account-entry.js")),
@@ -601,6 +607,9 @@ export function accounts(
   });
   shell.get("/start", (req, res) => {
     const backup = isCdn(req.accountOrigin) ? "" : fallback(req.accountOrigin);
+    // The login site's pages a Shadow tab can show: the account, or the member's own PCs.
+    const page = desktops && req.query.page === "desktops" ? "desktops" : "";
+    const title = page ? "Desktops" : "My Account";
     res
       .set(
         "Content-Security-Policy",
@@ -614,7 +623,7 @@ export function accounts(
       )
       .type("html")
       .send(
-        `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>My Account</title><link rel="stylesheet" href="${api}/wrap.css"></head><body data-primary="${primary}" data-fallback="${backup}"><p role="status">Connecting to Shadow accounts…</p><script type="module" src="${api}/choose.js"></script></body></html>`,
+        `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><link rel="stylesheet" href="${api}/wrap.css"></head><body data-primary="${primary}" data-fallback="${backup}" data-page="${page}"><p role="status">Connecting to Shadow accounts…</p><script type="module" src="${api}/choose.js"></script></body></html>`,
       );
   });
   shell.get("/wrap.css", (_req, res) =>
@@ -871,6 +880,7 @@ export function accounts(
     publicRoblox: () => guest().roblox,
     close() {
       clearInterval(timer);
+      desktops?.close();
       db.close();
     },
     async middleware(req, res, next) {

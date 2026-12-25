@@ -12,8 +12,11 @@ const builtinShortcuts = [
   { name: "AI", url: "shadow://ai", icon: "/assets/imgs/icons/shortcuts/ai.svg" },
   { name: "Settings", url: "shadow://settings", icon: "/assets/imgs/icons/shortcuts/settings.svg" },
   { name: "My Account", url: "shadow://account", icon: "/assets/imgs/icons/shortcuts/account.svg" },
+  { name: "Desktops", url: "shadow://desktops", icon: "/assets/imgs/icons/shortcuts/desktops.svg", needs: "desktops" },
   { name: "Roblox", url: "shadow://roblox", icon: "/v1/api/favicon?host=roblox.com&sz=64", soon: true },
 ];
+// What this mirror's account service offers: a shortcut that `needs` something shows only then.
+let offers = {};
 const builtinUrls = new Set(builtinShortcuts.map((s) => s.url));
 // Out of the box: these sites and the Add button.
 const defaultShortcuts = [
@@ -132,7 +135,7 @@ function renderQuickLinks() {
   const row = document.querySelector(".quick-links");
   if (!row) return;
   row.replaceChildren(
-    ...builtinShortcuts.map((shortcut) => {
+    ...builtinShortcuts.filter((s) => !s.needs || offers[s.needs]).map((shortcut) => {
       const el = document.createElement("a");
       el.className = "quick-link";
       el.href = "#";
@@ -165,6 +168,13 @@ function renderQuickLinks() {
 
 async function loadShortcuts() {
   renderQuickLinks();
+  fetch("/v1/api/account/enabled", { cache: "no-store" })
+    .then((r) => (r.ok ? r.json() : {}))
+    .then((c) => {
+      offers = c;
+      if (c.desktops) renderQuickLinks();
+    })
+    .catch(() => {});
   const stored = await settings.get("shortcuts");
   const valid = Array.isArray(stored) ? stored.filter((s) => s && s.url) : [];
   if (valid.length && !valid.every((s) => retiredDefaults.has(s.url))) {
