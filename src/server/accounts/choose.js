@@ -2,10 +2,10 @@ import { probe } from "./probe.js";
 // This document stays in the Shadow tab. Only the isolated child frame sees account credentials.
 (async () => {
   if (window === window.top) {
-    location.replace("/?url=shadow://login");
+    location.replace("/?url=shadow://" + (document.body.dataset.page || "login"));
     return;
   }
-  const { primary, fallback } = document.body.dataset;
+  const { primary, fallback, page = "" } = document.body.dataset;
   const status = document.querySelector("p");
   let frame, activeOrigin, timer, consent;
   const tabs = window.parent.tabs;
@@ -51,11 +51,14 @@ import { probe } from "./probe.js";
       return site === primary ? mount(fallback) : unavailable();
     activeOrigin = site;
     frame = document.createElement("iframe");
-    frame.title = "My Account";
+    frame.title = document.title;
     frame.referrerPolicy = "origin";
-    if (site === primary) frame.allow = "storage-access " + primary;
+    frame.allow = [
+      ...(site === primary ? ["storage-access " + primary] : []),
+      ...(page === "desktops" ? ["fullscreen", "autoplay", "clipboard-read", "clipboard-write"] : []),
+    ].join("; ");
     frame.src =
-      site + "/?" + new URLSearchParams({ mirror: location.origin, tab: "1", central: site === primary ? "1" : "0", theme: JSON.stringify(theme()) });
+      site + "/" + page + "?" + new URLSearchParams({ mirror: location.origin, tab: "1", central: site === primary ? "1" : "0", theme: JSON.stringify(theme()) });
     document.body.append(frame);
     timer = setTimeout(
       () => (site === primary ? mount(fallback) : unavailable()),
@@ -135,6 +138,8 @@ import { probe } from "./probe.js";
         const r = await fetch("/v1/api/account/challenge", {
           method: "POST",
           cache: "no-store",
+          // Behind a CDN the server sees the pull zone's origin host, not this one.
+          headers: { "X-Shadow-Mirror": location.origin },
         });
         if (!r.ok) throw Error("Mirror sign-in unavailable.");
         notify("challenge-ready", await r.json());
@@ -147,12 +152,22 @@ import { probe } from "./probe.js";
         )
           return;
         url.searchParams.set("tab", "1");
-        const r = await fetch(url, { redirect: "error", cache: "no-store" });
+        const r = await fetch(url, { redirect: "error", cache: "no-store", headers: { "X-Shadow-Mirror": location.origin } });
         if (r.status !== 204)
           throw Error("Mirror sign-in expired. Reopen Accounts to reconnect.");
         notify("mirror-connected");
         window.parent.shadowAccount?.refresh();
       }
+      // "Admin dashboard" on the account page: a Shadow tab, or with Shift the whole window. The
+      // dashboard's routes check the mirror session themselves; this only navigates.
+      if (e.data?.type === "open-admin") {
+        const tabs = window.parent.tabs;
+        if (e.data.fullscreen) window.top.location.href = tabs?.pagePath?.("admin") ?? "/admin.html";
+        else if (tabs?.createTab) tabs.createTab("shadow://admin");
+        else window.top.location.href = "/admin.html";
+      }
+      // Desktops needs a sign-in, or Discord linked for the perk.
+      if (e.data?.type === "open-account") window.parent.tabs?.createTab("shadow://login");
       // The account page changed something that can affect perks (roles, Discord link, sign-out).
       if (e.data?.type === "account-changed")
         window.parent.shadowAccount?.refresh();

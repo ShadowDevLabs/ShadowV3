@@ -1,11 +1,24 @@
 // Built-in groups use names. Discord roles always use their stable numeric IDs.
+// The Shadow AI plans start out granted to these roles (change them in the admin panel).
+const AI_PLAN_ROLES = {
+  aiBoost: ["boost", "1187486054316523621"], // Discord's own booster flag, and the Booster role
+  aiPlus: ["1192301226516299797"], // Shadow Plus
+  aiPremium: ["1196194973125718066"], // Shadow Premium
+};
 export const features = {
   noAds: "No ads",
   roblox: "Roblox player",
   ai: "Shadow AI",
   video: "Invidious video",
-  aiPlus: "Higher AI limits",
+  // Shadow AI plans (src/server/ai.mjs AI_TIERS); someone with several gets the highest.
+  aiBoost: "Shadow AI: Booster plan",
+  aiPlus: "Shadow AI: Shadow Plus plan",
+  aiPremium: "Shadow AI: Shadow Premium plan",
+  cloudPriority: "Cloud games: skip the line",
+  desktop: "Desktops: your own PCs in Shadow",
 };
+// Who skips the cloud-games line at first, besides the premium roles (add Supporter etc. in the admin panel).
+const CLOUD_PRIORITY_ROLES = ["boost", ...AI_PLAN_ROLES.aiPlus, ...AI_PLAN_ROLES.aiPremium];
 export function permissionStore(db, premiumRoles) {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -36,11 +49,19 @@ export function permissionStore(db, premiumRoles) {
       JSON.stringify(
         key === "noAds"
           ? ["boost", ...premiumRoles]
-          : key === "aiPlus"
-            ? [] // a perk: nobody until an admin grants it
+          : key === "cloudPriority"
+            ? [...new Set([...CLOUD_PRIORITY_ROLES, ...premiumRoles])]
+          : key === "desktop"
+            ? [...new Set([...AI_PLAN_ROLES.aiPremium, ...premiumRoles])]
+          : Object.hasOwn(AI_PLAN_ROLES, key)
+            ? AI_PLAN_ROLES[key]
             : ["public"],
       ),
     );
+  // aiPlus was seeded empty before the plans had roles: fill it in if no admin has touched it since.
+  db.prepare("UPDATE access_rules SET groups=? WHERE feature='aiPlus' AND groups='[]' AND revision=0").run(
+    JSON.stringify(AI_PLAN_ROLES.aiPlus),
+  );
   const all = db.prepare("SELECT * FROM access_rules");
   const update = db.prepare(
     "UPDATE access_rules SET groups=?,revision=revision+1 WHERE feature=? AND revision=?",

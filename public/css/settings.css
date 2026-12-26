@@ -133,8 +133,6 @@ button {
   border-radius: var(--r-lg);
   overflow-y: auto;
   overflow-x: hidden;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 
 .content-title {
@@ -882,6 +880,8 @@ input[type="color"]::-moz-color-swatch {
 
 .menu-item[hidden],
 .account-chip[hidden],
-.settings-section[hidden] {
+.settings-section[hidden],
+.icon-button[hidden],
+.input-field[hidden] {
   display: none !important;
 }

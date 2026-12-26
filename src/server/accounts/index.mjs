@@ -1,7 +1,10 @@
 import express from "express";
+import { blockedSignupName } from "./username.mjs";
 import { accountDomains } from "./domains.mjs";
+import { cdnHostRouter, cdnHostStore } from "./cdn-hosts.mjs";
 import { posix } from "node:path";
 import { features, permissionStore } from "./permissions.mjs";
+import { createDesktops } from "../desk.mjs";
 import cookieParser from "cookie-parser";
 import { createHash, randomBytes, timingSafeEqual, argon2 } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -10,11 +13,17 @@ import { mkdirSync, chmodSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+/** Bump when the Dusq survey changes: partial answers to older versions are asked again. */
+export const DUSQ_SURVEY = 2;
+
 const derive = promisify(argon2);
 const token = () => randomBytes(32).toString("base64url");
 const digest = (value) =>
   createHash("sha256").update(value).digest("base64url");
 const day = 86400_000;
+// Both sign-ins (the login site's account session and a mirror's session) last this long and slide:
+// used at least a day after they were last renewed, they're pushed out to the full length again.
+const SESSION_TTL = 30 * day;
 const api = "/v1/api/account";
 const cookie = { httpOnly: true, secure: true, sameSite: "lax", path: "/" };
 const accountCookie = "__Host-shadow-account";
@@ -51,10 +60,12 @@ export function accounts(
   signupFactory,
 ) {
   const primary = origin(env.SHADOW_ACCOUNT_ORIGIN);
-  const { approved, fallback, mirrorForLogin } = accountDomains(
+  let cdnHosts;
+  const { approved, fallback, mirrorForLogin, isCdn } = accountDomains(
     env,
     primary,
     lookupDomain,
+    (hostname) => cdnHosts?.has(hostname),
   );
   const framed = (res, site) =>
     res.set(
@@ -94,6 +105,11 @@ export function accounts(
   // Each account's sync code (public/assets/js/sync.js): signed-in members sync through it.
   if (!sql("PRAGMA table_info(users)").all().some((c) => c.name === "sync"))
     db.exec("ALTER TABLE users ADD COLUMN sync TEXT");
+  // For the admin dashboard's Members numbers: when an account was made (unknown before this column)
+  // and when it last had Shadow open (the shell's presence ping, at most every 5 minutes).
+  for (const col of ["created", "seen"])
+    if (!sql("PRAGMA table_info(users)").all().some((c) => c.name === col))
+      db.exec(`ALTER TABLE users ADD COLUMN ${col} INTEGER`);
   // What members play and favourite (the games library and the embed page report these).
   db.exec(`CREATE TABLE IF NOT EXISTS game_plays(uid INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, game TEXT NOT NULL,
       label TEXT NOT NULL DEFAULT '', plays INTEGER NOT NULL DEFAULT 0, seconds INTEGER NOT NULL DEFAULT 0, last INTEGER NOT NULL DEFAULT 0,
@@ -103,6 +119,7 @@ export function accounts(
   db.exec(`CREATE TABLE IF NOT EXISTS dusq_answers (
     uid INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     complete INTEGER NOT NULL, record TEXT NOT NULL)`);
+  cdnHosts = cdnHostStore(db);
   const rules = permissionStore(db, roles);
   const now = Date.now;
   function issue(kind, uid, site, binding, ttl, parent = null) {
@@ -127,6 +144,15 @@ export function accounts(
     return sql(
       "SELECT * FROM tickets WHERE key=? AND kind=? AND site=? AND expires>?",
     ).get(digest(raw), kind, site, now());
+  }
+  // Slides a session that is in use back out to SESSION_TTL (at most once a day per session), and
+  // re-sets its cookie when one is given.
+  function renew(raw, login, res, cookieName, options) {
+    if (!login || login.expires - now() > SESSION_TTL - day) return;
+    const expires = now() + SESSION_TTL;
+    sql("UPDATE tickets SET expires=? WHERE key=? AND kind=?").run(expires, digest(raw), login.kind);
+    login.expires = expires;
+    if (cookieName) res.cookie(cookieName, raw, { ...options, maxAge: SESSION_TTL });
   }
   function limit(key, max) {
     const { hits } =
@@ -215,6 +241,8 @@ export function accounts(
       favorites: favoritesOf(uid),
     };
   }
+  // A member's own PCs (../desk.mjs); null unless ShadowDesk is installed and SHADOW_DESK_ORIGIN is set.
+  const desktops = createDesktops?.({ express, db, env, primary, limit, fail, member });
   const auth = express.Router();
   auth.use(cookieParser());
   auth.use((_req, res, next) => {
@@ -256,7 +284,7 @@ export function accounts(
     }
     res.send("shadow-accounts");
   });
-  auth.get(["/", "/discord/callback"], async (req, res) => {
+  auth.get(["/", "/discord/callback", ...(desktops ? ["/desktops"] : [])], async (req, res) => {
     const site = req.query.mirror;
     if (site !== undefined) {
       if (
@@ -266,6 +294,7 @@ export function accounts(
         return res.sendStatus(403);
       framed(res, site);
     }
+    if (req.path === "/desktops") return desktops.page(res);
     if (signup?.pagePolicy) res.set("Content-Security-Policy", signup.pagePolicy(res.get("Content-Security-Policy"), req.accountOrigin));
     res.sendFile(asset("account.html"));
   });
@@ -286,6 +315,7 @@ export function accounts(
     );
   for (const file of ["account.js", "account.css"])
     auth.get("/" + file, (_req, res) => res.sendFile(asset(file)));
+  desktops?.open(auth);
   auth.use(
     (req, res, next) =>
       req.method === "POST" &&
@@ -316,8 +346,11 @@ export function accounts(
       fail(400, "Use a password of at least 8 characters.");
     limit("ip:" + req.ip, 30);
     limit("name:" + name.toLowerCase(), 15);
-    // A taken name is refused before the signup check is spent (its proof works once).
-    if (registering && sql("SELECT 1 FROM users WHERE name=?").get(name.toLowerCase()))
+    // Reject unavailable names before spending the one-use signup proof.
+    if (
+      registering &&
+      (blockedSignupName(name) || sql("SELECT 1 FROM users WHERE name=?").get(name.toLowerCase()))
+    )
       fail(409, "That username is unavailable.");
     if (registering && signup) await signup.verify(req);
     if (hashing >= 2) fail(429, "Sign-in is busy. Try again shortly.");
@@ -335,14 +368,14 @@ export function accounts(
     }
     if (registering) {
       user = sql(
-        "INSERT INTO users(name,salt,hash) VALUES(?,?,?) ON CONFLICT(name) DO NOTHING RETURNING id",
-      ).get(name.toLowerCase(), salt, hash);
+        "INSERT INTO users(name,salt,hash,created,seen) VALUES(?,?,?,?,?) ON CONFLICT(name) DO NOTHING RETURNING id",
+      ).get(name.toLowerCase(), salt, hash, Date.now(), Date.now());
       if (!user) fail(409, "That username is unavailable.");
     } else if (!user || !timingSafeEqual(hash, user.hash))
       fail(401, "Username or password is incorrect.");
-    const session = issue("account", user.id, req.accountOrigin, null, day);
+    const session = issue("account", user.id, req.accountOrigin, null, SESSION_TTL);
     if (req.accountOrigin === primary)
-      res.cookie(accountCookie, session, { ...accountCookieOptions, maxAge: day });
+      res.cookie(accountCookie, session, { ...accountCookieOptions, maxAge: SESSION_TTL });
     res.json({ session });
   });
   auth.use((req, res, next) => {
@@ -355,9 +388,13 @@ export function accounts(
         ...accountCookieOptions,
         maxAge: req.login.expires - now(),
       });
-    if (!req.login && saved)
+    let raw = bearer;
+    if (!req.login && saved) {
       req.login = read(saved, "account", req.accountOrigin);
+      raw = saved;
+    }
     if (!req.login) fail(401, "Please sign in.");
+    renew(raw, req.login, res, central ? accountCookie : null, accountCookieOptions);
     next();
   });
   auth.post("/status", async (req, res) =>
@@ -367,15 +404,7 @@ export function accounts(
       ...gameStats(req.login.uid),
     }),
   );
-  const isAdmin = (req) =>
-    discord &&
-    admins.has(
-      sql("SELECT discord FROM users WHERE id=?").get(req.login.uid)?.discord,
-    );
-  auth.use("/admin", (req, _res, next) => {
-    if (!isAdmin(req)) fail(403, "Administrator access required.");
-    next();
-  });
+  desktops?.routes(auth);
   async function guildRoles() {
     const r = await discordFetch(
       "https://discord.com/api/v10/guilds/" + guild + "/roles",
@@ -411,16 +440,9 @@ export function accounts(
         };
       });
   }
-  auth.post("/admin/roles", async (_req, res) =>
-    res.json({
-      guild,
-      roles: await guildRoles(),
-      features,
-      rules: rules.current(),
-    }),
-  );
-  auth.post("/admin/save", async (req, res) => {
-    const { feature, groups, revision } = req.body;
+  // One perk rule (feature -> groups), guarded by its revision. Shared by the account page and
+  // the mirror's admin dashboard.
+  async function saveRule({ feature, groups, revision } = {}, stillAdmin = () => true) {
     if (
       !Object.hasOwn(features, feature) ||
       !Array.isArray(groups) ||
@@ -435,17 +457,19 @@ export function accounts(
     ]);
     if (!groups.every((g) => valid.has(g)))
       fail(400, "A selected role no longer exists. Reload the roles.");
-    if (
-      !isAdmin(req) ||
-      !read(req.headers.authorization.slice(7), "account", req.accountOrigin)
-    )
-      fail(403, "Sign in as an administrator again.");
+    if (!stillAdmin()) fail(403, "Sign in as an administrator again.");
     if (!rules.update(feature, [...new Set(groups)], revision))
       fail(
         409,
         "Another administrator changed this permission. Reload roles and try again.",
       );
-    res.json(rules.current());
+    return rules.current();
+  }
+  const perkModel = async () => ({
+    guild,
+    roles: await guildRoles(),
+    features,
+    rules: rules.current(),
   });
   auth.post("/logout", (req, res) => {
     sql("DELETE FROM tickets WHERE uid=?").run(req.login.uid);
@@ -550,43 +574,56 @@ export function accounts(
   });
   auth.use((_req, res) => res.sendStatus(404));
   const shell = express.Router();
-  shell.use(cookieParser(), (_req, res, next) => {
+  shell.use(cookieParser(), (req, res, next) => {
     res.set({
       "Cache-Control": "private, no-store",
       "Referrer-Policy": "no-referrer",
     });
+    const raw = req.cookies[shellCookie];
+    renew(raw, read(raw, "mirror", req.accountOrigin), res, shellCookie, cookie);
     next();
   });
   shell.get("/enabled", (req, res) =>
-    res.json({ enabled: true, primary, fallback: fallback(req.accountOrigin) }),
+    res.json({ enabled: true, primary, fallback: fallback(req.accountOrigin), ...(desktops && { desktops: true }) }),
   );
   shell.get("/entry.js", (_req, res) =>
     res.sendFile(asset("../../../public/assets/js/account-entry.js")),
   );
   shell.get("/probe.js", (_req, res) => res.sendFile(asset("probe.js")));
+  // A CDN pull zone sends its origin's hostname (an approved mirror) as Host, so the browser is on
+  // a saved CDN hostname while the server sees another one. choose.js names the page's origin in
+  // X-Shadow-Mirror; it counts only when it's a saved CDN host. The mirror session itself is kept
+  // under the Host the server sees, so every later request on that pull zone finds it.
+  const cdnMirror = (req) => {
+    const claimed = req.get("x-shadow-mirror");
+    return claimed && claimed !== req.accountOrigin && isCdn(claimed) ? claimed : undefined;
+  };
   shell.post("/challenge", (req, res) => {
-    if (req.headers.origin !== req.accountOrigin) return res.sendStatus(403);
+    const origin = req.headers.origin;
+    if (origin !== req.accountOrigin && !(origin && origin === cdnMirror(req))) return res.sendStatus(403);
     const nonce = token();
     res.cookie(challengeCookie, nonce, { ...cookie, maxAge: 600000 });
     res.json({ challenge: digest(nonce) });
   });
   shell.get("/start", (req, res) => {
+    const backup = isCdn(req.accountOrigin) ? "" : fallback(req.accountOrigin);
+    // The login site's pages a Shadow tab can show: the account, or the member's own PCs.
+    const page = desktops && req.query.page === "desktops" ? "desktops" : "";
+    const title = page ? "Desktops" : "My Account";
     res
       .set(
         "Content-Security-Policy",
         "default-src 'none'; script-src 'self'; style-src 'self'; frame-src " +
           primary +
-          " " +
-          fallback(req.accountOrigin) +
+          (backup && " " + backup) +
           "; connect-src 'self' " +
           primary +
-          " " +
-          fallback(req.accountOrigin) +
+          (backup && " " + backup) +
           "; frame-ancestors 'self'; base-uri 'none'",
       )
       .type("html")
       .send(
-        `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>My Account</title><link rel="stylesheet" href="${api}/wrap.css"></head><body data-primary="${primary}" data-fallback="${fallback(req.accountOrigin)}"><p role="status">Connecting to Shadow accounts…</p><script type="module" src="${api}/choose.js"></script></body></html>`,
+        `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><link rel="stylesheet" href="${api}/wrap.css"></head><body data-primary="${primary}" data-fallback="${backup}" data-page="${page}"><p role="status">Connecting to Shadow accounts…</p><script type="module" src="${api}/choose.js"></script></body></html>`,
       );
   });
   shell.get("/wrap.css", (_req, res) =>
@@ -604,19 +641,21 @@ export function accounts(
     if (
       !validToken(nonce) ||
       !validToken(req.query.code) ||
-      !sql(`UPDATE tickets SET key=?, kind='mirror', binding=NULL, expires=?
-        WHERE key=? AND kind='grant' AND site=? AND binding=? AND expires>?`).run(
+      !sql(`UPDATE tickets SET key=?, kind='mirror', site=?, binding=NULL, expires=?
+        WHERE key=? AND kind='grant' AND site IN (?, ?) AND binding=? AND expires>?`).run(
         digest(session),
-        now() + 30 * day,
+        req.accountOrigin,
+        now() + SESSION_TTL,
         digest(req.query.code),
         req.accountOrigin,
+        cdnMirror(req) ?? req.accountOrigin,
         digest(nonce),
         now(),
       ).changes
     )
       fail(400, "Sign-in expired. Open Accounts on this mirror again.");
     res.clearCookie(challengeCookie, cookie);
-    res.cookie(shellCookie, session, { ...cookie, maxAge: 30 * day });
+    res.cookie(shellCookie, session, { ...cookie, maxAge: SESSION_TTL });
     if (req.query.tab === "1") return res.sendStatus(204);
     res.redirect(303, "/");
   });
@@ -728,6 +767,24 @@ export function accounts(
       sql("DELETE FROM game_favorites WHERE uid=? AND game NOT IN (SELECT game FROM game_favorites WHERE uid=? ORDER BY added DESC LIMIT 1000)").run(req.member.uid, req.member.uid);
     res.json({ favorites: favoritesOf(req.member.uid) });
   });
+  // Role perks for the mirror's admin dashboard (admin.html): the same rules the account page
+  // edited, read and saved with this mirror's member cookie. Same-origin JSON only.
+  const isAdminUid = (uid) =>
+    !!discord && admins.has(sql("SELECT discord FROM users WHERE id=?").get(uid)?.discord);
+  const shellAdmin = (req, res, next) => {
+    res.set("Cache-Control", "private, no-store");
+    if (!sameOrigin(req)) return res.sendStatus(403);
+    req.member = shellLogin(req);
+    if (!req.member) return res.status(401).json({ error: "Not signed in." });
+    if (!isAdminUid(req.member.uid))
+      return res.status(403).json({ error: "Administrator access required." });
+    next();
+  };
+  shell.get("/admin/perks", shellAdmin, async (_req, res) => res.json(await perkModel()));
+  shell.post("/admin/perks", gameJson, shellAdmin, async (req, res) => {
+    if (!req.is("application/json")) return res.sendStatus(415);
+    res.json(await saveRule(req.body, () => isAdminUid(req.member.uid)));
+  });
   shell.use((_req, res) => res.sendStatus(404));
   function errors(err, _req, res, _next) {
     res.status(err.publicStatus || (err.status === 413 ? 413 : 500)).json({
@@ -740,21 +797,73 @@ export function accounts(
     "https://" + host === primary || !!mirrorForLogin("https://" + host);
   return {
     isLoginHost,
+    /** Whether "https://host" is one of Shadow's approved mirrors (or a CDN mirror of one). */
+    approvedOrigin: (origin) => approved(origin),
+    /** POST/DELETE/GET CDN mirror hostnames with SHADOW_CDN_KEY; mount at /v1/api/cdn-hosts. */
+    cdnHosts: cdnHostRouter(cdnHosts, env.SHADOW_CDN_KEY),
     allowed,
     /** The signed-in member's id on this site, if any. */
     userId: (req) => memberSession(req)?.uid,
+    /** Notes that a member has Shadow open (presence pings); writes at most every 5 minutes. */
+    touch(uid) {
+      const t = Date.now();
+      sql("UPDATE users SET seen=? WHERE id=? AND (seen IS NULL OR seen < ?)").run(t, uid, t - 300_000);
+    },
+    /** Account numbers for the admin dashboard. */
+    stats({ days = 30 } = {}) {
+      const t = Date.now();
+      const count = (where = "1", ...args) => sql(`SELECT COUNT(*) n FROM users WHERE ${where}`).get(...args).n;
+      const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
+      const since = t - days * 86_400_000;
+      const signups = new Map();
+      for (const r of sql("SELECT created FROM users WHERE created >= ?").all(since)) {
+        const d = dayOf(r.created);
+        signups.set(d, (signups.get(d) ?? 0) + 1);
+      }
+      const games = sql(`SELECT game, MAX(label) label, COUNT(*) players, SUM(plays) plays, SUM(seconds) seconds
+        FROM game_plays GROUP BY game ORDER BY players DESC, seconds DESC LIMIT 25`).all();
+      const recentGames = sql(`SELECT game, MAX(label) label, COUNT(*) players, SUM(seconds) seconds
+        FROM game_plays WHERE last >= ? GROUP BY game ORDER BY players DESC, seconds DESC LIMIT 25`).all(t - 7 * 86_400_000);
+      return {
+        total: count(),
+        linked: count("discord IS NOT NULL"),
+        premium: count("premium = 1"),
+        boosters: count("boost = 1"),
+        createdKnown: count("created IS NOT NULL"),
+        new24h: count("created >= ?", t - 86_400_000),
+        new7d: count("created >= ?", t - 7 * 86_400_000),
+        active24h: count("seen >= ?", t - 86_400_000),
+        active7d: count("seen >= ?", t - 7 * 86_400_000),
+        active30d: count("seen >= ?", t - 30 * 86_400_000),
+        signups: [...signups].map(([day, n]) => ({ day, n })).sort((a, b) => a.day.localeCompare(b.day)),
+        games,
+        recentGames,
+        survey: sql("SELECT COUNT(*) n FROM dusq_answers WHERE complete = 1").get().n,
+      };
+    },
+    /** Whether the signed-in member is a Shadow administrator (SHADOW_ADMIN_DISCORD_IDS). */
+    async isAdmin(req) {
+      const uid = memberSession(req)?.uid;
+      if (!uid || !discord || !(await approved("https://" + req.headers.host))) return false;
+      return admins.has(sql("SELECT discord FROM users WHERE id=?").get(uid)?.discord);
+    },
     survey: {
       async status(req) {
         const uid = memberSession(req)?.uid;
         if (!uid || !(await approved("https://" + req.headers.host))) return null;
-        return { accountId: uid, complete: !!sql("SELECT complete FROM dusq_answers WHERE uid=?").get(uid)?.complete };
+        const row = sql("SELECT complete, record FROM dusq_answers WHERE uid=?").get(uid);
+        // asked: a finished answer, or a partial one to the current survey, so it doesn't come back
+        // on other mirrors. A partial answer to an older version gets the current one.
+        let version = 1;
+        try { version = JSON.parse(row?.record ?? "{}").v ?? 1; } catch {}
+        return { accountId: uid, complete: !!row?.complete, asked: !!row && (!!row.complete || version >= DUSQ_SURVEY) };
       },
       save(uid, answer) {
         limit("dusq:" + uid, 12);
         const accountName = sql("SELECT name FROM users WHERE id=?").get(uid).name;
         const games = sql("SELECT game, label, plays, seconds FROM game_plays WHERE uid=? ORDER BY seconds DESC, game").all(uid);
         const seconds = games.reduce((sum, game) => sum + game.seconds, 0);
-        const record = { ...answer, accountId: uid, accountName, gamesPlayed: games.length,
+        const record = { ...answer, v: DUSQ_SURVEY, accountId: uid, accountName, gamesPlayed: games.length,
           totalPlays: games.reduce((sum, game) => sum + game.plays, 0), hoursPlayed: seconds / 3600,
           playHistory: games.map((game) => ({ ...game, hours: game.seconds / 3600 })) };
         sql(`INSERT INTO dusq_answers(uid,complete,record) VALUES(?,?,?) ON CONFLICT(uid) DO UPDATE
@@ -771,6 +880,7 @@ export function accounts(
     publicRoblox: () => guest().roblox,
     close() {
       clearInterval(timer);
+      desktops?.close();
       db.close();
     },
     async middleware(req, res, next) {

@@ -50,7 +50,7 @@ onmessage = ({ data }) => {
   }
   if (data.accent) ({ accent, light } = data);
   if ("paused" in data) paused = data.paused;
-  if (still) paint(performance.now());
+  if (still || data.width) paint(performance.now());
   else if (!running && !paused) {
     running = true;
     nextFrame(loop);

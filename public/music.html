@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="en" translate="no">
+
+<head>
+  <meta name="google" content="notranslate" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Music</title>
+  <link rel="stylesheet" href="/css/themes.css" />
+  <script src="/assets/js/themes.js" type="module"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600&display=swap" rel="stylesheet" />
+  <link rel="icon" href="/assets/imgs/icons/pages/music.png" />
+  <link href="/css/features.css" rel="stylesheet" />
+  <link href="/css/music.css" rel="stylesheet" />
+</head>
+
+<body>
+  <div class="music-app">
+    <aside class="music-side">
+      <h1 class="music-logo">Music</h1>
+
+      <div class="music-accounts">
+        <div class="music-account" id="acct-spotify" hidden>
+          <span class="music-dot music-dot-spotify"></span>
+          <span class="music-account-name">Spotify</span>
+          <button type="button" class="music-link" id="spotify-connect">Connect</button>
+        </div>
+        <div class="music-account" id="acct-apple" hidden>
+          <span class="music-dot music-dot-apple"></span>
+          <span class="music-account-name">Apple Music</span>
+          <button type="button" class="music-link" id="apple-connect">Connect</button>
+        </div>
+        <div class="music-account">
+          <span class="music-dot music-dot-free"></span>
+          <span class="music-account-name">Free</span>
+          <select id="free-source" aria-label="Free music source" title="Where free search and fallback playback come from"></select>
+        </div>
+      </div>
+
+      <nav class="music-nav">
+        <button type="button" class="music-nav-item" id="nav-search">Search</button>
+        <button type="button" class="music-nav-item" id="nav-queue">Queue</button>
+      </nav>
+
+      <div class="music-library" id="library" hidden>
+        <div class="music-library-head">
+          <span>Your library</span>
+          <select id="library-account" aria-label="Library" hidden></select>
+        </div>
+        <div class="music-playlists" id="playlists"></div>
+      </div>
+
+      <label class="music-toggle" id="match-free-row" hidden title="Spotify needs Premium to play in a browser. With this on, your songs are found and played on the free source instead.">
+        <input type="checkbox" id="match-free" /> Play my songs through the free source
+      </label>
+      <p class="music-fineprint" id="unavailable" hidden>Open this page inside Shadow to play music.</p>
+    </aside>
+
+    <main class="music-main">
+      <form class="music-search" id="search-form">
+        <input type="search" id="search" placeholder="Search songs and artists" autocomplete="off" spellcheck="false" aria-label="Search songs and artists" />
+        <select id="search-in" aria-label="Search in"></select>
+      </form>
+      <div class="music-banner" id="banner" hidden></div>
+      <div class="music-view-head">
+        <h2 id="view-title">Search</h2>
+        <div class="music-view-actions">
+          <button type="button" class="music-pill" id="play-all" hidden>Play</button>
+          <button type="button" class="music-pill" id="shuffle-all" hidden>Shuffle</button>
+        </div>
+      </div>
+      <div class="music-tracks" id="tracks"></div>
+      <p class="music-empty" id="empty" hidden></p>
+    </main>
+  </div>
+
+  <footer class="music-player" id="player">
+    <div class="music-now">
+      <img class="music-now-art" id="now-art" alt="" hidden />
+      <div class="music-now-text">
+        <div class="music-now-title" id="now-title">Nothing playing</div>
+        <div class="music-now-artist" id="now-artist"></div>
+      </div>
+    </div>
+    <div class="music-center">
+      <div class="music-controls">
+        <button type="button" class="music-ctl" id="btn-shuffle" title="Shuffle queue"></button>
+        <button type="button" class="music-ctl" id="btn-prev" title="Previous"></button>
+        <button type="button" class="music-ctl music-ctl-play" id="btn-play" title="Play"></button>
+        <button type="button" class="music-ctl" id="btn-next" title="Next"></button>
+        <button type="button" class="music-ctl" id="btn-repeat" title="Repeat"></button>
+      </div>
+      <div class="music-seek">
+        <span id="time-pos">0:00</span>
+        <input type="range" id="seek" min="0" max="1" step="1" value="0" aria-label="Seek" />
+        <span id="time-dur">0:00</span>
+      </div>
+    </div>
+    <div class="music-right">
+      <span class="music-via" id="via"></span>
+      <input type="range" id="volume" min="0" max="1" step="0.01" aria-label="Volume" title="Volume" />
+    </div>
+  </footer>
+
+  <script type="module">
+    import { h, svgIcon, toast } from "/assets/js/ui.js";
+    import { cipherText } from "/assets/js/cipher-text.js";
+
+    const music = (() => {
+      try {
+        return parent !== window ? parent.tabs?.music : null;
+      } catch {
+        return null;
+      }
+    })();
+    const $ = (id) => document.getElementById(id);
+    const C = (t) => cipherText(String(t ?? ""));
+    const NAMES = { spotify: "Spotify", apple: "Apple Music", youtube: "YouTube", audius: "Audius" };
+    const P = {
+      play: "M320-200v-560l440 280-440 280Z",
+      pause: "M560-200v-560h160v560H560Zm-320 0v-560h160v560H240Z",
+      prev: "M220-240v-480h80v480h-80Zm520 0L380-480l360-240v480Z",
+      next: "M660-240v-480h80v480h-80Zm-440 0v-480l360 240-360 240Z",
+      shuffle: "M560-160v-80h104L537-367l57-57 126 126v-102h80v240H560Zm-344 0-56-56 504-504H560v-80h240v240h-80v-104L216-160Zm151-377L160-744l56-56 207 207-56 56Z",
+      repeat: "M280-80 120-240l160-160 56 58-62 62h406v-160h80v240H274l62 62-56 58Zm-80-440v-240h486l-62-62 56-58 160 160-160 160-56-58 62-62H280v160h-80Z",
+      repeatOne: "M460-360v-180h-60v-60h120v240h-60ZM280-80 120-240l160-160 56 58-62 62h406v-160h80v240H274l62 62-56 58Zm-80-440v-240h486l-62-62 56-58 160 160-160 160-56-58 62-62H280v160h-80Z",
+      queueAdd: "M120-320v-80h280v80H120Zm0-160v-80h440v80H120Zm0-160v-80h440v80H120Zm520 480v-160H480v-80h160v-160h80v160h160v80H720v160h-80Z",
+    };
+    const icon = (btn, d, size = 22) => btn.replaceChildren(svgIcon(d, size));
+    const fmt = (s) => {
+      s = Math.max(0, Math.floor(s || 0));
+      return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    };
+
+    if (!music) {
+      $("unavailable").hidden = false;
+      $("player").hidden = true;
+      $("search-form").hidden = true;
+    } else {
+      const config = await music.config();
+      const free = await music.freeSources();
+      // What's on screen: { kind: "search", q, where } | { kind: "playlist", id, name, provider } | { kind: "queue" }
+      let view = { kind: "search", q: "", where: "free" };
+      let tracks = [];
+      let loadToken = 0;
+      let seeking = false;
+
+      icon($("btn-prev"), P.prev);
+      icon($("btn-next"), P.next);
+      icon($("btn-shuffle"), P.shuffle, 20);
+      icon($("btn-repeat"), P.repeat, 20);
+
+      // ---- accounts and sources ----
+      $("acct-spotify").hidden = !config.spotify;
+      $("acct-apple").hidden = !config.apple;
+      $("free-source").replaceChildren(...free.map((s) => h("option", { value: s }, C(NAMES[s]))));
+      if (!free.length) $("free-source").replaceChildren(h("option", { value: "" }, C("None on this server")));
+      $("free-source").value = (await music.freeSource()) ?? "";
+      $("free-source").addEventListener("change", () => {
+        music.setFreeSource($("free-source").value);
+        if (view.kind === "search" && view.where === "free") runSearch();
+      });
+
+      const banner = (text) => {
+        $("banner").hidden = !text;
+        $("banner").textContent = C(text || "");
+      };
+      const fail = (e) => banner(e?.message || String(e));
+
+      async function connect(provider) {
+        banner("");
+        try {
+          await music.connect(provider);
+          toast(`Connected to ${NAMES[provider]}.`);
+          await showLibrary(provider);
+        } catch (e) {
+          if (e.code !== "cancelled") fail(e);
+        }
+      }
+      $("spotify-connect").addEventListener("click", () => (music.snapshot().connected.spotify ? music.disconnect("spotify") : connect("spotify")));
+      $("apple-connect").addEventListener("click", () => (music.snapshot().connected.apple ? music.disconnect("apple") : connect("apple")));
+      $("match-free").addEventListener("change", () => music.setMatchFree($("match-free").checked));
+      $("library-account").addEventListener("change", () => showLibrary($("library-account").value));
+
+      function renderAccounts(s) {
+        $("spotify-connect").textContent = C(s.connected.spotify ? "Disconnect" : "Connect");
+        $("apple-connect").textContent = C(s.connected.apple ? "Disconnect" : "Connect");
+        $("acct-spotify").classList.toggle("on", s.connected.spotify);
+        $("acct-apple").classList.toggle("on", s.connected.apple);
+        const accounts = ["spotify", "apple"].filter((p) => s.connected[p]);
+        $("library").hidden = !accounts.length;
+        $("match-free-row").hidden = !accounts.length || !free.length;
+        $("match-free").checked = s.matchFree;
+        const sel = $("library-account");
+        sel.hidden = accounts.length < 2;
+        if (sel.dataset.list !== accounts.join()) {
+          sel.dataset.list = accounts.join();
+          sel.replaceChildren(...accounts.map((p) => h("option", { value: p }, C(NAMES[p]))));
+        }
+        if (s.account) sel.value = s.account;
+        // Search in: the free source, plus each connected account's catalog.
+        const where = $("search-in");
+        const opts = [...(free.length ? ["free"] : []), ...accounts];
+        if (where.dataset.list !== opts.join()) {
+          where.dataset.list = opts.join();
+          where.replaceChildren(...opts.map((p) => h("option", { value: p }, C(p === "free" ? "Free" : NAMES[p]))));
+          where.value = opts.includes(view.where) ? view.where : opts[0] ?? "free";
+        }
+        where.hidden = opts.length < 2;
+      }
+
+      let shownLibrary = null;
+      async function showLibrary(provider) {
+        if (!provider) return;
+        music.setAccount(provider);
+        const box = $("playlists");
+        if (shownLibrary === provider && box.childElementCount) return;
+        shownLibrary = provider;
+        box.replaceChildren(h("div", { class: "music-fineprint" }, C("Loading…")));
+        try {
+          const lists = await music.playlists(provider);
+          box.replaceChildren(
+            ...lists.map((p) =>
+              h(
+                "button",
+                { type: "button", class: "music-playlist", onclick: () => openPlaylist(p, provider), title: p.name },
+                p.liked ? h("span", { class: "music-playlist-art music-liked" }, svgIcon("m480-120-58-52q-101-91-167-157T150-447.5Q111-500 95.5-544T80-634q0-94 63-157t157-63q52 0 99 22t81 62q34-40 81-62t99-22q94 0 157 63t63 157q0 46-15.5 90T810-447.5Q771-395 705-329T538-172l-58 52Z", 16))
+                  : p.art ? h("img", { class: "music-playlist-art", src: p.art, alt: "", loading: "lazy" }) : h("span", { class: "music-playlist-art" }),
+                h("span", { class: "music-playlist-name" }, C(p.name)),
+              ),
+            ),
+          );
+        } catch (e) {
+          shownLibrary = null;
+          box.replaceChildren(h("div", { class: "music-fineprint" }, C(e.message)));
+        }
+      }
+
+      // ---- views ----
+      function setView(v, title) {
+        view = v;
+        $("view-title").textContent = C(title);
+        $("nav-search").classList.toggle("active", v.kind === "search");
+        $("nav-queue").classList.toggle("active", v.kind === "queue");
+        for (const el of $("playlists").children) el.classList.toggle("active", v.kind === "playlist" && el.title === v.name);
+        banner("");
+      }
+
+      async function load(promise, emptyText) {
+        const token = ++loadToken;
+        $("tracks").replaceChildren(h("div", { class: "music-loading" }, C("Loading…")));
+        $("empty").hidden = true;
+        try {
+          const list = await promise;
+          if (token !== loadToken) return;
+          tracks = list;
+          renderTracks();
+          $("empty").hidden = list.length > 0;
+          $("empty").textContent = C(emptyText);
+        } catch (e) {
+          if (token !== loadToken) return;
+          tracks = [];
+          renderTracks();
+          fail(e);
+        }
+      }
+
+      async function runSearch() {
+        const q = $("search").value.trim();
+        const where = $("search-in").value || "free";
+        const src = where === "free" ? NAMES[$("free-source").value] ?? "Free" : NAMES[where];
+        setView({ kind: "search", q, where }, q ? `Results for "${q}"` : where === "free" && $("free-source").value === "audius" ? "Trending on Audius" : "Search");
+        if (!q && !(where === "free" && $("free-source").value === "audius")) {
+          tracks = [];
+          renderTracks();
+          $("empty").hidden = false;
+          $("empty").textContent = C(`Search ${src} for something to play.`);
+          return;
+        }
+        await load(music.search(q, where), `Nothing on ${src} matches that.`);
+      }
+      function openPlaylist(p, provider) {
+        setView({ kind: "playlist", id: p.id, name: p.name, provider }, p.name);
+        load(music.playlistTracks(p.id, provider), "This playlist is empty.");
+      }
+      function openQueue() {
+        setView({ kind: "queue" }, "Queue");
+        tracks = music.snapshot().queue;
+        renderTracks();
+        $("empty").hidden = tracks.length > 0;
+        $("empty").textContent = C("The queue is empty. Play something!");
+      }
+
+      $("search-form").addEventListener("submit", (e) => {
+        e.preventDefault();
+        runSearch();
+      });
+      $("search-in").addEventListener("change", runSearch);
+      $("nav-search").addEventListener("click", () => {
+        runSearch();
+        $("search").focus();
+      });
+      $("nav-queue").addEventListener("click", openQueue);
+      $("play-all").addEventListener("click", () => tracks.length && music.play(tracks, 0));
+      $("shuffle-all").addEventListener("click", () => {
+        if (!tracks.length) return;
+        const list = [...tracks];
+        for (let i = list.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [list[i], list[j]] = [list[j], list[i]];
+        }
+        music.play(list, 0);
+      });
+
+      function renderTracks() {
+        const s = music.snapshot();
+        const cur = s.track;
+        const inQueue = view.kind === "queue";
+        $("play-all").hidden = $("shuffle-all").hidden = inQueue || !tracks.length;
+        $("tracks").replaceChildren(
+          ...tracks.map((t, i) => {
+            const isCur = cur && (inQueue ? i === s.index : t.provider === cur.provider && t.id === cur.id);
+            const row = h(
+              "div",
+              { class: "music-row", dataset: { i }, ondblclick: () => (inQueue ? music.playIndex(i) : music.play(tracks, i)) },
+              h("span", { class: "music-row-num" }, isCur && s.playing ? svgIcon(P.pause, 14) : C(String(i + 1))),
+              t.art ? h("img", { class: "music-row-art", src: t.art, alt: "", loading: "lazy", onerror: (e) => (e.target.style.visibility = "hidden") }) : h("span", { class: "music-row-art" }),
+              h("span", { class: "music-row-text" }, h("span", { class: "music-row-title" }, C(t.title)), h("span", { class: "music-row-artist" }, C(t.artist))),
+              h("span", { class: "music-row-album" }, C(t.album || NAMES[t.provider] || "")),
+              h(
+                "button",
+                { type: "button", class: "music-row-add", title: "Add to queue", onclick: (e) => (e.stopPropagation(), music.addToQueue(t), toast("Added to queue.")) },
+                svgIcon(P.queueAdd, 18),
+              ),
+              h("span", { class: "music-row-time" }, C(fmt(t.duration))),
+            );
+            row.classList.toggle("current", !!isCur);
+            row.addEventListener("click", (e) => {
+              if (e.detail > 1) return;
+              if (isCur) return music.toggle();
+              inQueue ? music.playIndex(i) : music.play(tracks, i);
+            });
+            return row;
+          }),
+        );
+      }
+
+      // ---- player bar ----
+      $("btn-play").addEventListener("click", () => music.toggle());
+      $("btn-prev").addEventListener("click", () => music.prev());
+      $("btn-next").addEventListener("click", () => music.next());
+      $("btn-shuffle").addEventListener("click", () => {
+        music.shuffleQueue();
+        toast("Queue shuffled.");
+      });
+      $("btn-repeat").addEventListener("click", () => music.setRepeat({ off: "all", all: "one", one: "off" }[music.repeat || "off"]));
+      $("seek").addEventListener("input", () => {
+        seeking = true;
+        $("time-pos").textContent = C(fmt(+$("seek").value));
+      });
+      $("seek").addEventListener("change", () => {
+        seeking = false;
+        music.seek(+$("seek").value);
+      });
+      $("volume").addEventListener("input", () => music.setVolume(+$("volume").value));
+
+      let lastKey = "";
+      function renderPlayer(s) {
+        const t = s.track;
+        icon($("btn-play"), s.playing ? P.pause : P.play, 26);
+        $("btn-play").title = C(s.playing ? "Pause" : "Play");
+        $("btn-repeat").classList.toggle("on", (music.repeat || "off") !== "off");
+        icon($("btn-repeat"), music.repeat === "one" ? P.repeatOne : P.repeat, 20);
+        $("now-title").textContent = C(t?.title ?? "Nothing playing");
+        $("now-artist").textContent = C(s.error ? s.error : t?.artist ?? "");
+        $("now-artist").classList.toggle("error", !!s.error);
+        if (t?.art) {
+          if ($("now-art").getAttribute("src") !== t.art) $("now-art").src = t.art;
+          $("now-art").hidden = false;
+        } else $("now-art").hidden = true;
+        const via = !t ? "" : s.loading ? "Loading…" : s.backend === "audio" && (t.provider === "spotify" || t.provider === "apple") ? `${NAMES[t.provider]} · playing via ${NAMES[music.audioTrack?.provider] ?? "free source"}` : NAMES[t.provider] ?? "";
+        $("via").textContent = C(via);
+        if (!seeking) {
+          $("seek").max = Math.max(1, Math.round(s.duration));
+          $("seek").value = Math.round(s.position);
+          $("time-pos").textContent = C(fmt(s.position));
+        }
+        $("time-dur").textContent = C(fmt(s.duration));
+        if (document.activeElement !== $("volume")) $("volume").value = s.volume;
+        // Re-render the list only when what's highlighted changes, not on every position tick.
+        const key = `${s.index}|${t?.id}|${s.playing}|${s.queue.length}`;
+        if (key !== lastKey) {
+          lastKey = key;
+          if (view.kind === "queue") tracks = s.queue;
+          renderTracks();
+        }
+      }
+
+      const stop = music.subscribe((s) => {
+        renderAccounts(s);
+        renderPlayer(s);
+      });
+      addEventListener("pagehide", stop);
+
+      // Keyboard: space toggles, unless typing.
+      addEventListener("keydown", (e) => {
+        if (e.code === "Space" && !/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(document.activeElement?.tagName)) {
+          e.preventDefault();
+          music.toggle();
+        }
+      });
+
+      const s0 = music.snapshot();
+      if (s0.account) showLibrary(s0.account);
+      if (s0.queue.length) openQueue();
+      else runSearch();
+    }
+    try {
+      parent.updateOmni();
+      parent.setTab();
+    } catch {}
+  </script>
+</body>
+
+</html>

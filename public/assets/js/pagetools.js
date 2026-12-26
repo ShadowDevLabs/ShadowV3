@@ -3,6 +3,7 @@
 import { showMenu, toast, h } from "/assets/js/ui.js";
 import { filenameFor } from "/assets/js/downloads.js";
 import { append, byId, create, headOf, remove, rootOf } from "/assets/js/native-dom.js";
+import { MASK_CSS, isMaskedText, maskedText, unmaskString } from "/assets/js/textmask.js";
 
 const activeTab = (tabs) => tabs.tabsArr[tabs.activeTabIndex];
 
@@ -95,6 +96,11 @@ function copyReadable(tabs, tab, source, target, out) {
       continue;
     }
     if (node.nodeType !== Node.ELEMENT_NODE) continue;
+    // Text masking (textmask.js): copied as it is, so the reader keeps the page's text masked too.
+    if (isMaskedText(node)) {
+      target.append(out.importNode(node, true));
+      continue;
+    }
     const tag = node.tagName.toUpperCase();
     if (READER_SKIP.has(tag)) continue;
     if (node.hidden || node.getAttribute("aria-hidden") === "true") continue;
@@ -153,7 +159,7 @@ const READER_CSS = `
   font: var(--size, 19px)/1.7 Georgia, "Iowan Old Style", "Times New Roman", serif; overflow-wrap: break-word; }
 .page.sans { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 h1, h2, h3, h4 { line-height: 1.25; margin: 1.6em 0 0.5em; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
-.reader-title { font-size: 2em; margin-top: 0; }
+.reader-title { font-size: 2em; margin-top: 0; font-family: Poppins, system-ui, sans-serif; } /* Shadow's own titles are ciphered: only its fonts draw them */
 .reader-source { color: var(--muted); font: 14px Poppins, system-ui, sans-serif; margin-bottom: 2.5em; }
 a { color: var(--link); text-underline-offset: 2px; }
 img { max-width: 100%; height: auto; border-radius: 6px; display: block; margin: 1.2em auto; }
@@ -196,7 +202,7 @@ export async function toggleReader(tabs) {
   const scroll = h("div", { class: "scroll" });
   const page = h("div", { class: "page" });
   scroll.append(page);
-  root.append(h("style", {}, READER_CSS), scroll);
+  root.append(h("style", {}, READER_CSS + MASK_CSS), scroll);
 
   const savePrefs = () => tabs.settings.set("reader", state);
   const apply = () => {
@@ -230,7 +236,7 @@ export async function toggleReader(tabs) {
   );
   readerTab = tab;
 
-  const title = doc.querySelector("h1")?.textContent.trim() || doc.title || tabs.titleFor(tab);
+  const title = unmaskString(doc.querySelector("h1")?.textContent.trim() ?? "") || doc.title || tabs.titleFor(tab);
   const url = tabs.currentUrl(tab);
   let hostName = "";
   try {
@@ -241,9 +247,9 @@ export async function toggleReader(tabs) {
   copyReadable(tabs, tab, article, content, document);
   // The page's own <h1> usually repeats the title we just printed.
   const first = content.querySelector("h1");
-  if (first && first.textContent.trim() === title) first.remove();
+  if (first && unmaskString(first.textContent.trim()) === title) first.remove();
   page.append(
-    h("h1", { class: "reader-title" }, title),
+    h("h1", { class: "reader-title" }, tabs.maskText ? maskedText(document, title) : title),
     h("div", { class: "reader-source" }, `${hostName}${hostName ? " · " : ""}${Math.max(1, Math.round(words / 230))} min read`),
     content,
   );

@@ -31,6 +31,16 @@ bindSwitch($("forceDarkSwitch"), "force-dark");
 bindSwitch($("downloadsAutosaveSwitch"), "downloads-autosave", { fallback: true });
 bindSwitch($("maskTextSwitch"), "mask-text", { fallback: true });
 bindSwitch($("webRtcGuardSwitch"), "webrtc-guard", { fallback: true });
+// Fingerprint shield (fingerprint-shield.js): off unless switched on.
+bindSwitch($("fingerprintShieldSwitch"), "fingerprint-shield");
+{
+  const select = $("fingerprintShieldTimezone");
+  settings.get("fingerprint-shield-timezone").then((mode) => (select.value = ["smart", "egress", "real"].includes(mode) ? mode : "smart"));
+  select.addEventListener("change", () => settings.set("fingerprint-shield-timezone", select.value));
+}
+// Site data sync (sync-sitedata.js): per device, on unless switched off.
+for (const [id, section] of [["syncSiteCookiesSwitch", "cookies"], ["syncSiteLocalSwitch", "local"], ["syncSiteSessionSwitch", "session"], ["syncSiteFilesSwitch", "files"]])
+  bindSwitch($(id), `sync-site-${section}`, { fallback: true });
 
 // ---------------------------------------------------------------- customizer
 
@@ -109,6 +119,8 @@ function renderSync() {
   const when = sync.lastSync ? `Last synced ${new Date(sync.lastSync).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.` : "Syncing…";
   syncStatus.textContent = sync.lastError
     ? `Sync problem: ${sync.lastError}`
+    : sync.siteNote
+      ? `${sync.siteNote} ${when}`
     : account
       ? `Syncing settings, bookmarks, shortcuts and AI chats with your Shadow account. ${when}`
       : when;

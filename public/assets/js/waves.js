@@ -10,18 +10,19 @@ if (canvas?.transferControlToOffscreen) {
     const accent = css.getPropertyValue("--accent").trim() || "#3b82f6";
     return { accent, light: css.getPropertyValue("--accent-light").trim() || accent };
   };
-  // A custom wallpaper hides the background (themes.js): no point drawing it then.
-  const hidden = () => !!document.documentElement.dataset.customWallpaper;
+  // A custom wallpaper or Background animation off hides the background (themes.js): no point drawing it then.
+  const hidden = () => !!document.documentElement.dataset.customWallpaper || document.documentElement.dataset.bgEffect === "off";
   let sent = colors(), paused = hidden();
   worker.postMessage(
-    { canvas: offscreen, still: matchMedia("(prefers-reduced-motion: reduce)").matches, paused, width: innerWidth, height: innerHeight, ...sent },
+    { canvas: offscreen, still: matchMedia("(prefers-reduced-motion: reduce)").matches, paused, width: screen.width, height: screen.height, ...sent },
     [offscreen],
   );
-  addEventListener("resize", () => worker.postMessage({ width: innerWidth, height: innerHeight }));
+  // Sized once from the screen and stretched by CSS: resizing a transferred canvas blanks it, which made
+  // window/split-view resizing flash. The waves are drawn relative to the canvas size, so nothing distorts.
   // A theme change swaps the root's class (or its inline variables, for a custom theme).
   new MutationObserver(() => {
     const now = colors();
     if (now.accent !== sent.accent || now.light !== sent.light) worker.postMessage((sent = now));
     if (hidden() !== paused) worker.postMessage({ paused: (paused = hidden()) });
-  }).observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style", "data-custom-wallpaper"] });
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style", "data-custom-wallpaper", "data-bg-effect"] });
 }

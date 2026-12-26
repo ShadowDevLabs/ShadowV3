@@ -5,6 +5,13 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { buildUiRewrite, minifyAsset, applyCloak, resolveCloak, proxyConfig, CLOAK_PRESETS, domainMatcher, installObfuscation, __testing } from "../src/server/obfuscation.mjs";
+import { ops } from "../src/server/ops.mjs";
+// The decoy lives in shadow-ops; these tests run when it is installed (npm run ops).
+const needsOps = { skip: !ops && "shadow-ops is not installed" };
+// Read from the installed decoy rather than spelled out here: this repo is public, the decoy isn't.
+const installed = ops?.loadDecoy();
+const brand = installed?.decoy.toString().match(/<meta property="og:site_name" content="([^"]*)"/)[1];
+const brandRe = brand && new RegExp(brand.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
 import { gunzipSync } from "node:zlib";
 
 test("cloak updates the head and language while preserving the visible loader brand", () => {
@@ -19,7 +26,14 @@ test("cloak updates the head and language while preserving the visible loader br
   assert.equal(resolveCloak("khan", "s"), CLOAK_PRESETS.khan);
   assert.equal(resolveCloak("random", "s"), resolveCloak("random", "s"), "random is fixed by the seed");
   assert.equal(resolveCloak("nope", "s"), resolveCloak("random", "s"), "unknown names count as random");
-  assert.equal(resolveCloak(undefined, "s"), resolveCloak("random", "s"), "random is the default");
+  if (ops) {
+    assert.equal(resolveCloak(undefined, "s"), CLOAK_PRESETS.lesson, "the decoy's own title is the default");
+    assert.match(CLOAK_PRESETS.lesson.title, brandRe);
+    assert.match(CLOAK_PRESETS.lesson.favicon, /^data:image\/svg\+xml,/);
+  } else {
+    assert.equal(CLOAK_PRESETS.lesson, null);
+    assert.equal(resolveCloak(undefined, "s"), resolveCloak("random", "s"), "without the decoy the default is random");
+  }
   for (let i = 0; i < 50; i++) assert.ok(resolveCloak("random", `seed${i}`), "random never picks off");
 });
 
@@ -194,6 +208,7 @@ test("fast site builds serve exactly what the reference builder does", () => {
       assert.deepEqual(fast.config, ref.config);
       assert.equal(fast.wispPath, ref.wispPath);
       assert.deepEqual([...fast.served.keys()].sort(), [...ref.served.keys()].sort(), "the same request paths");
+      assert.match(String(bytes(ref.served.get("/assets/js/cipher-text.js"))), /Object\(\{"0":"[Ⲁ-ⳣ]".*"a":"[Ⲁ-ⳣ]"/, "cipher-text.js gets the seed's table");
       const swPaths = new Set([...ref.served].filter(([, e]) => e.worker).map(([path]) => path));
       for (const [path, entry] of ref.served) {
         const mine = fast.served.get(path);
@@ -202,6 +217,14 @@ test("fast site builds serve exactly what the reference builder does", () => {
         // The worker is minified before its seeded names go in rather than after: same references.
         if (swPaths.has(path)) assert.deepEqual(seeded(bytes(mine)), seeded(bytes(entry)), `${path}: what the worker loads`);
         else assert.ok(Buffer.from(bytes(mine)).equals(Buffer.from(bytes(entry))), `${path} (seed ${seed}): same bytes`);
+      }
+      // Shadow's pages are also served at seeded paths, which the shell and the worker are given.
+      const games = String(bytes(ref.served.get("/pages/games.html")));
+      const seededPage = [...ref.served.keys()].find((p) => /^\/[a-z][a-z0-9]{4}\/[a-z][a-z0-9]{9}\.html$/.test(p) && String(bytes(ref.served.get(p))) === games);
+      assert.ok(seededPage, "pages/games.html has a seeded path");
+      for (const path of ["/assets/js/tabs.js", "/sw.js"]) {
+        const body = String(bytes(fast.served.get(path)));
+        assert.ok(!body.includes("__shadow_pages__") && body.includes(seededPage), `${path} gets the seeded page paths`);
       }
     }
   } finally {
@@ -232,4 +255,113 @@ const id="tab-"+n;`],
   assert.ok(js.includes(`!=="${map.get("status")}"`), "id comparison");
   assert.ok(js.includes(`" ${map.get("active")}"`), "class added in a className expression");
   for (const data of ['"Remove from list"', 'visibility="hidden"', 'addEventListener("tab"', 'get("theme")', '"tab-"']) assert.ok(js.includes(data), `data left alone: ${data}`);
+});
+
+test("shell pages answer with the decoy unless asked with X-Requested-With; assets don't", needsOps, async () => {
+  Object.assign(process.env, { SHADOW_UI_SEED: "decoy", SHADOW_OBFUSCATE: "on" });
+  let middleware;
+  installObfuscation({ get() {}, use: (fn) => (middleware = fn) }, { publicPath: fileURLToPath(new URL("../public", import.meta.url)) });
+  for (const name of ["SHADOW_UI_SEED", "SHADOW_OBFUSCATE"]) delete process.env[name];
+  const serve = (path, headers = {}) => new Promise((resolve, reject) => {
+    const req = { method: "GET", path, hostname: "localhost", get: (h) => headers[h], acceptsEncodings: () => false };
+    const res = { headers: {}, set(k, v) { this.headers[k] = v; return this; }, vary() { return this; }, type() { return this; }, send: (b) => resolve({ body: String(b), headers: res.headers }) };
+    middleware(req, res, () => reject(new Error(`not served: ${path}`)));
+  });
+  const decoy = await serve("/");
+  assert.match(decoy.body, brandRe);
+  assert.equal(decoy.headers["Cache-Control"], "no-cache");
+  const real = await serve("/", { "X-Requested-With": "XMLHttpRequest" });
+  assert.doesNotMatch(real.body, /__fnSwapped/);
+  assert.match(real.body, /<script/);
+  assert.match(real.body.slice(real.body.indexOf("<script")).split("</script>")[0], /XMLSerializer/, "the DOM cover runs before the page's own scripts");
+  const titleOf = (html) => html.match(/<title>([^<]*)<\/title>/)?.[1];
+  assert.equal(titleOf(real.body), titleOf(decoy.body), "by default the real page keeps the decoy's title: the tab never changes");
+  assert.match(decoy.body.match(/<title>([^<]*)/)[1], brandRe, "the tab starts on the decoy's own title");
+  assert.match(decoy.body, /<link rel="icon" href="data:/, "and its own icon, never Shadow's favicon.ico");
+  assert.ok(real.body.includes(installed.studyText), "real pages carry the hidden study text, not run through the font cipher");
+  const framed = await serve("/", { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin" });
+  assert.doesNotMatch(framed.body, /__fnSwapped/, "Shadow tabs framing its own pages skip the decoy");
+  assert.match((await serve("/", { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "cross-site" })).body, /__fnSwapped/, "another site framing a page still gets the decoy");
+  assert.doesNotMatch((await serve("/sw.js")).body, /__fnSwapped/, "non-HTML files are never swapped");
+});
+
+test("with a page pass gate, forged swap headers get the decoy (or 403) until the request holds a pass", needsOps, async () => {
+  Object.assign(process.env, { SHADOW_UI_SEED: "decoy", SHADOW_OBFUSCATE: "on" });
+  let middleware;
+  let holds = false;
+  const pass = { check: () => holds };
+  installObfuscation({ get() {}, use: (fn) => (middleware = fn) }, { publicPath: fileURLToPath(new URL("../public", import.meta.url)), pass });
+  for (const name of ["SHADOW_UI_SEED", "SHADOW_OBFUSCATE"]) delete process.env[name];
+  const serve = (path, headers = {}) => new Promise((resolve, reject) => {
+    const req = { method: "GET", path, hostname: "localhost", get: (h) => headers[h], acceptsEncodings: () => false };
+    const res = { statusCode: 200, headers: {}, status(c) { this.statusCode = c; return this; }, set(k, v) { this.headers[k] = v; return this; }, vary() { return this; }, type() { return this; },
+      send: (b) => resolve({ body: String(b), status: res.statusCode, headers: res.headers }) };
+    middleware(req, res, () => reject(new Error(`not served: ${path}`)));
+  });
+  const decoy = await serve("/");
+  assert.match(decoy.body, /passReady\(\)/, "the loader mints a pass before asking for the real page");
+  assert.doesNotMatch(decoy.body, /__PASS__/, "pass-client.js is inlined at the marker");
+  assert.ok(decoy.body.indexOf("passReady") < decoy.body.indexOf("</script>"), "inside the first script, which dom-cover.js strips");
+  const forged = await serve("/", { "X-Requested-With": "XMLHttpRequest" });
+  assert.equal(forged.status, 403);
+  assert.match(forged.body, brandRe);
+  const framed = await serve("/", { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin" });
+  assert.equal(framed.status, 200);
+  assert.match(framed.body, brandRe, "a forged frame request gets the decoy");
+  holds = true;
+  const real = await serve("/", { "X-Requested-With": "XMLHttpRequest" });
+  assert.equal(real.status, 200);
+  assert.doesNotMatch(real.body, /__fnSwapped/);
+  assert.equal(real.headers["Cache-Control"], "private, no-cache", "shared caches must not keep a gated page");
+});
+
+test("a missing path gets the decoy site's 404 until the visitor holds a page pass, then Shadow's", needsOps, async () => {
+  Object.assign(process.env, { SHADOW_UI_SEED: "decoy", SHADOW_OBFUSCATE: "on", SHADOW_DOMAINS: "mirror.example" });
+  let holds = false;
+  const pass = { check: () => holds };
+  const obfuscation = installObfuscation({ get() {}, use() {} }, { publicPath: fileURLToPath(new URL("../public", import.meta.url)), pass });
+  for (const name of ["SHADOW_UI_SEED", "SHADOW_OBFUSCATE", "SHADOW_DOMAINS"]) delete process.env[name];
+  const missing = (hostname, headers = {}) => new Promise((resolve) => {
+    const req = { method: "GET", path: "/no/such/page", hostname, get: (h) => headers[h] };
+    const res = { statusCode: 200, headers: {}, varied: [], contentType: "", status(c) { this.statusCode = c; return this; }, set(k, v) { this.headers[k] = v; return this; },
+      vary(h) { this.varied.push(h); return this; }, type(t) { this.contentType = t; return this; },
+      send: (b) => resolve({ body: String(b), status: res.statusCode, headers: res.headers, varied: res.varied, type: res.contentType }),
+      sendFile: (f) => resolve({ file: f, status: res.statusCode }) };
+    obfuscation.notFound(req, res);
+  });
+  const shadow404 = obfuscation.page("/404.html", "localhost");
+  assert.ok(shadow404, "Shadow's own 404 is built");
+  for (const host of ["localhost", "mirror.example", "cdn-mirror.example"]) {
+    for (const headers of [{}, { "X-Requested-With": "XMLHttpRequest" }, { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin" }]) {
+      const got = await missing(host, headers);
+      assert.equal(got.status, 404);
+      assert.equal(got.type, "html");
+      assert.equal(got.body, installed.notFound.toString(), `no pass on ${host} with ${JSON.stringify(headers)}: the decoy's 404`);
+      assert.notEqual(got.body, shadow404);
+      assert.equal(got.headers["Cache-Control"], "private, no-store", "a shared cache must not keep either 404");
+      for (const h of ["Cookie", "X-Shadow-Pass"]) assert.ok(got.varied.includes(h), `varies by ${h}`);
+    }
+  }
+  holds = true;
+  const real = await missing("localhost");
+  assert.equal(real.status, 404);
+  assert.equal(real.body, shadow404, "with a valid pass, Shadow's own 404");
+  assert.equal(real.headers["Cache-Control"], "private, no-store");
+  assert.equal((await missing("mirror.example")).body, obfuscation.page("/404.html", "mirror.example"), "each domain's own Shadow 404");
+});
+
+test("without a page pass gate, a missing path gets Shadow's 404 only when asked as Shadow's own pages are", needsOps, async () => {
+  Object.assign(process.env, { SHADOW_UI_SEED: "decoy", SHADOW_OBFUSCATE: "on" });
+  const obfuscation = installObfuscation({ get() {}, use() {} }, { publicPath: fileURLToPath(new URL("../public", import.meta.url)) });
+  for (const name of ["SHADOW_UI_SEED", "SHADOW_OBFUSCATE"]) delete process.env[name];
+  const missing = (headers = {}) => new Promise((resolve) => {
+    const req = { method: "GET", path: "/nope", hostname: "localhost", get: (h) => headers[h] };
+    const res = { statusCode: 200, headers: {}, status(c) { this.statusCode = c; return this; }, set(k, v) { this.headers[k] = v; return this; }, vary() { return this; }, type() { return this; },
+      send: (b) => resolve({ body: String(b), status: res.statusCode }) };
+    obfuscation.notFound(req, res);
+  });
+  const shadow404 = obfuscation.page("/404.html", "localhost");
+  assert.equal((await missing()).body, installed.notFound.toString(), "a direct visit gets the decoy's 404");
+  assert.equal((await missing({ "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "cross-site" })).body, installed.notFound.toString(), "so does another site framing it");
+  assert.equal((await missing({ "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin" })).body, shadow404, "Shadow's own tabs get Shadow's");
 });

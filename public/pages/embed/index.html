@@ -166,6 +166,18 @@ try { path = new URL(document.getElementById("game").src).pathname; } catch {}
 if (path.startsWith(BASE)) {
   const game = decodeURIComponent(path.slice(BASE.length));
   const label = () => (window.gameLabel || "").slice(0, 120);
+    // Everyone: "players per game" on the admin dashboard (src/server/metrics.mjs). A random id for this
+  // game frame and the game, once a minute while it's on screen.
+  const frameId = (crypto.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36)).replace(/[^\w-]/g, "");
+  const onScreen = () => {
+    let shown = document.visibilityState === "visible";
+    try { const f = window.frameElement; if (f) shown &&= f.checkVisibility ? f.checkVisibility({ visibilityProperty: true }) : f.getClientRects().length > 0; } catch {}
+    return shown;
+  };
+  const playing = () => onScreen() && fetch("/v1/api/presence/game", { method: "POST", keepalive: true, credentials: "omit",
+    headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ id: frameId, game, label: label() }) }).catch(() => {});
+  setTimeout(playing, 5000);
+  setInterval(playing, 60_000);
   const account = await getAccount();
   if (account.signedIn) {
     setTimeout(() => reportPlay(game, label(), 0), 4000);

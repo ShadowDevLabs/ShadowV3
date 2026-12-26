@@ -1,5 +1,6 @@
 import { SettingsManager } from "../assets/js/settings_manager.js";
-import { gameEmbedUrl, gameSlug, pathKey } from "../assets/js/game-urls.js";
+import { cipherText } from "../assets/js/cipher-text.js";
+import { cloudGames, gameEmbedUrl, gameSlug, pathKey } from "../assets/js/game-urls.js";
 import { accountFavorites, getAccount, mergeAccountFavorites, setAccountFavorite } from "../assets/js/shadow-account.js";
 
 const BASE_PATH = '/books/files/k12learning/';
@@ -60,12 +61,51 @@ function blobSrc(src) {
   return blobs.get(src);
 }
 
-// Hidden, empty elements of random tags between cards, so the grid isn't a run of identical siblings.
-// display:none children take no grid cell, so the layout doesn't change.
-const DECOY_TAGS = ['div', 'span', 'section', 'i', 'b', 'p', 'aside'];
+// No inline styles and no display:grid: the tiles are a flex row sized by this sheet (fitColumns),
+// and filler elements hide under a class name made up per page load, so no fixed selector finds them.
+const rnd = () => String.fromCharCode(97 + (Math.random() * 26 | 0)) + Math.random().toString(36).slice(2, 7);
+const HIDE = rnd(), FLAT = rnd();
+const sheet = new CSSStyleSheet();
+document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+const baseRules =
+  // Out of flow and zero-size: present in the DOM, takes no space, not display:none.
+  `.${HIDE}{position:absolute!important;width:0!important;height:0!important;overflow:hidden!important;clip-path:inset(50%)!important;pointer-events:none!important;opacity:0!important}` +
+  // Wrappers around some tiles: their children lay out as if the wrapper weren't there.
+  `.${FLAT}{display:contents}`;
+
+// Same columns as the old repeat(auto-fill, minmax(175px, 1fr)) grid: as many 175px+ columns as fit.
+function fitColumns() {
+  const grid = document.getElementById('shelf');
+  const cs = getComputedStyle(grid);
+  const w = grid.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const gap = parseFloat(cs.columnGap) || 0;
+  const min = innerWidth <= 600 ? 130 : 175;
+  const cols = Math.max(1, Math.floor((w + gap) / (min + gap)));
+  sheet.replaceSync(baseRules +
+  // -0.01px: subpixel rounding must not push the last tile onto the next line.
+  `.card{width:calc((100% - ${cols - 1} * ${gap}px) / ${cols} - 0.01px)}`);
+}
+fitColumns();
+new ResizeObserver(fitColumns).observe(document.getElementById('shelf'));
+
+// Random elements (some fake cards) between cards, so the grid isn't a run of identical siblings.
+const DECOY_TAGS = ['a', 'a', 'div', 'span', 'section', 'i', 'b', 'p', 'aside'];
+const randWord = () => Math.random().toString(36).slice(2, 4 + (Math.random() * 6 | 0));
 function decoy() {
-  const el = document.createElement(DECOY_TAGS[Math.random() * DECOY_TAGS.length | 0]);
-  el.hidden = true;
+  const tag = DECOY_TAGS[Math.random() * DECOY_TAGS.length | 0];
+  const el = document.createElement(tag);
+  // Some look like cards, so selecting the card class or <a> children doesn't give a clean list.
+  if (tag === 'a') { el.className = 'card'; el.href = '#'; }
+  else if (Math.random() < 0.5) el.className = randWord();
+  if (Math.random() < 0.5) el.textContent = randWord();
+  el.classList.add(HIDE);
+  el.setAttribute('aria-hidden', 'true');
+  // Some get children of their own, so the tree isn't flat either.
+  for (let n = Math.random() * 3 | 0; n > 0; n--) {
+    const c = document.createElement(DECOY_TAGS[Math.random() * DECOY_TAGS.length | 0]);
+    if (Math.random() < 0.5) c.textContent = randWord();
+    el.appendChild(c);
+  }
   return el;
 }
 
@@ -80,7 +120,7 @@ function buildCard(game) {
 
   const ph = document.createElement('div');
   ph.className = 'card-ph';
-  ph.textContent = (game.label || '??').slice(0, 2).toUpperCase();
+  ph.textContent = cipherText((game.label || '??').slice(0, 2).toUpperCase());
   a.appendChild(ph);
 
   if (game.imageUrl) {
@@ -134,14 +174,18 @@ function buildCard(game) {
   const overlay = document.createElement('div');
   overlay.className = 'card-overlay';
   overlay.innerHTML =
-    '<div class="card-play"><svg width="13" height="13" fill="currentColor" viewBox="0 0 24 24"><path d="M5 3l14 9-14 9V3z"/></svg></div>' +
-    `<div class="card-name">${game.label}</div>`;
+    '<div class="card-play"><svg width="13" height="13" fill="currentColor" viewBox="0 0 24 24"><path d="M5 3l14 9-14 9V3z"/></svg></div>';
+  // Names come from data (the cloud catalog too), so text, not markup; ciphered like the page's own text.
+  const name = document.createElement('div');
+  name.className = 'card-name';
+  name.textContent = cipherText(game.label);
+  overlay.appendChild(name);
 
   const cats = (game.categories || []).filter(c => c.toLowerCase() !== 'hot');
   if (cats.length) {
     const ct = document.createElement('div');
     ct.className = 'card-cats';
-    ct.textContent = cats.slice(0, 2).join(' · ');
+    ct.textContent = cipherText(cats.slice(0, 2).join(' · '));
     overlay.appendChild(ct);
   }
 
@@ -157,13 +201,21 @@ let sentinel = null;
 let io = null;
 
 function renderMore() {
-  const grid = document.getElementById('grid');
+  const grid = document.getElementById('shelf');
   if (rendered >= visible.length) return;
   const frag = document.createDocumentFragment();
   const end = Math.min(rendered + BATCH, visible.length);
   for (let i = rendered; i < end; i++) {
-    frag.appendChild(buildCard(visible[i]));
-    for (let n = Math.random() * 3 | 0; n > 0; n--) frag.appendChild(decoy());
+    // Some cards sit inside a random wrapper, one or two deep, so they aren't all direct children.
+    let node = buildCard(visible[i]);
+    for (let d = Math.random() < 0.35 ? 1 + (Math.random() * 2 | 0) : 0; d > 0; d--) {
+      const w = document.createElement(['div', 'span', 'section', 'article', 'li'][Math.random() * 5 | 0]);
+      w.className = FLAT;
+      w.appendChild(node);
+      node = w;
+    }
+    frag.appendChild(node);
+    for (let n = 1 + (Math.random() * 3 | 0); n > 0; n--) frag.appendChild(decoy());
   }
   rendered = end;
   grid.insertBefore(frag, sentinel);
@@ -173,12 +225,12 @@ function renderMore() {
 }
 
 function renderVisible() {
-  const grid = document.getElementById('grid');
+  const grid = document.getElementById('shelf');
   [...grid.children].forEach(c => { if (c !== sentinel && !c.classList.contains('empty')) c.remove(); });
   rendered = 0;
   if (!sentinel) {
     sentinel = document.createElement('div');
-    sentinel.className = 'grid-sentinel';
+    sentinel.className = 'shelf-end';
     io = new IntersectionObserver((entries) => {
       if (entries[0].isIntersecting) renderMore();
     }, { rootMargin: '800px' });
@@ -195,9 +247,9 @@ function renderVisible() {
       emptyMsg.innerHTML = '<strong>NO RESULTS</strong>Try a different search or filter';
       grid.appendChild(emptyMsg);
     }
-    emptyMsg.style.display = '';
+    emptyMsg.hidden = false;
   } else if (emptyMsg) {
-    emptyMsg.style.display = 'none';
+    emptyMsg.hidden = true;
   }
 }
 
@@ -225,7 +277,7 @@ function applyFilters() {
   }
 
   document.getElementById('countDisplay').textContent =
-    `${visible.length} game${visible.length !== 1 ? 's' : ''}`;
+    `${visible.length} item${visible.length !== 1 ? 's' : ''}`;
 
   renderVisible();
 }
@@ -243,13 +295,12 @@ function buildFilters(games) {
     if (cat === 'favorites') {
       btn.innerHTML = `<span class="pill-heart">${HEART_FILLED}</span> Favorites`;
     } else {
-      btn.textContent = cat === 'all' ? 'All' : cat;
+      btn.textContent = cat === 'all' ? 'All' : cipherText(cat);
     }
-    btn.dataset.cat = cat;
     btn.addEventListener('click', () => {
       activeFilter = cat;
       container.querySelectorAll('.pill').forEach(p =>
-        p.classList.toggle('active', p.dataset.cat === cat));
+        p.classList.toggle('active', p === btn));
       applyFilters();
     });
     container.appendChild(btn);
@@ -293,13 +344,18 @@ async function syncAccountFavorites() {
 }
 
 async function init() {
+  const cloud = cloudGames(); // in parallel with the library; [] when the server has none
   await loadFavorites();
   try {
     // Served deflated (index.js: /books/data) so the names don't cross the network as text.
     const data = await fetch('data').then(r => new Response(r.body.pipeThrough(new DecompressionStream('deflate-raw'))).json());
     allGames = data.games.filter(g => g.label !== 'Request Games');
-    document.getElementById('loading').style.display = 'none';
-    document.getElementById('grid').style.display = 'grid';
+    // Cloud games after the library's own; a title the library already has keeps the library's.
+    const have = new Set(allGames.map(g => g.label.toLowerCase()));
+    allGames.push(...(await cloud).filter(g => !have.has(g.label.toLowerCase())));
+    document.getElementById('loading').hidden = true;
+    document.getElementById('shelf').hidden = false;
+    fitColumns();
     buildFilters(allGames);
     visible = allGames;
     applyFilters();
@@ -310,7 +366,7 @@ async function init() {
     syncAccountFavorites().catch(() => {});
   } catch {
     document.getElementById('loading').innerHTML =
-      '<div class="empty"><strong>ERROR</strong>Could not load the game list</div>';
+      '<div class="empty"><strong>ERROR</strong>Could not load the list</div>';
   }
 }
 

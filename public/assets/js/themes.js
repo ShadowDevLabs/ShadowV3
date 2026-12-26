@@ -242,7 +242,32 @@ export const blurPreference = () => readBlur().pref;
 /** "low", "ok" or "" (not tested yet), from the last automatic test. */
 export const blurTestResult = () => readBlur().auto.split(":")[0];
 applyBlur();
-addEventListener("storage", (e) => (e.key === BLUR || e.key === BLUR_AUTO) && applyBlur());
+
+// Settings → Themes → Background animation: the home/new tab waves (waves.js). Same storage as blur,
+// so a page hides them before it draws.
+const BG_EFFECT = "shadow-bg-effect";
+export const bgEffectOn = () => {
+  try {
+    return localStorage.getItem(BG_EFFECT) !== "off";
+  } catch {
+    return true;
+  }
+};
+function applyBgEffect() {
+  if (bgEffectOn()) delete document.documentElement.dataset.bgEffect;
+  else document.documentElement.dataset.bgEffect = "off";
+}
+export function setBgEffect(on) {
+  try {
+    localStorage.setItem(BG_EFFECT, on ? "on" : "off");
+  } catch {}
+  applyBgEffect();
+}
+applyBgEffect();
+addEventListener("storage", (e) => {
+  if (e.key === BLUR || e.key === BLUR_AUTO) applyBlur();
+  if (e.key === BG_EFFECT) applyBgEffect();
+});
 
 /** Median frame interval (ms) over `frames` animation frames while `el` is moved each frame. */
 function frameTime(el, frames) {

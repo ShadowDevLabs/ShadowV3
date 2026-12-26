@@ -26,7 +26,7 @@ Set these before starting Node, and restart after changing them.
 |---|---|---|
 | `SHADOW_OBFUSCATE` | on | `off` turns everything off and serves files as they are on disk |
 | `SHADOW_UI_SEED` | random on each start | Drives the names, asset paths, prefix, codec key and `random` cloak. Set it to keep them the same across restarts. **Mirrors behind one load balancer must share it**, or a page from one server gets CSS from another |
-| `SHADOW_CLOAK` | `random` | A preset name from `CLOAK_PRESETS`, `random` (chosen by the seed, so each `SHADOW_DOMAINS` domain gets its own) or `off`. An unknown name counts as `random` |
+| `SHADOW_CLOAK` | `lesson` | A preset name from `CLOAK_PRESETS` (`lesson` is the decoy page's own title and icon, so the tab never changes at the swap), `random` (chosen by the seed, so each `SHADOW_DOMAINS` domain gets its own) or `off`. An unknown name counts as `random` |
 | `SHADOW_DOMAINS` | none | Comma-separated domains (`a.com,b.org`). Each one gets its own site: its own names, asset paths, cloak, font cipher, prefix and codec, built from `SHADOW_UI_SEED` and the domain on its first request (about 0.2 s, once per worker). Its subdomains share that site, so made-up subdomains can't make the server build more. Any other `Host` gets the default site. It's also the list Caddy may get certificates for (below) |
 | `SHADOW_SITE_CACHE` | 300 | How many domains' sites each process keeps in memory (about 3 MB each, stored gzipped), most recently used first. Others are rebuilt when visited again |
 | `SHADOW_WORKERS` | 1 | Processes `npm start` runs (`start.js`), sharing one port. Each keeps its own site cache |
@@ -36,6 +36,15 @@ Set these before starting Node, and restart after changing them.
 
 Edit `CLOAK_PRESETS` in `src/server/obfuscation.mjs` to the sites you want the
 shell to pass as.
+
+
+## Decoy and page pass (shadow-ops)
+
+The decoy page, the hidden study text, the DOM cover and the page pass gate live in the private
+shadow-ops repo. `npm install` (and `npm run ops`) copies them into the git-ignored `src/server/ops/`
+from `$SHADOW_OPS_DIR`, `../shadow-ops` or `/usr/local/lib/shadow-ops`. Without them Shadow serves its
+shell pages directly, with no decoy, and the `lesson` cloak falls back to `random`. Their settings are
+in shadow-ops' README.
 
 ## Many domains with Caddy on_demand TLS
 
@@ -134,9 +143,14 @@ A short script at the end of `<body>` gives each wrapper the ciphered copy of th
 its parent really draws in: the first font in the parent's stack that is ciphered (for
 `"Inter", "Poppins"` that's Poppins, since Inter isn't loaded). Only text whose stack
 reaches a generic or icon font first (monospace, system-ui, Material Symbols), or that is
-italic, is put back as real text. `<script>`, `<style>`, `<title>`, `<textarea>`,
-`<select>`, `<code>`/`<pre>`, `<svg>`, comments, entities and attributes are left
-alone. Text that scripts set replaces the wrapper and shows normally.
+italic, is put back as real text. `<script>`, `<style>`, `<textarea>`, `<code>`/`<pre>`,
+`<svg>` content, comments and entities are left alone. `placeholder`, `aria-label`,
+`title` and `alt` are ciphered, in the HTML and where scripts set them, and so is
+`<option>` text (an option without a `value` gets its real text as one). Form controls
+inherit the page font so placeholders and options draw right, and a small inline script
+replaces native tooltips (drawn by the OS, which can't draw the cipher) with one in the
+page font. `<title>` is ciphered only on `/pages/*`, which are only shown inside Shadow's
+tabs; a top-level page's title is in the browser's tab strip, so it stays real (or cloaked).
 
 To cipher a new Google font: add it to `FONTS` in `fontcipher.mjs` and drop
 `<Name>-<weight>.ttf` into `src/server/fonts/` (the TTF that
@@ -190,8 +204,17 @@ restart doesn't log anyone out of proxied sites.
   load, people see gibberish as well.
 - Text in a font that isn't ciphered (system, monospace, icon fonts) or in italic is put
   back as real text by that script, so a scraper that runs JS sees it.
-- The font cipher doesn't cover attributes (`title`, `placeholder`, `aria-label`), the
-  `<title>`, or text that scripts add.
+- Tab titles, Shadow's own pages and proxied sites alike, are ciphered when drawn in the
+  tab strip, its tooltip and the back/forward and closed-tab menus. They are ciphered by
+  `cipherText()` (assets/js/cipher-text.js), which gets this domain's table in place of
+  `"__shadow_cipher__"`. So that one script does hold the table. Saved titles (history,
+  sessions, sync) stay real.
+- Not covered: a top-level page's `<title>`, and other text scripts build at runtime from
+  data (the history page and command palette lists, for example).
+- Screen readers read ciphered `aria-label`s as gibberish, like the rest of the text.
+- On Apple platforms (macOS popup, iOS picker wheel) a select's list is drawn in the
+  system font, unless it's `appearance: base-select`. There the inline script opens a
+  list (`role="listbox"`) in the page instead. Option groups show as one flat list.
 - Minifying isn't encryption: the code still runs in the browser, so anyone
   determined can read it.
 

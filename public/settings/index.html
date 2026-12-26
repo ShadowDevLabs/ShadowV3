@@ -73,12 +73,13 @@
         <h2 class="section-title">Tab Cloak</h2>
         <div class="section-content">
           <div class="buttons">
-            <input id="title" class="input-field" placeholder="Title" onkeyup="setTitle(this.value)" />
-            <input id="icon" class="input-field" placeholder="Favicon" onkeyup="setFavicon(this.value.trim())" />
+            <input id="title" class="input-field" placeholder="Title" />
+            <input id="icon" class="input-field" placeholder="Favicon" />
           </div>
           <p class="section-content">Ready Made Cloaks</p>
           <div class="buttons">
             <select name="Readymade Cloaks" id="premadecloaks" class="input-field" title="Cloaks">
+              <option value="random">Default (Random)</option>
               <option value="search">Google Search</option>
               <option value="drive">Google Drive</option>
               <option value="youtube">YouTube</option>
@@ -263,6 +264,21 @@
           </div>
         </div>
       </div>
+      <div class="settings-section">
+        <h2 class="section-title">Fingerprint Shield (experimental)</h2>
+        <div class="section-content">
+          <p class="section-text">Makes you look like every other Shadow user to the sites you visit: one common Windows/Chrome profile for your hardware, screen, fonts, graphics card, audio and canvas, with the page area snapped to standard sizes. Scripts that act like trackers get Shadow's server timezone while the site's own code keeps yours. WebRTC calls won't connect while it's on (they'd reveal your real IP), sites show in English, and some bot checks may ask you to prove you're human more often. Applies to pages you open after changing it.</p>
+          <div class="switch">
+            <input type="checkbox" class="switch" id="fingerprintShieldSwitch" />
+            <label for="fingerprintShieldSwitch" class="slider"></label>
+          </div>
+          <select id="fingerprintShieldTimezone" class="input-field" aria-label="Timezone shown to sites">
+            <option value="smart">Timezone: trackers get Shadow's, sites get yours (recommended)</option>
+            <option value="egress">Timezone: everyone gets Shadow's</option>
+            <option value="real">Timezone: everyone gets yours</option>
+          </select>
+        </div>
+      </div>
     </div>
 
     <!-- Themes -->
@@ -280,6 +296,16 @@
             <option value="on">On</option>
             <option value="off">Off</option>
           </select>
+        </div>
+      </div>
+      <div class="settings-section">
+        <h2 class="section-title">Background Animation</h2>
+        <div class="section-content">
+          <p class="section-text">The moving glow behind the home and new tab pages.</p>
+          <div class="switch">
+            <input type="checkbox" class="switch" id="bgEffectSwitch" />
+            <label for="bgEffectSwitch" class="slider"></label>
+          </div>
         </div>
       </div>
       <div class="settings-section">
@@ -523,16 +549,58 @@
           <div id="syncOn" hidden>
             <p class="section-text">Your sync code — enter it on your other devices:</p>
             <input class="input-field" style="width:60%; font-family: ui-monospace, Menlo, Consolas, monospace;" id="syncCode" readonly />
-            <button class="icon-button" id="syncCopy" style="display:inline-flex; margin-left: 10px;">Copy</button>
+            <button class="icon-button" id="syncCopy" style="margin-left: 10px;">Copy</button>
             <br><br>
             <p class="section-text">This device's name:</p>
             <input class="input-field" style="width:60%;" id="syncDeviceName" maxlength="40" />
             <br><br>
             <button class="icon-button" id="syncNow" style="display:inline-flex;">Sync now</button>
-            <button class="icon-button" id="syncDisconnect" style="display:inline-flex; margin-left: 10px;">Stop syncing here</button>
-            <button class="icon-button" id="syncWipe" style="display:inline-flex; margin-left: 10px;">Delete synced data</button>
+            <button class="icon-button" id="syncDisconnect" style="margin-left: 10px;">Stop syncing here</button>
+            <button class="icon-button" id="syncWipe" style="margin-left: 10px;">Delete synced data</button>
           </div>
           <p class="section-text" id="syncStatus" style="margin-top: 14px;"></p>
+        </div>
+      </div>
+      <h3 class="settings-group-title">Site Data</h3>
+      <p class="section-text">While sync is on, what sites store on this device follows you too, encrypted before it leaves the browser and while it's on the server, like the rest of sync. With a Shadow account, Shadow holds the key; with a sync code, only your devices do. Sign-ins travel with cookies: turn off anything you'd rather keep on this device. These switches only affect this device.</p>
+      <div class="settings-section">
+        <h2 class="section-title">Sync Site Cookies</h2>
+        <div class="section-content">
+          <p class="section-text">Keeps you signed in to sites on your other devices.</p>
+          <div class="switch">
+            <input type="checkbox" class="switch" id="syncSiteCookiesSwitch" />
+            <label for="syncSiteCookiesSwitch" class="slider"></label>
+          </div>
+        </div>
+      </div>
+      <div class="settings-section">
+        <h2 class="section-title">Sync Site Storage</h2>
+        <div class="section-content">
+          <p class="section-text">Sites' saved preferences and data (localStorage).</p>
+          <div class="switch">
+            <input type="checkbox" class="switch" id="syncSiteLocalSwitch" />
+            <label for="syncSiteLocalSwitch" class="slider"></label>
+          </div>
+        </div>
+      </div>
+      <div class="settings-section">
+        <h2 class="section-title">Sync Session Storage</h2>
+        <div class="section-content">
+          <p class="section-text">Data sites keep for the current session (sessionStorage).</p>
+          <div class="switch">
+            <input type="checkbox" class="switch" id="syncSiteSessionSwitch" />
+            <label for="syncSiteSessionSwitch" class="slider"></label>
+          </div>
+        </div>
+      </div>
+      <div class="settings-section">
+        <h2 class="section-title">Sync Site Files</h2>
+        <div class="section-content">
+          <p class="section-text">Files sites save in the browser (OPFS), up to 256 KB each.</p>
+          <div class="switch">
+            <input type="checkbox" class="switch" id="syncSiteFilesSwitch" />
+            <label for="syncSiteFilesSwitch" class="slider"></label>
+          </div>
         </div>
       </div>
       <div class="settings-section" id="syncDevicesSection" hidden>
@@ -544,7 +612,12 @@
     <script type="module">
       import { SettingsManager } from "/assets/js/settings_manager.js"
       import { checkWispUrl } from "/assets/js/wispchecker.js"
-      import { changeTheme as _changeTheme, applyCustomTheme as _applyCustomTheme, fillCustomPickers, blurPreference, setBlurPreference, blurTestResult } from "/assets/js/themes.js"
+      import { changeTheme as _changeTheme, applyCustomTheme as _applyCustomTheme, fillCustomPickers, blurPreference, setBlurPreference, blurTestResult, bgEffectOn, setBgEffect } from "/assets/js/themes.js"
+      {
+        const bgEffect = document.getElementById("bgEffectSwitch");
+        bgEffect.checked = bgEffectOn();
+        bgEffect.addEventListener("change", () => setBgEffect(bgEffect.checked));
+      }
       {
         const blur = document.getElementById("blurDropdown");
         const status = document.getElementById("blurStatus");

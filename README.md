@@ -30,6 +30,7 @@
 - 🔊 **Tab sound indicator and mute**: a speaker appears on tabs that are playing audio; click it (or `Alt+M`) to mute the tab. Works on websites; games from the built-in library are best effort.
 - 🕘 **Recently closed tabs** under menu → History.
 - ⚡ Scramjet now **boots lazily** on the first proxied page, the address bar **prewarms** connections, and the service worker **precaches** the shell.
+- 🎵 **Music** (`shadow://music`): sign in with Spotify or Apple Music and play your own playlists, or use the free sources (YouTube via Invidious, Audius) with no account. Keeps playing across tabs; mini player in the toolbar.
 - 📲 **Installable PWA**: the shell and Shadow's own pages still open with no connection.
 
 ### Keyboard shortcuts
@@ -63,6 +64,19 @@ Settings → Sync creates a sync code on one device; entering it on another link
 ## DOM obfuscation
 
 `npm start` gives every id and class it can safely rename a random name, serves every CSS/JS file minified from a random path, disguises the shell's title, meta tags and favicon as another site (`SHADOW_CLOAK`), and gives each deploy its own proxy URL prefix and codec. `SHADOW_UI_SEED` keeps all of that the same across restarts (mirrors behind one load balancer must share it). `SHADOW_OBFUSCATE=off` turns it all off for debugging. [Configuration and verification](OBFUSCATION.md)
+
+## Post-quantum TLS
+
+Every site loaded through Shadow is fetched over a TLS connection the browser makes itself (epoxy-tls), tunneled through the wisp relay. Shadow ships a rebuilt epoxy (`vendor/epoxy/`) that prefers the hybrid post-quantum key exchange X25519MLKEM768, the same one Chrome, Firefox and Safari use, so traffic recorded today can't be decrypted later by a quantum computer. Sites without it fall back to X25519 in the same round trip. Two pieces stay classical: hosts that drop to the libcurl transport after an HTTP/2 failure (mbedTLS has no ML-KEM), and the outer browser-to-Caddy connection on Caddy older than 2.10 (2.10+ negotiates X25519MLKEM768 by default; check with `caddy version`). Details and build steps are in `vendor/epoxy/SOURCE.txt`.
+
+## Music (`shadow://music`)
+A player that lives in the shell, so it keeps going while you switch tabs (toolbar note button = mini player; menu → Music for the full page). Sources:
+
+- **Free, no account**: YouTube audio through Shadow's own Invidious (when `/in/` is healthy) and the open [Audius](https://audius.co) catalog, proxied through `/v1/api/music/audius/*` so filters that block audius.co don't matter. Nothing to configure.
+- **Spotify**: users sign in and play their playlists and Liked Songs. Set `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` and register exactly one redirect URI in the Spotify app: `<SHADOW_MUSIC_AUTH_ORIGIN>/v1/api/music/spotify/callback` (the auth origin defaults to `SHADOW_ACCOUNT_ORIGIN`). Every mirror sends its sign-in through that origin; the tokens come back to the mirror the user started on (only `SHADOW_DOMAINS` / approved account mirrors are accepted). Spotify's own limits apply: playing in a browser needs Premium, and an app in Development Mode only works for the handful of accounts on its allowlist until Spotify grants Extended Quota. Tracks that can't play (no Premium, Spotify blocked on the network, no DRM) are matched to the same song on the free source automatically.
+- **Apple Music**: set `APPLE_MUSIC_TEAM_ID`, `APPLE_MUSIC_KEY_ID` and the MusicKit key as `APPLE_MUSIC_PRIVATE_KEY` (PEM, `\n` escapes fine) or `APPLE_MUSIC_PRIVATE_KEY_FILE`. No redirect URI: MusicKit runs its own sign-in window, so it works on every mirror. Non-subscribers get previews.
+
+Other knobs: `SHADOW_MUSIC_SECRET` (signs the sign-in state; derived from the Spotify secret otherwise, and must match across servers), `SHADOW_AUDIUS=off`, `AUDIUS_API_BASE`, `AUDIUS_APP_NAME`. Spotify's player and MusicKit load from Spotify's and Apple's own servers (sdk.scdn.co, js-cdn.music.apple.com), so a network that blocks those can still use the free sources.
 
 ## Invidious at /in/
 
@@ -108,6 +122,8 @@ DISCORD_BOT_TOKEN=your_bot_token
 SHADOW_ADMIN_DISCORD_IDS=your_discord_user_id,second_admin_user_id
 WAVEAI_KEYS=wave-key-one, wave-key-two
 CSRF_SECRET=your_persistent_random_secret
+# Optional: key for POST /v1/api/cdn-hosts (CDN mirror allow list)
+SHADOW_CDN_KEY=your_random_api_key
 ```
 
 At startup the account service loads optional registration middleware from a sibling `shadow-ops/signup/index.mjs` checkout or `/usr/local/lib/shadow-ops/signup/index.mjs`. Set `SHADOW_SIGNUP_MODULE` to select another installed copy. Deploy the private checkout on each account server to enable signup checks. Without an installed copy Shadow logs a warning and uses its existing registration limits.
@@ -151,6 +167,18 @@ https://:8443 {
 ```
 Use this in place of listing each fallback hostname on 8443. Keep the central login hostname on 443. Reachability probes use a credential-free CORS GET. Credential submission and account management stay within the selected account origin. Allow only mirrors whose DNS and TLS routing you trust.
 
+### CDN mirrors (Bunny pull zones)
+
+A mirror whose DNS points at a CDN never passes the TLS registry, so accounts would refuse it. Save its hostname in the accounts database instead (hostnames or URLs, up to 500 per request):
+
+```sh
+curl -X POST https://any-mirror.example.org/v1/api/cdn-hosts \
+  -H "Authorization: Bearer $SHADOW_CDN_KEY" -H "Content-Type: application/json" \
+  -d '{"hosts": ["mirror.b-cdn.net", "https://learn.example.org"], "note": "pull zone 1"}'
+```
+
+The reply lists `added`, `existing` and `invalid`. `GET` lists saved hosts and `DELETE` with the same body removes them. Saved hosts are approved for accounts and member permissions on every mirror immediately, and get no `:8443` fallback, since that port reaches the CDN, not this server. Without `SHADOW_CDN_KEY` the endpoint answers 503.
+
 ### 5. Set role permissions
 
 Open **Shadow Settings → Shadow account**, create or sign in to your account, and choose **Link Discord**. Authorize with the Discord identity you put in the admin allowlist. Expand **Admin · Role permissions → Load server roles**. Select a feature, check the groups that can use it, then choose **Save permission**. Hover over a role to see its ID when names repeat.
@@ -161,6 +189,7 @@ Open **Shadow Settings → Shadow account**, create or sign in to your account, 
 | Roblox player | Everyone | Shadow's Roblox launcher, player page, native join and Roblox relay sessions |
 | Shadow AI | Everyone | The AI page and the server endpoint that calls WaveAI |
 | Invidious video | Everyone | Shadow's built-in video service under `/in/` |
+| Desktops | Shadow Premium and imported premium roles | Linking and using your own PCs at `shadow://desktops` |
 
 To make AI premium-only, select **Shadow AI**, clear **Everyone (including guests)**, check your Premium role, and save. To also allow boosters, check **Active server boosters**. Any checked group grants access. Clearing every group disables the feature for everyone, including admins. An admin can always reopen the panel to change the rule. Roblox permissions apply to Shadow's integrated player and relay. General web browsing is a separate feature.
 
@@ -171,6 +200,12 @@ Rules apply to subsequent requests across mirrors immediately. Discord membershi
 Use a private window to check a guest against a restricted feature (for example `curl -i https://mirror-one.example.org/ai.html` should return 403 after restricting AI). Sign in as a member with the selected role, wait for the account page to confirm the mirror sign-in, then reopen the feature. Repeat on a second mirror. The account and permissions are shared, and each mirror gets its own host-only session. To test fallback, block the central login origin in browser DevTools and reopen Accounts. The tab automatically tries the mirror login port. The account entry is hidden when registration in the local domain registry cannot be confirmed. A regular linked user should see their benefits and no admin controls.
 
 Passwords use Argon2id with a random 128-bit salt per account, 64 MiB of memory and three passes. Account management runs on a separate browser origin. Discord user tokens are never persisted.
+
+## Desktops (`shadow://desktops`)
+
+Premium members link their own PCs and use them in a Shadow tab. This is an optional private add-on: its page, server part and PC installer come from the `shadowdesk` repo. Without that repo, Desktops is off and hidden.
+
+Clone `shadowdesk` next to this checkout (or to `/usr/local/lib/shadowdesk`, or set `SHADOWDESK_DIR`). `npm install` then installs it into `src/server/desk/`, and so does `npm run desk`. Pull it and run that again to update. Its `shadow/README.md` covers the server and the settings.
 
 ## Moving the games to a new server
 

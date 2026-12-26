@@ -1,6 +1,6 @@
 {
   "name": "shadow",
-  "version": "3.5.0-slop",
+  "version": "3.5.1-slop",
   "description": "Shadow proxy",
   "type": "module",
   "engines": {
@@ -14,8 +14,12 @@
     "build": "node scripts/build.mjs",
     "update-scramjet": "node scripts/update-scramjet.mjs",
     "test": "node --test",
-    "postinstall": "node scripts/build.mjs",
-    "pretty": "prettier --write \"./**/*.{js,jsx,mjs,cjs,ts,tsx,json,html,css}\""
+    "postinstall": "node scripts/ops-install.mjs && node scripts/desk-install.mjs && node scripts/build.mjs",
+    "pretty": "prettier --write \"./**/*.{js,jsx,mjs,cjs,ts,tsx,json,html,css}\"",
+    "singlefile": "node scripts/ops-run.mjs singlefile/build.mjs",
+    "relay": "node scripts/ops-run.mjs relay/cli.mjs",
+    "ops": "node scripts/ops-install.mjs",
+    "desk": "node scripts/desk-install.mjs"
   },
   "keywords": [
     "proxy"
@@ -23,7 +27,7 @@
   "author": "",
   "license": "GPL-3.0-only",
   "dependencies": {
-    "@mercuryworkshop/epoxy-transport": "^3.0.2",
+    "@mercuryworkshop/epoxy-transport": "file:vendor/epoxy/mercuryworkshop-epoxy-transport-3.0.2-pq.1.tgz",
     "@mercuryworkshop/libcurl-transport": "^2.0.6",
     "@mercuryworkshop/scramjet": "file:vendor/scramjet/mercuryworkshop-scramjet-3.0.0-alpha.1.tgz",
     "@mercuryworkshop/scramjet-controller": "file:vendor/scramjet/mercuryworkshop-scramjet-controller-0.2.0-alpha.1.tgz",
@@ -41,18 +45,22 @@
     "esbuild": "^0.25.0",
     "express": "^5.0.0",
     "express-basic-auth": "^1.2.1",
+    "highlight.js": "^11.12.0",
     "jszip": "^3.10.1",
     "marked": "^18.2.1",
     "stomp-epoxy": "file:vendor/stomp/epoxy-transport-3.0.2-fracital.1.tgz",
     "ws": "^8.16.0"
   },
   "devDependencies": {
-    "prettier": "^3.3.3"
+    "javascript-obfuscator": "^4.2.2",
+    "prettier": "^3.3.3",
+    "sharp": "^0.35.6"
   },
   "overrides": {
     "@x8r/sapphire": {
       "@mercuryworkshop/scramjet-controller": "$@mercuryworkshop/scramjet-controller"
-    }
+    },
+    "@mercuryworkshop/epoxy-tls": "file:vendor/epoxy/mercuryworkshop-epoxy-tls-2.1.20-pq.1.tgz"
   },
   "allowScripts": {
     "bufferutil@4.2.0": true,

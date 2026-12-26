@@ -286,119 +286,6 @@ h1 {
   color: var(--text);
 }
 
-.modal {
-  display: none;
-  position: fixed;
-  z-index: 1000;
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 100%;
-  background: rgba(0, 0, 0, 0.8);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  animation: fadeIn 0.3s ease forwards;
-}
-
-.modal-content {
-  background: var(--primary-dark);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  margin: 10% auto;
-  padding: 32px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-lg);
-  box-shadow: var(--shadow), inset 0 1px 0 var(--line);
-  width: min(400px, 90vw);
-  color: var(--text);
-  position: relative;
-  animation: increaseScaleFade 0.3s cubic-bezier(0.4, 0, 0.2, 1) forwards;
-}
-
-.modal h2 {
-  color: var(--text);
-  margin: 0 0 24px 0;
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.025em;
-}
-
-.close {
-  position: absolute;
-  top: 16px;
-  right: 20px;
-  color: var(--faint);
-  font-size: 24px;
-  font-weight: 300;
-  cursor: pointer;
-  transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
-  padding: 4px;
-  border-radius: var(--r-sm);
-  line-height: 1;
-  width: 32px;
-  height: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.close:hover {
-  color: var(--text);
-  background: var(--surface-hover);
-}
-
-#shortcut-form,
-#edit-shortcut-form {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-#shortcut-form label,
-#edit-shortcut-form label {
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 500;
-  margin-bottom: -8px;
-}
-
-#shortcut-form input,
-#edit-shortcut-form input {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  padding: 11px 14px;
-  font-size: 14px;
-  color: var(--text);
-  transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
-}
-
-#shortcut-form input:focus,
-#edit-shortcut-form input:focus {
-  outline: none;
-  border-color: color-mix(in srgb, var(--accent) 75%, transparent);
-  box-shadow: var(--ring);
-}
-
-#add-shortcut,
-#edit-shortcut {
-  background: var(--accent);
-  color: var(--on-accent);
-  border: none;
-  border-radius: var(--r-sm);
-  padding: 11px 20px;
-  font-size: 14px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: filter 0.15s var(--ease);
-  margin-top: 8px;
-}
-
-#add-shortcut:hover,
-#edit-shortcut:hover {
-  filter: brightness(1.12);
-}
-
 #shortcut-context-menu {
   position: absolute;
   display: none;
@@ -519,11 +406,6 @@ svg {
 }
 
 @media (max-width: 480px) {
-  .modal-content {
-    margin: 20% auto;
-    padding: 24px;
-  }
-
   .shortcuts {
     grid-template-columns: repeat(auto-fit, 76px);
     gap: 4px 6px;

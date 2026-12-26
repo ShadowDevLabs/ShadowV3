@@ -34,6 +34,7 @@
   <link rel="modulepreload" href="/assets/js/site-patches.js" />
   <link rel="modulepreload" href="/assets/js/features.js" />
   <link rel="modulepreload" href="/assets/js/downloads.js" />
+  <link rel="modulepreload" href="/assets/js/music.js" />
   <link rel="modulepreload" href="/assets/js/sitesettings.js" />
   <link rel="modulepreload" href="/assets/js/workspaces.js" />
   <link rel="modulepreload" href="/assets/js/textmask.js" />
@@ -49,6 +50,7 @@
   <script src="/assets/js/settings.js" type="module"></script>
   <script src="/assets/js/debugger.js"></script>
   <script src="/assets/js/versioncheck.js" type="module"></script>
+  <script src="/assets/js/presence.js" defer></script>
   <script>
     window.dewasper = new Dewasper();
   </script>
@@ -56,7 +58,6 @@
   <!-- Analytics after the page has loaded and gone idle, so it never competes with startup. -->
   <script>addEventListener("load", function () { (window.requestIdleCallback || setTimeout)(function () { var s = document.createElement("script"); s.src = "/ana.js"; s.async = true; document.head.appendChild(s); }, { timeout: 5000 }); }, { once: true });</script>
   <script>window.dataLayer = window.dataLayer || []; function gtag() { dataLayer.push(arguments); } gtag('js', new Date()); gtag('config', 'G-NCTSG4T1B6');</script>
-
 </head>
 
 <body>
@@ -126,7 +127,7 @@
         <span class="omni-label">Not secure</span>
       </button>
       <span id="private-badge" title="Private tab: nothing is saved to history or the session">Private</span>
-      <input type="text" id="__shadow-search-bar" placeholder="Search or enter a URL" autocomplete="off" />
+      <input type="search" id="__shadow-search-bar" placeholder="Destination" aria-label="Destination" autocomplete="off" />
       <input id="search-lesson-engine" value="https://www.google.com/search?q=%s" type="hidden" />
       <button type="button" id="bookmark-star" class="omni-button" title="Bookmark this page">
         <svg xmlns="http://www.w3.org/2000/svg" height="18px" viewBox="0 -960 960 960" width="18px" class="icons">
@@ -138,6 +139,13 @@
 
     <!-- Installed extensions' toolbar buttons (assets/js/extension_ui.js) -->
     <div id="ext-icons" style="display: none"></div>
+
+    <!-- Music mini player (assets/js/music.js); appears while something is playing -->
+    <button type="button" id="music-button" class="control-button" title="Music" hidden>
+      <svg xmlns="http://www.w3.org/2000/svg" height="20px" viewBox="0 -960 960 960" width="20px" class="icons">
+        <path d="M400-120q-66 0-113-47t-47-113q0-66 47-113t113-47q23 0 42.5 5.5T480-418v-422h240v160H560v400q0 66-47 113t-113 47Z" />
+      </svg>
+    </button>
 
     <!-- Downloads (assets/js/downloads.js); appears once something has been downloaded -->
     <button type="button" id="downloads-button" class="control-button" title="Downloads" hidden>
@@ -408,6 +416,34 @@ is “mapped the trail before lunch.”</pre>
     // partner's terms): gaining "No ads" offers a reload instead.
     (() => {
       let loaded = false, member = false, offered = false;
+      // RevIQ loads once the check says ads are on (loadReviq); a member who turns ad-free while it runs
+      // gets it switched off through its own API (docs.rev.iq/js/setAdsEnabled), queued so it runs
+      // whenever the script is ready.
+      // Unlike the other networks this applies live, no reload needed. The last answer is kept so a
+      // returning ad-free member is switched off before the check comes back, with no flash of ads.
+      const REVIQ_KEY = "reviq-ads-off";
+      let reviqOff = null;
+      function setReviq(off) {
+        if (off === reviqOff) return;
+        reviqOff = off;
+        try { off ? localStorage.setItem(REVIQ_KEY, "1") : localStorage.removeItem(REVIQ_KEY); } catch {}
+        globalThis.reviq = globalThis.reviq || [];
+        globalThis.reviq.push((r) => r.setAdsEnabled(!off));
+      }
+      try { if (localStorage.getItem(REVIQ_KEY)) setReviq(true); } catch {}
+      // RevIQ's loader: from this domain's seeded path when the server offers one (/v1/api/config
+      // "lib", src/server/ad-loader.mjs), else from RevIQ. Only for people who see ads.
+      let reviqLoaded = false;
+      async function loadReviq() {
+        if (reviqLoaded) return;
+        reviqLoaded = true;
+        let src = "//js.rev.iq/phantom.lol";
+        try { src = (await fetch("/v1/api/config", { cache: "no-store" }).then((r) => r.json())).lib || src; } catch {}
+        const tag = document.createElement("script");
+        tag.src = src;
+        tag.onerror = () => (window.__adTagBlocked = 1);
+        document.head.appendChild(tag);
+      }
       function loadAds() {
       loaded = true;
       const network = document.createElement("script");
@@ -424,11 +460,54 @@ is “mapped the trail before lunch.”</pre>
       script.src = "https://partner.senty.com.au/partner.js";
       document.body.appendChild(script);
       }
+      // Ad blocker check, for people who should see ads: the ad tag failed to load, Google's ad library
+      // never came up, or a bait element got hidden by cosmetic filters. Then, at most once a day, a
+      // message asking them to allow ads or go ad-free. Nothing about the ads themselves changes.
+      const NUDGE_KEY = "adblock-nudge-at";
+      let nudgeChecked = false;
+      function adsBlocked() {
+        if (window.__adTagBlocked) return "tag";
+        if (!(window.googletag && window.googletag.apiReady)) return "gpt";
+        const bait = document.createElement("div");
+        bait.className = "ad-banner adsbox ad-placement pub_300x250 textads";
+        bait.style.cssText = "position:absolute;left:-9999px;top:-9999px;width:1px;height:1px";
+        document.body.appendChild(bait);
+        const hidden = !bait.offsetHeight || getComputedStyle(bait).display === "none" || getComputedStyle(bait).visibility === "hidden";
+        bait.remove();
+        return hidden ? "cosmetic" : null;
+      }
+      function nudgeIfBlocked() {
+        if (nudgeChecked) return;
+        nudgeChecked = true;
+        // Long enough for the tag and Google's library to load on a slow school network.
+        setTimeout(async () => {
+          if (reviqOff) return; // became ad-free meanwhile
+          const why = adsBlocked();
+          if (!why) return;
+          try { window.gtag?.("event", "adblock_detected", { method: why }); } catch {}
+          try {
+            const last = Number(localStorage.getItem(NUDGE_KEY)) || 0;
+            if (Date.now() - last < 86_400_000) return;
+            localStorage.setItem(NUDGE_KEY, String(Date.now()));
+          } catch {}
+          const { toast } = await import("/assets/js/ui.js");
+          toast("Ads keep Shadow free. Allow ads on this site in your ad blocker, or go ad-free with your account.", {
+            title: "Using an ad blocker?",
+            timeout: 30_000,
+            buttons: [
+              { label: "Go ad-free", onclick: () => window.tabs?.createTab("shadow://login") },
+              { label: "Not now", onclick: () => {} },
+            ],
+          });
+        }, 10_000);
+      }
       async function check() {
         try {
           const r = await fetch("/v1/api/account/ads", { cache: "no-store" });
           const { showAds, member: signedIn } = await r.json();
           member = !!signedIn;
+          setReviq(!showAds);
+          if (showAds) { loadReviq(); nudgeIfBlocked(); }
           if (showAds && !loaded) loadAds();
           else if (!showAds && loaded && !offered) {
             offered = true;

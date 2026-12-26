@@ -40,8 +40,9 @@ function abtblank() {
         } else {
             const doc = popup.document;
             const iframe = doc.createElement("iframe");
-            // Screenshot, picture-in-picture and clipboard features need these inside the cloak window.
-            iframe.allow = "display-capture; picture-in-picture; fullscreen; clipboard-read; clipboard-write";
+            // Screenshot, picture-in-picture and clipboard features need these inside the cloak window;
+            // encrypted-media and autoplay are for Music (Spotify and Apple Music play DRM audio).
+            iframe.allow = "display-capture; picture-in-picture; fullscreen; clipboard-read; clipboard-write; encrypted-media; autoplay";
             const style = iframe.style;
             const link = doc.createElement("link");
 

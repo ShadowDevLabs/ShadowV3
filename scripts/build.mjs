@@ -95,6 +95,24 @@ SAPPHIRE_FRAMES.push([
   "  if (tabId !== null || parsed) shieldHistory(win);",
   "  if ((tabId !== null || parsed) && !(info as { ownHistory?: boolean }).ownHistory) shieldHistory(win);",
 ]);
+// History hooks on every page went in as plain functions, whose source a page can read: HUMAN's check
+// on Roblox's sign-in fails the visit on wrapped natives. Scramjet's client hooks look native.
+SAPPHIRE_FRAMES.push(
+  [
+    "const original = history[method];",
+    "const sj = client as unknown as { Proxy?: (path: string, h: object) => void };" +
+      " if (sj?.Proxy) { sj.Proxy(`History.prototype.${method}`, { apply(ctx: { call(): unknown; return(v: unknown): void }) { ctx.return(ctx.call()); queueMicrotask(() => onUrlChange(\"onHistoryStateUpdated\")); } }); continue; }" +
+      " const original = history[method];",
+  ],
+  ["function shieldHistory(win: Window): void {", "function shieldHistory(win: Window, client?: unknown): void {"],
+  ["shieldHistory(win);", "shieldHistory(win, init.client);"],
+  [
+    "Object.defineProperty(history, name, { value: fn, writable: true, configurable: true });",
+    "const sj = client as { Proxy?: (path: string, h: object) => void } | undefined;" +
+      " if (sj?.Proxy) sj.Proxy(`History.prototype.${name}`, { apply(ctx: { args: [number?]; return(v: unknown): void }) { ctx.return(fn(...ctx.args)); } });" +
+      " else Object.defineProperty(history, name, { value: fn, writable: true, configurable: true });",
+  ],
+);
 const SAPPHIRE_PATCHES = { ...SAPPHIRE_FILE_STORE, "frames.ts": SAPPHIRE_FRAMES, "index.ts": SAPPHIRE_INDEX };
 
 /** Patches Sapphire's sources as esbuild loads them; records each file it patched in `applied`. */

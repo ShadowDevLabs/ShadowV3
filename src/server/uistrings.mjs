@@ -16,7 +16,13 @@ const AD_CODE = /senty|aclib|colormagic|pp-ol|adsbygoogle/i;
 const TEXT_PROPS = new Set(["textContent", "innerText"]);
 const HTML_PROPS = new Set(["innerHTML", "outerHTML"]);
 // Elements whose text is not drawn in the page's font (or is code, or form values).
-const RAW = new Set(["script", "style", "textarea", "title", "select", "option", "svg", "math", "code", "pre", "kbd", "samp", "noscript"]);
+const RAW = new Set(["script", "style", "textarea", "title", "svg", "math", "code", "pre", "kbd", "samp", "noscript"]);
+// Attributes people read; their values in markup strings, and when a script sets them, are text too.
+const ATTRS = new Set(["placeholder", "aria-label", "title", "alt"]);
+const ATTR_PROPS = new Set(["placeholder", "ariaLabel", "title", "alt"]);
+const ATTR_OPEN = /\s(?:placeholder|aria-label|title|alt)\s*=\s*["']$/i;
+// document.title is drawn by the browser's own tab strip, which can't draw the cipher.
+const PAGE_TITLE = /^(?:doc|document|ownerDocument|contentDocument)$/;
 // An icon font's ligature names ("close", "home") must stay real.
 const ICON_CLASS = /\bclass\s*=\s*["'][^"']*(?:material|symbol|icon-font|ligature)/i;
 // CSS put into a <style> by script.
@@ -55,31 +61,44 @@ function markRaw(raw, state) {
     out += /[A-Za-z0-9]/.test(run) ? OPEN + run + CLOSE : run;
     run = "";
   };
+  // One character of a tag. Only the values of ATTRS are text (state.attr).
+  const inTag = (c) => {
+    state.tag += c;
+    if (state.quote) { if (c === state.quote) state.quote = null; }
+    else if (c === '"' || c === "'") { state.quote = c; state.attr = !state.raw && ATTR_OPEN.test(state.tag); }
+    else if (c === ">") {
+      const m = state.tag.match(/^<(\/?)([a-zA-Z][\w-]*)/);
+      if (m) {
+        const name = m[2].toLowerCase();
+        // An option without a value submits its text, so that stays real.
+        const raw = RAW.has(name) || (name === "option" && !/\svalue\s*=/i.test(state.tag));
+        if (m[1]) { if (state.raw === name) state.raw = null; }
+        else if (!state.raw && raw && !state.tag.endsWith("/>")) state.raw = name;
+        state.icon = !m[1] && ICON_CLASS.test(state.tag);
+      }
+      state.tag = null;
+    }
+  };
   while (i < raw.length) {
     const c = raw[i];
     if (c === "\\") { // an escape is never split, nor ciphered
       const e = raw.slice(i).match(ESCAPE)[0];
       flush(); out += e; i += e.length;
+      // An escaped quote (in a "…" string of markup) can open or close an attribute.
+      if (state?.tag != null && /^\\["']$/.test(e)) {
+        if (state.attr && e[1] === state.quote) state.attr = false;
+        inTag(e[1]);
+      }
       continue;
     }
     if (!state) { run += c; i++; continue; }
-    if (state.tag !== null) { // inside <…>: nothing here is text
-      state.tag += c;
-      if (state.quote) { if (c === state.quote) state.quote = null; }
-      else if (c === '"' || c === "'") state.quote = c;
-      else if (c === ">") {
-        const m = state.tag.match(/^<(\/?)([a-zA-Z][\w-]*)/);
-        if (m) {
-          const name = m[2].toLowerCase();
-          if (m[1]) { if (state.raw === name) state.raw = null; }
-          else if (!state.raw && RAW.has(name) && !state.tag.endsWith("/>")) state.raw = name;
-          state.icon = !m[1] && ICON_CLASS.test(state.tag);
-        }
-        state.tag = null;
-      }
-      out += c; i++;
+    if (state.attr && c !== state.quote) { // a text attribute's value
+      const e = c === "&" && raw.slice(i).match(/^&#?\w+;/)?.[0];
+      if (e) { flush(); out += e; i += e.length; } else { run += c; i++; }
       continue;
     }
+    if (state.attr) { flush(); state.attr = false; }
+    if (state.tag !== null) { inTag(c); out += c; i++; continue; } // inside <…>
     if (c === "<") { flush(); state.tag = "<"; out += c; i++; continue; }
     if (state.raw || state.icon) { out += c; i++; continue; }
     if (c === "&") { // an entity stays as it is
@@ -92,7 +111,7 @@ function markRaw(raw, state) {
   return out;
 }
 
-const htmlState = () => ({ tag: null, quote: null, raw: null, icon: false });
+const htmlState = () => ({ tag: null, quote: null, raw: null, icon: false, attr: false });
 
 /**
  * `code` with its UI strings marked. Returns the code unchanged if it doesn't parse (it is
@@ -158,6 +177,7 @@ export function markUiStrings(code) {
         if (node.operator === "=" || node.operator === "+=") {
           if (TEXT_PROPS.has(p)) collect(node.right, false);
           else if (HTML_PROPS.has(p)) collect(node.right, true);
+          else if (ATTR_PROPS.has(p) && !(p === "title" && PAGE_TITLE.test(calleeName(node.left.object) ?? ""))) collect(node.right, false);
         }
         break;
       }
@@ -166,6 +186,7 @@ export function markUiStrings(code) {
         const name = calleeName(node.callee), args = node.arguments;
         if (p === "insertAdjacentHTML") collect(args[1], true);
         else if (p === "createTextNode") collect(args[0], false);
+        else if (p === "setAttribute" && args[0]?.type === "Literal" && ATTRS.has(String(args[0].value).toLowerCase())) collect(args[1], false);
         else if (Object.hasOwn(HELPERS, name)) HELPERS[name].forEach((spec, i) => (typeof spec === "number" ? collect(args[spec], false) : fields(args[i], spec)));
         else if (name === "dialog" && node.callee.type === "Identifier") fields(args[0], DIALOG);
         else if (name === "showMenu") fields(args[2], MENU);
@@ -181,9 +202,14 @@ export function markUiStrings(code) {
           else if (readsText(node.right)) collect(node.left, false);
         }
         break;
+      case "ObjectExpression": { // a menu item built ahead of showMenu: { label, onclick } / { label, submenu }
+        const keys = node.properties.map(keyOf);
+        if (keys.includes("label") && (keys.includes("onclick") || keys.includes("submenu"))) fields(node, MENU);
+        break;
+      }
       case "Property": { // Object.assign(el, { textContent: "…" }), el("div", { innerHTML: `…` })
         const key = node.computed ? undefined : node.key.type === "Identifier" ? node.key.name : node.key.value;
-        if (!node.method && TEXT_PROPS.has(key)) collect(node.value, false);
+        if (!node.method && (TEXT_PROPS.has(key) || key === "placeholder" || key === "ariaLabel" || key === "aria-label")) collect(node.value, false);
         else if (!node.method && HTML_PROPS.has(key)) collect(node.value, true);
         break;
       }

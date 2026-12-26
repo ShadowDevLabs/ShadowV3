@@ -37,6 +37,18 @@ export const PATCHES = {
     ["setWasm(Uint8Array.from(atob(self.WASM), (c) => c.charCodeAt(0)));", `setWasm(${fastBase64("self.WASM")});`],
   ],
   "/scramjet/scramjet.js": [
+    // A Document getter borrowed from another window still reads its receiver.
+    // Decode the native URL passed to the getter, including its own query and fragment.
+    [
+      'let H=t=>(0,s.Yl)(t,e.context.prefix.href)?e.url.href:',
+      'let H=t=>(0,s.Yl)(t,e.context.prefix.href)?e.unrewriteUrl(t):',
+    ],
+    // A parent can call its Document.prototype.write on a child document. Use the
+    // target document's rewrite context and keep its incremental writer across calls.
+    [
+      'function W(t){let r=e.box.writeRewriters.get(t);return r||(r=new n.Kq(e.context,e.meta,{loadScripts:!1,inline:!0,source:e.url.href,apisource:"Document.prototype.write"}),e.box.writeRewriters.set(t,r)),r}',
+      'function W(t){let r=e.box.writeRewriters.get(t);if(r)return r;const owner=e.box.documents.get(t)??e;r=new n.Kq(owner.context,owner.meta,{loadScripts:!1,inline:!0,source:owner.url.href,apisource:"Document.prototype.write"});e.box.writeRewriters.set(t,r);return r}',
+    ],
     // Location's URL fields are emulated upstream, but ancestorOrigins is still
     // a TODO. Expose the virtual frame ancestry without the embedder's origin.
     [
@@ -68,6 +80,13 @@ export const PATCHES = {
     // The Storage proxy only passes through names Storage.prototype had when Scramjet started, so
     // methods sites add later (Momentum's getObject) read as missing items (undefined). Prototype wins now.
     ["C={get(e,t){if(S(t))return(0,i.rF)(e,t);", "C={get(e,t){if(S(t)||t in Object.getPrototypeOf(e))return(0,i.rF)(e,t);"],
+    // The browser adds Accept-Language after a service worker, so requests went out without one and
+    // sites picked a language from the server's IP (Google in Chinese). Send Chrome's form of the
+    // browser's languages: "en-US,en;q=0.9".
+    [
+      "toRawHeaders(){let e=",
+      'toRawHeaders(){"accept-language"in this.headers||(this.headers["accept-language"]=(navigator.languages?.length?navigator.languages:["en-US"]).map((l,i)=>i?`${l};q=${Math.max(.1,1-i/10).toFixed(1)}`:l).join(","));let e=',
+    ],
   ],
 };
 

@@ -1,6 +1,8 @@
 // Real-browser regression test. Run with SHADOW_TEST_CHROMIUM=/path/to/chromium npm test.
 // The transport serves only synthetic documents; no Roblox accounts or services are used.
 import test from "node:test";
+import express from "express";
+import { subresourceFallback } from "../src/server/subresource-fallback.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFileSync, mkdtempSync, rmSync } from "node:fs";
@@ -49,6 +51,34 @@ function documents(origin, otherOrigin) {
           proto.item.call(list,0)===(expected[0]??null) && proto.contains.call(list,origin)===expected.includes(origin) &&
           list.item(-1)===null && list.item(4294967296)===(expected[0]??null);
       };
+      const written=document.createElement('iframe');
+      document.body.appendChild(written);
+      const childDoc=written.contentDocument;
+      childDoc.open();
+      childDoc.write('<p id="written-child">child</p>');
+      childDoc.close();
+      const openedUrl=location.href;
+      result.openedChildUrls=written.contentWindow.location.href===openedUrl &&
+        childDoc.URL===openedUrl && childDoc.documentURI===openedUrl && childDoc.baseURI===openedUrl &&
+        !!childDoc.getElementById('written-child');
+      history.replaceState(null,'','/parent-moved?after=open');
+      const borrowedUrl=Object.getOwnPropertyDescriptor(Document.prototype,'URL').get;
+      const borrowedUri=Object.getOwnPropertyDescriptor(Document.prototype,'documentURI').get;
+      result.borrowedChildUrls=borrowedUrl.call(childDoc)===openedUrl && borrowedUri.call(childDoc)===openedUrl;
+      history.replaceState(null,'','/account/page');
+      written.remove();
+      const resourceFrame=document.createElement('iframe');
+      document.body.appendChild(resourceFrame);
+      const resourceDoc=resourceFrame.contentDocument;
+      resourceDoc.open();
+      history.replaceState(null,'','/moved/parent');
+      const loaded=new Promise(resolve=>resourceFrame.addEventListener('load',resolve,{once:true}));
+      Document.prototype.write.call(resourceDoc,'<scr'+'ipt src="frame-resource.js"></scr'+'ipt>');
+      resourceDoc.close();
+      await loaded;
+      result.writtenScriptLoaded=resourceDoc.documentElement.getAttribute('data-frame-resource')==='loaded';
+      history.replaceState(null,'','/account/page');
+      resourceFrame.remove();
       result.topAncestors=checkAncestors(window,[]);
       document.cookie='parentMarker=one; Path=/';
       document.cookie='originalPath=one';
@@ -120,6 +150,7 @@ function documents(origin, otherOrigin) {
   </script>`;
   return {
     "/account/page": { body: parent },
+    "/account/frame-resource.js": { type: "application/javascript", body: "document.documentElement.setAttribute('data-frame-resource','loaded')" },
     "/account/child": { body: child, headers: [["set-cookie", "serverSecret=hidden; HttpOnly; Path=/"]] },
     "/other": { body: other },
     "/outside": { body: `<script>parent.postMessage({cookieTest:'outside',isolated:!document.cookie.includes('originalPath=')&&!document.cookie.includes('blankPath=')&&!document.cookie.includes('srcdocPath=')},'*')</script>` },
@@ -158,7 +189,7 @@ function connectChrome(executablePath, profile) {
   };
 }
 
-test("cookies and ancestor origins match Chromium across frames and sandboxes", { skip: !process.env.SHADOW_TEST_CHROMIUM, timeout: 30000 }, async t => {
+test("written documents, cookies and ancestor origins match Chromium across frames and sandboxes", { skip: !process.env.SHADOW_TEST_CHROMIUM, timeout: 30000 }, async t => {
   const profile = mkdtempSync(join(tmpdir(), "shadow-cookie-test-"));
   const chrome = connectChrome(process.env.SHADOW_TEST_CHROMIUM, profile);
   t.after(async () => {
@@ -168,20 +199,25 @@ test("cookies and ancestor origins match Chromium across frames and sandboxes", 
     }
     rmSync(profile, { recursive: true, force: true });
   });
-  const server = createServer((request, response) => {
+  const app = express();
+  // Chromium sends written blank-frame subresources directly to the HTTP server.
+  // A zero XOR key matches the controller's default percent codec for the fixture URLs.
+  app.use(subresourceFallback({ configFor: () => ({ prefix: "/~/sj/", codecKey: "0000" }), allowPrivate: true }));
+  const server = createServer(app);
+  app.use((request, response) => {
     const path = request.url.split("?")[0];
     const nativeOrigin = `http://127.0.0.1:${server.address().port}`;
     try {
       if (path === "/proxy") {
-        const payloads = documents("https://fixture.test", "https://other.test");
+        const payloads = documents(nativeOrigin, "https://other.test");
         response.setHeader("content-type", "text/html");
         return response.end(`<iframe id="guest"></iframe><script src="/scramjet/scramjet.js"></script><script src="/controller/controller.api.js"></script><script>
           (async()=>{
             await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;
             if(!navigator.serviceWorker.controller)await new Promise(r=>navigator.serviceWorker.addEventListener('controllerchange',r,{once:true}));
             const payloads=${scriptJSON(payloads)};
-            const transport={init:async()=>{},request:async url=>{const r=payloads[url.pathname];return {status:200,statusText:'OK',headers:[['content-type','text/html'],...(r.headers||[])],body:new Blob([r.body]).stream()}},connect:()=>{throw Error('Unexpected WebSocket')}};
-            const controller=new $scramjetController.Controller({serviceworker:navigator.serviceWorker.controller,transport});await controller.wait();controller.createFrame(document.getElementById('guest')).go('https://fixture.test/account/page');
+            const transport={init:async()=>{},request:async url=>{const r=payloads[url.pathname];if(!r)return {status:404,statusText:'Not Found',headers:[],body:null};return {status:200,statusText:'OK',headers:[['content-type',r.type||'text/html'],...(r.headers||[])],body:new Blob([r.body]).stream()}},connect:()=>{throw Error('Unexpected WebSocket')}};
+            const controller=new $scramjetController.Controller({serviceworker:navigator.serviceWorker.controller,transport});await controller.wait();controller.createFrame(document.getElementById('guest')).go(${scriptJSON(nativeOrigin + "/account/page")});
           })().catch(e=>console.log('COOKIE_ERROR '+e.stack));
         </script>`);
       }
@@ -197,7 +233,7 @@ test("cookies and ancestor origins match Chromium across frames and sandboxes", 
       }
       const resource = documents(nativeOrigin, nativeOrigin.replace("127.0.0.1", "localhost"))[path];
       if (!resource) return response.writeHead(404).end();
-      response.setHeader("content-type", "text/html");
+      response.setHeader("content-type", resource.type ?? "text/html");
       for (const [name, value] of resource.headers ?? []) response.setHeader(name, value);
       response.end(resource.body);
     } catch (error) { response.writeHead(500).end(String(error)); }
@@ -221,7 +257,8 @@ test("cookies and ancestor origins match Chromium across frames and sandboxes", 
       chrome.listeners.add(listener);
     });
     try {
-      await chrome.send("Page.navigate", { url: `http://127.0.0.1:${server.address().port}${path}` }, sessionId);
+      const host = path === "/proxy" ? "localhost" : "127.0.0.1";
+      await chrome.send("Page.navigate", { url: `http://${host}:${server.address().port}${path}` }, sessionId);
       return await result;
     } finally {
       clearTimeout(timer);chrome.listeners.delete(listener);
@@ -229,7 +266,7 @@ test("cookies and ancestor origins match Chromium across frames and sandboxes", 
     }
   }
   const expected = Object.fromEntries(["blankSeesParent", "blankKeepsPath", "parentSeesBlank", "nestedSeesParent", "srcdocKeepsPath", "parentSeesSrcdoc", "childSeesParent", "httpOnlyHidden", "syncParentSeesChild", "messageParentSeesChild", "otherOriginIsolated", "pathIsolated", "syncBurst", "settledBurst", "opaqueWriteBlocked"].map(key => [key, true]));
-  for (const key of ["topAncestors", "blankAncestors", "nestedAncestors", "srcdocAncestors", "crossOriginAncestors", "opaqueNestedAncestors", "borrowedAncestorMethods", "ancestorArgumentCoercion", "ancestorValidation", "ancestorReadonly", "otherStringListWorks"]) expected[key]=true;
+  for (const key of ["openedChildUrls", "borrowedChildUrls", "writtenScriptLoaded", "topAncestors", "blankAncestors", "nestedAncestors", "srcdocAncestors", "crossOriginAncestors", "opaqueNestedAncestors", "borrowedAncestorMethods", "ancestorArgumentCoercion", "ancestorValidation", "ancestorReadonly", "otherStringListWorks"]) expected[key]=true;
   Object.assign(expected, { opaqueRead: "SecurityError", opaqueWrite: "SecurityError" });
   assert.deepEqual(await run("/account/page"), expected, "native Chromium baseline");
   assert.deepEqual(await run("/proxy"), expected, "patched Scramjet runtime");

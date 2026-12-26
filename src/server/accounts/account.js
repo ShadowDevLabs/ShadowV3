@@ -109,12 +109,18 @@ const perkNames = {
   noAds: "Ad-free",
   roblox: "Roblox",
   ai: "Shadow AI",
+  aiBoost: "AI Booster plan",
+  aiPlus: "AI Plus plan",
+  aiPremium: "AI Premium plan",
   video: "Invidious",
-  aiPlus: "AI+ limits",
+  cloudPriority: "Cloud games: no line",
+  desktop: "Desktops",
 };
 let lastPerks = "";
 let userName = "";
 function display(status) {
+  // Opened by Desktops in a normal browser tab for a sign-in: back there once it's done.
+  if (!embedded && params.get("next") === "desktops") return location.replace("/desktops");
   el("resumeSession").hidden = true;
   if (status.name) userName = status.name;
   el("title").textContent = userName ? "Hey, " + userName : "My Account";
@@ -156,8 +162,8 @@ function display(status) {
   if (embedded) connectMirror();
   // The popup opened by the gate: signed in here, so one click (a top-level interaction) and back.
   if (activating) showGate("activated");
-  el("adminToggle").hidden = !status.admin;
-  if (!status.admin) resetAdmin();
+  // The dashboard lives on the mirror (shadow://admin), so it needs the Shadow window around this page.
+  el("openAdmin").hidden = !status.admin || !embedded;
   el("link").hidden = status.linked || !status.discordEnabled;
   el("unlink").hidden = !status.linked;
   el("continue").hidden = embedded || !target;
@@ -167,7 +173,6 @@ function display(status) {
 function signedOut(message = "") {
   el("resumeSession").hidden = true;
   tabState.removeItem("session");
-  resetAdmin();
   connecting = false;
   lastPerks = userName = "";
   register = false;
@@ -204,18 +209,6 @@ async function refresh() {
 setInterval(refresh, 60_000);
 document.addEventListener("visibilitychange", refresh);
 
-/* ---- Admin: pick a role, then switch the perks it unlocks ----
-   The server stores rules per feature (feature -> groups); this edits the same data from the role's
-   side. Each switch saves at once, one request at a time, guarded by that feature's revision. */
-const builtins = [
-  { id: "public", name: "Everyone", color: null },
-  { id: "boost", name: "Server boosters", color: "#f47fff" },
-];
-let model = null; // { guild, roles, features, rules }
-let current = null; // selected group id
-let shown = []; // groups in the open list
-let active = -1; // keyboard highlight
-let queue = Promise.resolve(); // serialises saves
 const make = (tag, cls, text) => {
   const node = document.createElement(tag);
   if (cls) node.className = cls;
@@ -257,234 +250,8 @@ function showGames(status) {
     .filter(Boolean)
     .join(" · ");
 }
-const svg = (d, cls) => {
-  const ns = "http://www.w3.org/2000/svg";
-  const s = document.createElementNS(ns, "svg");
-  s.setAttribute("viewBox", "0 0 16 16");
-  s.setAttribute("aria-hidden", "true");
-  if (cls) s.setAttribute("class", cls);
-  const path = document.createElementNS(ns, "path");
-  path.setAttribute("d", d);
-  s.append(path);
-  return s;
-};
-const allGroups = () => [...builtins, ...model.roles];
-const group = (id) => allGroups().find((g) => g.id === id);
-// Colourless roles (and Everyone) borrow the theme accent so switches stay visible.
-const tint = (g) => g?.color || "var(--accent)";
-const has = (feature, id) => model.rules[feature].groups.includes(id);
-const granted = (id) =>
-  Object.keys(model.features).filter((f) => has(f, id)).length;
-function adminMessage(text, error = false) {
-  el("adminStatus").textContent = text;
-  el("adminStatus").classList.toggle("error", error);
-}
-function dot(g) {
-  const d = make("span", "role-dot");
-  if (g.color || g.id === "public") d.style.setProperty("--c", tint(g));
-  return d;
-}
-function count(g) {
-  const n = granted(g.id);
-  const c = make("span", "role-count" + (n ? " on" : ""), String(n));
-  c.style.setProperty("--c", tint(g));
-  c.title = n + " of " + Object.keys(model.features).length + " perks";
-  return c;
-}
-function renderPick() {
-  const g = group(current);
-  el("editor").style.setProperty("--role", tint(g));
-  el("rolePick").replaceChildren(
-    dot(g),
-    make("span", "role-name", g.name),
-    count(g),
-    svg("M4 6l4 4 4-4", "chev"),
-  );
-}
-function renderList() {
-  const q = el("roleSearch").value.trim().toLowerCase();
-  shown = allGroups().filter((g) => g.name.toLowerCase().includes(q));
-  active = Math.max(
-    0,
-    shown.findIndex((g) => g.id === current),
-  );
-  const items = shown.map((g, i) => {
-    const li = make("li");
-    li.id = "role-" + g.id;
-    li.setAttribute("role", "option");
-    li.setAttribute("aria-selected", String(g.id === current));
-    if (g.color) li.style.setProperty("--c", g.color);
-    if (i && builtins.includes(shown[i - 1]) && !builtins.includes(g))
-      li.dataset.sep = "";
-    li.append(dot(g), make("span", "role-name", g.name), count(g));
-    if (!builtins.includes(g)) li.title = g.id;
-    li.onpointerdown = (e) => e.preventDefault(); // keep focus in the search box
-    li.onclick = () => choose(g.id);
-    return li;
-  });
-  if (!items.length) items.push(make("li", "empty", "No roles match"));
-  el("roleList").replaceChildren(...items);
-  highlight();
-}
-function highlight() {
-  [...el("roleList").children].forEach((li, i) =>
-    li.classList.toggle("active", i === active),
-  );
-  const li = el("roleList").children[active];
-  if (li && shown[active]) {
-    el("roleSearch").setAttribute("aria-activedescendant", li.id);
-    li.scrollIntoView({ block: "nearest" });
-  }
-}
-function openPop() {
-  el("rolePop").hidden = false;
-  el("rolePick").setAttribute("aria-expanded", "true");
-  el("roleSearch").value = "";
-  renderList();
-  el("roleSearch").focus();
-}
-function closePop(refocus) {
-  if (el("rolePop").hidden) return;
-  el("rolePop").hidden = true;
-  el("rolePick").setAttribute("aria-expanded", "false");
-  if (refocus) el("rolePick").focus();
-}
-function choose(id) {
-  current = id;
-  closePop(true);
-  renderPick();
-  renderFeatures();
-}
-function renderFeatures() {
-  const rows = Object.entries(model.features).map(([feature, name]) => {
-    const row = make("label", "perk");
-    const box = make("input");
-    box.type = "checkbox";
-    box.checked = has(feature, current);
-    row.append(box, make("span", "switch"), make("span", "perk-name", name));
-    // Already everyone's: say so, so a role toggle that changes nothing isn't confusing.
-    if (current !== "public" && has(feature, "public"))
-      row.append(make("span", "perk-tag", "Everyone"));
-    box.onchange = () => save(feature, box.checked, row, box);
-    return row;
-  });
-  el("features").replaceChildren(...rows);
-}
-function save(feature, on, row, box) {
-  const id = current;
-  row.classList.add("saving");
-  queue = queue.then(async () => {
-    try {
-      const groups = new Set(model.rules[feature].groups);
-      on ? groups.add(id) : groups.delete(id);
-      model.rules = await post("/admin/save", {
-        feature,
-        groups: [...groups],
-        revision: model.rules[feature].revision,
-      });
-      adminMessage("");
-      row.classList.remove("saved");
-      void row.offsetWidth; // restart the flash
-      row.classList.add("saved");
-    } catch (err) {
-      box.checked = !on;
-      if (err.status === 409) {
-        await loadRoles().catch(() => {});
-        adminMessage("Another admin changed this. Reloaded, try again.", true);
-      } else adminMessage(err.message, true);
-    } finally {
-      row.classList.remove("saving");
-      if (model) {
-        renderPick();
-        if (id === "public") renderFeatures(); // the "Everyone" tags change
-      }
-    }
-  });
-  // Once the burst of toggles settles, refresh this account's own perks.
-  const mine = queue;
-  queue.then(() => mine === queue && refresh());
-}
-async function loadRoles() {
-  el("reloadRoles").classList.add("spin");
-  el("reloadRoles").disabled = true;
-  try {
-    model = await post("/admin/roles");
-    el("reloadRoles").title = "Reload roles · server " + model.guild;
-    if (!current || !group(current)) current = model.roles[0]?.id || "public";
-    renderPick();
-    renderFeatures();
-    el("editor").hidden = false;
-  } finally {
-    el("reloadRoles").classList.remove("spin");
-    el("reloadRoles").disabled = false;
-  }
-}
-async function runAdmin(action) {
-  adminMessage("");
-  try {
-    await action();
-  } catch (err) {
-    adminMessage(err.message, true);
-  }
-}
-function setAdmin(open) {
-  el("main").classList.toggle("admin-open", open);
-  el("adminToggle").setAttribute("aria-expanded", String(open));
-  el("admin").inert = !open;
-  if (!open) closePop();
-  if (open && !model) runAdmin(loadRoles);
-}
-function resetAdmin() {
-  setAdmin(false);
-  model = current = null;
-  el("editor").hidden = true;
-  el("features").replaceChildren();
-  el("rolePick").replaceChildren();
-  adminMessage("");
-}
-el("adminToggle").onclick = () =>
-  setAdmin(!el("main").classList.contains("admin-open"));
-el("closeAdmin").onclick = () => {
-  setAdmin(false);
-  el("adminToggle").focus();
-};
-el("reloadRoles").onclick = () => runAdmin(loadRoles);
-el("rolePick").onclick = () =>
-  el("rolePop").hidden ? openPop() : closePop(true);
-el("rolePick").onkeydown = (e) => {
-  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-    e.preventDefault();
-    openPop();
-  }
-};
-el("roleSearch").oninput = renderList;
-el("roleSearch").onkeydown = (e) => {
-  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-    e.preventDefault();
-    if (!shown.length) return;
-    active =
-      (active + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length;
-    highlight();
-  } else if (e.key === "Enter") {
-    e.preventDefault();
-    if (shown[active]) choose(shown[active].id);
-  } else if (e.key === "Escape") {
-    e.preventDefault();
-    closePop(true);
-  } else if (e.key === "Tab") closePop();
-};
-document.addEventListener("pointerdown", (e) => {
-  if (!el("picker").contains(e.target)) closePop();
-});
-document.addEventListener("keydown", (e) => {
-  if (
-    e.key === "Escape" &&
-    el("rolePop").hidden &&
-    el("main").classList.contains("admin-open")
-  )
-    el("closeAdmin").click();
-});
-
+// Click: a Shadow tab. Shift-click: the dashboard takes the whole window.
+el("openAdmin").onclick = (e) => send("open-admin", { fullscreen: e.shiftKey });
 /* ---- sign in / out, Discord ---- */
 el("mode").onclick = () => {
   register = !register;

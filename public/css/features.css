@@ -142,6 +142,134 @@ body > .desc {
   display: inline-block;
 }
 
+#music-button {
+  position: relative;
+  margin-left: 0;
+  margin-right: 6px;
+  flex: 0 0 auto;
+}
+
+#music-button[hidden] {
+  display: none;
+}
+
+/* A small dot while music is playing. */
+#music-button.playing::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: music-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes music-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.music-mini {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.music-mini-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+}
+
+.music-mini-art {
+  width: 56px;
+  height: 56px;
+  flex: 0 0 56px;
+  border-radius: 8px;
+  object-fit: cover;
+  background: var(--secondary);
+}
+
+.music-mini-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.music-mini-title {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.music-mini-artist {
+  color: var(--text-muted);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.music-mini-error {
+  color: var(--hover-danger);
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.music-mini-times {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.music-mini-seek {
+  flex: 1;
+  accent-color: var(--accent);
+}
+
+.music-mini-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.shadow-popover .music-mini-controls button {
+  padding: 4px 8px;
+  border: none;
+  display: grid;
+  place-items: center;
+}
+
+.shadow-popover .music-mini-controls .music-mini-play {
+  background: var(--accent);
+  border-radius: 50%;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+}
+
+.music-mini-play svg {
+  fill: var(--on-accent, #fff);
+}
+
+.music-mini-volume {
+  flex: 1;
+  margin-left: 8px;
+  accent-color: var(--accent);
+}
+
+.music-mini-foot {
+  display: flex;
+  justify-content: space-between;
+}
+
 #downloads-button {
   position: relative;
   margin-left: 0;
@@ -483,8 +611,7 @@ body.immersive #bookmarks-container {
   height: 44px;
   margin-bottom: 2px;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 7%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   animation: shadow-icon-in 420ms var(--ease-spring) 60ms both;
 }
 
@@ -493,8 +620,7 @@ body.immersive #bookmarks-container {
 }
 
 .shadow-dialog.danger .shadow-dialog-icon {
-  background: color-mix(in srgb, var(--hover-danger) 16%, transparent);
-  box-shadow: 0 0 0 6px color-mix(in srgb, var(--hover-danger) 7%, transparent);
+  background: color-mix(in srgb, var(--hover-danger) 12%, transparent);
 }
 
 .shadow-dialog.danger .shadow-dialog-icon svg {
@@ -599,7 +725,6 @@ body.immersive #bookmarks-container {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
-  box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
 .shadow-dialog-buttons button.primary:hover {
@@ -611,7 +736,6 @@ body.immersive #bookmarks-container {
   background: color-mix(in srgb, var(--hover-danger) 78%, #3a0008);
   border-color: color-mix(in srgb, var(--hover-danger) 78%, #3a0008);
   color: #fff;
-  box-shadow: 0 6px 18px color-mix(in srgb, var(--hover-danger) 35%, transparent);
 }
 
 .shadow-dialog-buttons button.danger:hover {
@@ -1120,4 +1244,15 @@ body.offline #header::after {
   font-size: 12.5px;
   line-height: 1.7;
   overflow-wrap: anywhere;
+}
+
+/* ---- letterboxing (fingerprint shield, tabs.js applyLetterbox) ------------------ */
+/* The page area snaps to 200x100 px steps so the window size a site measures is a shared bucket. */
+#iframes-container.letterbox:not(.split) > iframe {
+  flex: 0 0 auto;
+  width: var(--lb-w, 100%);
+  height: var(--lb-h, 100%);
+  max-width: 100%;
+  margin: auto;
+  align-self: center;
 }

@@ -1,5 +1,6 @@
 // Caddy's local on-demand TLS decision is authoritative. Never follow a registry redirect.
-export function accountDomains(env, primary, lookup = fetch) {
+// isCdnHost: hostnames saved through /v1/api/cdn-hosts (CDN mirrors the TLS registry can't approve).
+export function accountDomains(env, primary, lookup = fetch, isCdnHost = () => false) {
   const mirrors = new Set(
     (env.SHADOW_ACCOUNT_MIRRORS || "")
       .split(",")
@@ -41,6 +42,7 @@ export function accountDomains(env, primary, lookup = fetch) {
   async function approved(site) {
     const hostname = hostOf(site);
     if (!hostname) return false;
+    if (isCdnHost(hostname)) return true;
     const url = new URL("http://localhost:5555/check");
     url.searchParams.set("domain", hostname);
     try {
@@ -63,5 +65,10 @@ export function accountDomains(env, primary, lookup = fetch) {
       if (u.port === port) return "https://" + u.hostname;
     } catch {}
   }
-  return { approved, fallback, mirrorForLogin };
+  /** A CDN mirror: its port 8443 reaches the CDN, not this server, so it has no fallback login. */
+  const isCdn = (site) => {
+    const hostname = hostOf(site);
+    return !!hostname && !!isCdnHost(hostname);
+  };
+  return { approved, fallback, mirrorForLogin, isCdn };
 }

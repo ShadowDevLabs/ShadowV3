@@ -334,7 +334,6 @@ body.vertical-tabs .tab.grouped {
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
   padding: 6px;
   background: color-mix(in srgb, var(--primary) 94%, transparent);
   backdrop-filter: blur(18px) saturate(1.4);
@@ -707,21 +706,9 @@ body.immersive #iframes-container > iframe { border: 0 !important; border-radius
 @keyframes cmd-nudge-down { 50% { transform: translateY(2px); } }
 @keyframes cmd-nudge-up { 50% { transform: translateY(-2px); } }
 @media (prefers-reduced-motion: reduce) { .cmd-edge svg { animation: none !important; } }
-/* A slim inset thumb that clears the box's rounded corners; accent while hovered or dragged. */
-#cmd-list::-webkit-scrollbar { width: 12px; }
-#cmd-list::-webkit-scrollbar-track { background: transparent; margin: 8px 0; }
-#cmd-list::-webkit-scrollbar-thumb {
-  background: var(--line-strong);
-  border: 4px solid transparent;
-  border-radius: 999px;
-  background-clip: padding-box;
-  min-height: 32px;
-}
-#cmd-list::-webkit-scrollbar-thumb:hover,
-#cmd-list::-webkit-scrollbar-thumb:active { background-color: color-mix(in srgb, var(--accent) 70%, transparent); }
-@supports not selector(::-webkit-scrollbar) {
-  #cmd-list { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
-}
+/* Scrollbars come from themes.css; these tracks clear the boxes' rounded corners. */
+#cmd-list::-webkit-scrollbar-track,
+.shadow-menu::-webkit-scrollbar-track { margin: 8px 0; }
 .cmd-item {
   display: flex;
   align-items: center;

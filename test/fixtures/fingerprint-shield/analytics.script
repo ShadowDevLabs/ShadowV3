@@ -1,0 +1,8 @@
+// A plain analytics tag: reads a couple of values once and ships them raw. Too little to be
+// flagged, so the egress scrubber is what keeps the real ones from leaving.
+(function () {
+  var tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  var sr = window.screen.width + "x" + window.screen.height;
+  window.__analytics = { tz: tz };
+  navigator.sendBeacon ? fetch("/collect?src=analytics&tz=" + encodeURIComponent(tz) + "&sr=" + sr + "&real=" + encodeURIComponent(window.__realHint || ""), { method: "POST", body: JSON.stringify({ tz: tz, date: String(new Date(0)) }) }) : 0;
+})();

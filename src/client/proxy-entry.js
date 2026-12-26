@@ -3,6 +3,7 @@
 // Needs scramjet.js and controller.api.js loaded first as classic scripts; the imports below are stubs for their globals.
 import { Controller, ManagedPlugin } from "@mercuryworkshop/scramjet-controller";
 import { Sapphire, onInitPre, onInitPost } from "@x8r/sapphire";
+import { installElementAliases } from "./element-aliases.js";
 
 /**
  * One per tab frame. Hooks for tabs.js:
@@ -12,6 +13,7 @@ import { Sapphire, onInitPre, onInitPost } from "@x8r/sapphire";
  *   - onResponse(...): every response after rewriting; `headers` is live
  *   - answerRequest(client, url, init): a Response to answer a request with, or null to send it as usual
  *   - bodyPrefix({url, destination}): text to put before a rewritten script's body, or null
+ *   - requestFilter(props): may rewrite props.url / props.init (headers, body) before a request goes out
  */
 export class ShadowPlugin extends ManagedPlugin {
   constructor(handlers = {}) {
@@ -21,6 +23,7 @@ export class ShadowPlugin extends ManagedPlugin {
 
   install(frame) {
     super.install(frame);
+    installElementAliases(this, frame);
 
     this.tap(frame.hooks.init.post, (ctx) => {
       if (!ctx?.window) return;
@@ -67,7 +70,19 @@ export class ShadowPlugin extends ManagedPlugin {
       else headers.push(["user-agent", ua]);
     });
 
-    // Requests a handler answers itself (the private account-consent tab's callback, tabs.js).
+    // Last word on what leaves (fingerprint shield: the profile's headers, real values scrubbed).
+    // After the user-agent tap, before a handler answers a request itself.
+    this.tap(frame.hooks.fetch.request, async (_ctx, props) => {
+      const filter = this.handlers.requestFilter;
+      if (!filter || !props?.init || props.earlyResponse) return;
+      try {
+        await filter(props);
+      } catch (e) {
+        console.warn("[shadow] request filter failed", e);
+      }
+    });
+
+        // Requests a handler answers itself (the private account-consent tab's callback, tabs.js).
     // After the user-agent tap, so a handler's own headers win. ctx.client sends with the page's cookies.
     this.tap(frame.hooks.fetch.request, async (ctx, props) => {
       const handler = this.handlers.answerRequest;

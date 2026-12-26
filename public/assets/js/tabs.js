@@ -3,16 +3,19 @@ import { StompEngine, isStompUrl, applyStompConfig } from "/assets/js/stomp-engi
 import { directFetch } from "/assets/js/direct-cdn.js";
 import { gameDisplayUrl, resolveGameUrl, GAMES_PREFIX } from "/assets/js/game-urls.js";
 import { guardWebRtc, watchResources, noteLeak, leaks, watchHuman, humanLog, scrubBotReports, noteHuman, isBotUrl } from "/assets/js/privacy-guard.js";
+import { Shield, installShield } from "/assets/js/fingerprint-shield.js";
 import { HistoryHelper } from "/assets/js/history_helper.js";
 import { SettingsManager } from "/assets/js/settings_manager.js";
 import { ExtensionUI } from "/assets/js/extension_ui.js";
 import { byId, headOf, qs, titleOf } from "/assets/js/native-dom.js";
+import { cipherText } from "/assets/js/cipher-text.js";
 import { showMenu, hideMenu, menuOpenFor, hidePopover, toast, svgIcon, faviconFor } from "/assets/js/ui.js";
 import { TabGroups } from "/assets/js/tabgroups.js";
 import { watchAudio, setTabMuted, forgetAudio, sameOriginFrames, ICON_SOUND, ICON_MUTED } from "/assets/js/tabaudio.js";
 import { applySitePatches } from "/assets/js/site-patches.js";
 import { openCommandPalette, openFind, closeFind, resetFind } from "/assets/js/features.js";
 import { Downloads, isInlineType, filenameFromDisposition } from "/assets/js/downloads.js";
+import { Music } from "/assets/js/music.js";
 import { SiteSettings, showSitePanel } from "/assets/js/sitesettings.js";
 import { Workspaces } from "/assets/js/workspaces.js";
 import { maskDocument } from "/assets/js/textmask.js";
@@ -97,13 +100,20 @@ const DEFAULT_ICON = "/assets/imgs/icons/logo.png";
 // A site whose icon can't be loaded gets a plain globe, not Shadow's logo.
 const GLOBE_ICON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#9aa0a6" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 2.5 15.4 0 18M12 3c-2.5 2.6-2.5 15.4 0 18"/></svg>')}`;
 const googleFavicon = (host) => `/v1/api/favicon?host=${encodeURIComponent(host)}&sz=32`;
+// Tab-strip names of Shadow's pages (which have no <title>). The games library is titled Books, so a tab list doesn't say "Games".
+const PAGE_TITLES = {
+  home: "Home", new: "New Tab", login: "My Account", desktops: "Desktops", admin: "Admin", games: "Books", books: "Books", ai: "AI", credits: "Credits", downloads: "Downloads", music: "Music",
+  extensions: "Extensions", history: "History", privacy: "Privacy", roblox: "Roblox", settings: "Settings", store: "Store",
+};
 const MAX_CLOSED_TABS = 25;
 // Recently closed tabs survive a reload of the shell (but not the browser tab closing).
 const CLOSED_TABS_KEY = "shadow-closed-tabs";
 // Back/Forward entries kept per tab.
 const MAX_TAB_HISTORY = 50;
 const wsScheme = location.protocol === "https:" ? "wss" : "ws";
-const defaultWisp = `${wsScheme}://${location.host}/g4n8q2x/`;
+// A single-file build has no server of its own: its page sets self.__sfw
+// to the external relay it picked, and self.__sfl to every relay host it knows.
+const defaultWisp = self.__sfw || `${wsScheme}://${location.host}/g4n8q2x/`;
 
 // Proxied URLs look like /~/s/<controller id>/<frame id>/<encoded url>. The ids change on
 // every load, so saved tabs, history and bookmarks store the real URL instead.
@@ -150,7 +160,8 @@ async function loadProxyConfig() {
     stompConfig = stomp ?? null;
     applyStompConfig(stomp);
     // Validated: the key is pasted into function source above.
-    if (/^\/[a-z0-9]+\/$/.test(prefix ?? "")) proxyConfig.prefix = prefix;
+    // A single-file build in a subfolder puts its folder in front: /folder/prefix/.
+    if (/^(?:\/[\w.~@-]+)*\/[a-z0-9]+\/$/.test(prefix ?? "")) proxyConfig.prefix = prefix;
     if (/^[0-7]{4,64}$/.test(codecKey ?? "")) proxyConfig.codec = keyedCodec(codecKey);
   } catch {
     // offline or an older server: the defaults work everywhere
@@ -180,28 +191,37 @@ const ICON = {
   settings: "m370-80-16-128q-13-5-24.5-12T307-235l-119 50L78-375l103-78q-1-7-1-13.5v-27q0-6.5 1-13.5L78-585l110-190 119 50q11-8 23-15t24-12l16-128h220l16 128q13 5 24.5 12t22.5 15l119-50 110 190-103 78q1 7 1 13.5v27q0 6.5-2 13.5l103 78-110 190-118-50q-11 8-23 15t-24 12L590-80H370Zm70-80h79l14-106q31-8 57.5-23.5T639-327l99 41 39-68-86-65q5-14 7-29.5t2-31.5q0-16-2-31.5t-7-29.5l86-65-39-68-99 42q-22-23-48.5-38.5T533-694l-13-106h-79l-14 106q-31 8-57.5 23.5T321-633l-99-41-39 68 86 64q-5 15-7 30t-2 32q0 16 2 31t7 30l-86 65 39 68 99-42q22 23 48.5 38.5T427-266l13 106Zm42-180q58 0 99-41t41-99q0-58-41-99t-99-41q-59 0-99.5 41T342-480q0 58 40.5 99t99.5 41Zm-2-140Z",
   extensions: "M352-120H200q-33 0-56.500-23.500T120-200v-152q48 0 84-30.500t36-77.500q0-47-36-77.500T120-568v-152q0-33 23.500-56.500T200-800h160q0-42 29-71t71-29q42 0 71 29t29 71h160q33 0 56.500 23.500T800-720v160q42 0 71 29t29 71q0 42-29 71t-71 29v160q0 33-23.500 56.500T720-120H568q0-50-31.500-85T460-240q-45 0-76.500 35T352-120Zm-152-80h85q24-66 77-93t98-27q45 0 98 27t77 93h85v-240h80q8 0 14-6t6-14q0-8-6-14t-14-6h-80v-240H480v-80q0-8-6-14t-14-6q-8 0-14 6t-6 14v80H200v88q54 20 87 67t33 105q0 57-33 104t-87 68v88Zm260-260Z",
   games: "M189-160q-60 0-102.5-43T42-307q0-9 1-18t3-18l84-336q14-54 57-87.5t98-33.5h390q55 0 98 33.5t57 87.5l84 336q2 9 3.5 18.5T919-306q0 61-43.5 103.5T771-160q-42 0-78-22t-54-60l-28-58q-5-10-15-15t-21-5H385q-11 0-21 5t-15 15l-28 58q-18 38-54 60t-78 22Zm3-80q19 0 34.5-10t23.5-27l28-57q15-31 44-48.5t63-17.5h190q34 0 63 18t45 48l28 57q8 17 23.5 27t34.5 10q28 0 48-18.5t21-46.5q0 1-2-19l-84-335q-7-27-28-44t-49-17H285q-28 0-49.5 17T208-659l-84 335q-2 6-2 18 0 28 20.5 47t49.5 19Zm348-280q17 0 28.5-11.5T580-560q0-17-11.5-28.5T540-600q-17 0-28.5 11.5T500-560q0 17 11.5 28.5T540-520Zm80-80q17 0 28.5-11.5T660-640q0-17-11.5-28.5T620-680q-17 0-28.5 11.5T580-640q0 17 11.5 28.5T620-600Zm0 160q17 0 28.5-11.5T660-480q0-17-11.5-28.5T620-520q-17 0-28.5 11.5T580-480q0 17 11.5 28.5T620-440Zm80-80q17 0 28.5-11.5T740-560q0-17-11.5-28.5T700-600q-17 0-28.5 11.5T660-560q0 17 11.5 28.5T700-520Zm-360 60q13 0 21.5-8.5T370-490v-40h40q13 0 21.5-8.5T440-560q0-13-8.5-21.5T410-590h-40v-40q0-13-8.5-21.5T340-660q-13 0-21.5 8.5T310-630v40h-40q-13 0-21.5 8.5T240-560q0 13 8.5 21.5T270-530h40v40q0 13 8.5 21.5T340-460Zm140-20Z",
+  music: "M400-120q-66 0-113-47t-47-113q0-66 47-113t113-47q23 0 42.5 5.5T480-418v-422h240v160H560v400q0 66-47 113t-113 47Z",
   ai: "M744-600l-40-88-88-40 88-40 40-88 40 88 88 40-88 40-40 88Zm0 504-40-88-88-40 88-40 40-88 40 88 88 40-88 40-40 88ZM336-216l-80-176-176-80 176-80 80-176 80 176 176 80-176 80-80 176Zm0-194 40-62 62-40-62-40-40-62-40 62-62 40 62 40 40 62Zm0-62Z",
   more: "M240-400q-33 0-56.500-23.500T160-480q0-33 23.500-56.500T240-560q33 0 56.500 23.500T320-480q0 33-23.500 56.500T240-400Zm240 0q-33 0-56.500-23.500T400-480q0-33 23.500-56.500T480-560q33 0 56.500 23.500T560-480q0 33-23.500 56.500T480-400Zm240 0q-33 0-56.500-23.500T640-480q0-33 23.500-56.500T720-560q33 0 56.500 23.500T800-480q0 33-23.500 56.500T720-400Z",
   bookmark: "m354-287 126-76 126 77-33-144 111-96-146-13-58-136-58 135-146 13 111 97-33 143ZM233-120l65-281L80-590l288-25 112-265 112 265 288 25-218 189 65 281-247-149-247 149Z",
   zoom: "M784-120 532-372q-30 24-69 38t-83 14q-109 0-184.5-75.5T120-580q0-109 75.5-184.5T380-840q109 0 184.5 75.5T640-580q0 44-14 83t-38 69l252 252-56 56ZM380-400q75 0 127.5-52.5T560-580q0-75-52.5-127.5T380-760q-75 0-127.5 52.5T200-580q0 75 52.5 127.5T380-400Zm-40-60v-80h-80v-80h80v-80h80v80h80v80h-80v80h-80Z",
+  desktops: "M320-120v-80h80v-80H160q-33 0-56.500-23.500T80-360v-400q0-33 23.500-56.500T160-840h640q33 0 56.500 23.500T880-760v400q0 33-23.500 56.500T800-280H560v80h80v80H320ZM160-360h640v-400H160v400Z",
   fullscreen: "M120-120v-200h80v120h120v80H120Zm520 0v-80h120v-120h80v200H640ZM120-640v-200h200v80H200v120h-80Zm640 0v-120H640v-80h200v200h-80Z",
 };
 
 // Whether this mirror offers Shadow accounts (decides if the menu shows My Account).
 let accountsEnabled = false;
+// ...and members' own PCs (shadow://desktops).
+let desktopsEnabled = false;
 fetch("/v1/api/account/enabled", { cache: "no-store" })
   .then((r) => (r.ok ? r.json() : {}))
-  .then((c) => (accountsEnabled = !!c.enabled))
+  .then((c) => {
+    accountsEnabled = !!c.enabled;
+    desktopsEnabled = accountsEnabled && !!c.desktops;
+  })
   .catch(() => {});
 
 const isInternal = (url) => url.startsWith("shadow://");
 // Address-bar autocomplete for shadow:// (most useful first; the bar shows five).
 const SHADOW_PAGES = [
-  { name: "games", aliases: ["books", "arcade"] },
+  { name: "books", aliases: ["games", "arcade"] },
   { name: "ai", aliases: ["chat"] },
+  { name: "music", aliases: ["spotify", "songs", "applemusic", "audius"] },
   { name: "settings" },
   { name: "invidious", aliases: ["in", "youtube", "yt", "video"] },
   { name: "login", aliases: ["account", "accounts"] },
+  { name: "desktops", aliases: ["desktop", "pc", "remote"] },
   { name: "store", aliases: ["extensions", "webstore"] },
   { name: "history" },
   { name: "downloads" },
@@ -211,7 +231,7 @@ const SHADOW_PAGES = [
   { name: "privacy" },
 ];
 // shadow:// names that are real pages (public/pages) or handled in load().
-const SHADOW_PAGE_FILES = new Set([...SHADOW_PAGES.map((p) => p.name), "games", "extensions", "in", "youtube", "account", "accounts"]);
+const SHADOW_PAGE_FILES = new Set([...SHADOW_PAGES.map((p) => p.name), "games", "extensions", "in", "youtube", "account", "accounts", "admin"]);
 // Roblox is roblox.com itself, through STomp (stomp-engine.js); shadow://roblox (the old launcher) goes there.
 const ROBLOX_HOME = "https://www.roblox.com/home";
 // Shadow's own Invidious (/in/) when it can play videos right now, else a public instance.
@@ -229,11 +249,33 @@ async function invidiousBase() {
   }
   return (await invidiousHealth.ok) ? "/in" : PUBLIC_INVIDIOUS;
 }
+// The site's root: "" normally, the folder a single-file build runs in.
+const siteBase = self.__sfb || "";
+const sitePath = (pathname) => (siteBase && pathname.startsWith(siteBase + "/") ? pathname.slice(siteBase.length) : pathname);
 // Shadow pages and blob: downloads load directly, never through the proxy.
 const isLocalPath = (url) => /^\/[^/\\]/.test(url) || url.startsWith(`blob:${location.origin}/`);
 // Pages that talk to the extension runtime, so they need the proxy booted first.
 const needsProxy = (url) => /^shadow:\/\/(extensions|store)\b/.test(url);
-const internalPath = (url) => `/pages/${url.slice("shadow://".length)}.html`;
+// With obfuscation on, the server swaps the marker for this deploy's Shadow pages (obfuscation.mjs):
+// { books: ["/abcde/k3j9x0q2mw.html", "shadow://books" in the font cipher] }. Object() keeps
+// esbuild from folding it away; unobfuscated it stays a String and pages keep their /pages/ paths.
+const SEEDED = Object("__shadow_pages__");
+const seededPages = SEEDED instanceof String ? {} : SEEDED;
+const pageAtPath = new Map(Object.entries(seededPages).map(([name, [path]]) => [path, name]));
+const internalPath = (url) => {
+  const name = url.slice("shadow://".length);
+  return Object.hasOwn(seededPages, name) ? seededPages[name][0] : `/pages/${name}.html`;
+};
+// The address bar holds a Shadow page's address in the cipher, which the font draws as the real one.
+// One character for one, so a copy or an edit maps back to the real text.
+const cipheredAddress = new Map(Object.entries(seededPages).map(([name, [, shown]]) => [`shadow://${name}`, shown]));
+const realChar = new Map();
+for (const [real, shown] of cipheredAddress) for (let i = 0; i < real.length; i++) realChar.set(shown[i], real[i]);
+const cipherAddress = (url) => {
+  const page = /^shadow:\/\/[\w-]+/.exec(url)?.[0];
+  return page && cipheredAddress.has(page) ? cipheredAddress.get(page) + url.slice(page.length) : url;
+};
+const realAddress = (text) => (realChar.size ? Array.from(text, (c) => realChar.get(c) ?? c).join("") : text);
 const internalIcon = (url) =>
   `/assets/imgs/icons/pages/${url.slice("shadow://".length).split("/")[0]}.png`;
 
@@ -279,6 +321,8 @@ class Tab {
     this.settings = new SettingsManager();
     this.siteSettings = new SiteSettings(this.settings);
     this.downloads = new Downloads(this);
+    // Music player (music.js); lives in the shell so it keeps playing across tabs. UI at shadow://music.
+    this.music = new Music(this);
     this.workspaces = new Workspaces(this);
     /** Split view: {left, right} tab objects while two tabs share the window, else null. */
     this.split = null;
@@ -290,7 +334,7 @@ class Tab {
     document.getElementById("uv-form").addEventListener("submit", (e) => {
       e.preventDefault();
       searchInput.blur();
-      this.load(searchInput.value);
+      this.load(realAddress(searchInput.value));
     });
 
     window.addEventListener("settings", (e) => {
@@ -368,6 +412,10 @@ class Tab {
     this.debugLeaks = (await this.settings.get("debug-leaks")) === true;
     // slop-test: on unless switched off (setting "debug-human" = false).
     this.debugHuman = (await this.settings.get("debug-human")) !== false;
+    // Fingerprint shield (experimental, off unless switched on): fingerprint-shield.js.
+    this.fpShieldOn = (await this.settings.get("fingerprint-shield")) === true;
+    this.fpTimezoneMode = (await this.settings.get("fingerprint-shield-timezone")) || "smart";
+    if (this.fpShieldOn) this.startShield();
     this.humanLog = humanLog;
     this.userAgent = userAgent || null;
     this.panicKey = panicKey || null;
@@ -545,7 +593,13 @@ class Tab {
     const plugins = [
       new ShadowPlugin({
         onDocument: (ctx) => this.onDocument(tab, ctx),
-        getUserAgent: () => this.siteSettings.userAgentFor(this.hostFor(tab)) ?? this.userAgent,
+        getUserAgent: () => (this.fpShieldOn && this.shield ? this.shield.profile.userAgent : this.siteSettings.userAgentFor(this.hostFor(tab)) ?? this.userAgent),
+        // Fingerprint shield: the profile's headers, and real values scrubbed out of what leaves.
+        requestFilter: async (props) => {
+          if (!this.fpShieldOn || !this.shield) return;
+          if (Array.isArray(props.init.headers)) this.shield.fixHeaders(props.init.headers);
+          await this.shield.scrubber.request(props);
+        },
         // big public CDN files straight from the browser when it can reach them (direct-cdn.js)
         directFetch: async (url, method, headers) => {
           const response = await directFetch(url, method, headers);
@@ -563,6 +617,7 @@ class Tab {
     ];
     if (this.sapphire) plugins.unshift(this.sapphire.createPlugin(tab.id));
     tab.frame = this.controller.createFrame(tab.iframe, { plugins });
+    this.shieldWorkers(tab.frame);
   }
 
   /** What Sapphire needs from the browser shell to back chrome.tabs & friends. */
@@ -660,7 +715,7 @@ class Tab {
     // A saved "default server" URL follows the page's scheme (wss on https, ws on http).
     try {
       const parsed = new URL(url);
-      if (parsed.host === location.host) url = defaultWisp;
+      if (parsed.host === location.host || self.__sfl?.includes(parsed.host)) url = defaultWisp;
     } catch {
       url = defaultWisp;
     }
@@ -921,7 +976,7 @@ class Tab {
       true,
     );
     try {
-      watchAudio(this, tab, win, { passive: true });
+      watchAudio(this, tab, win, null, { passive: true });
     } catch {}
     win.addEventListener(
       "contextmenu",
@@ -1195,7 +1250,7 @@ class Tab {
     titleContainer.className = "tab-title";
     tab.tab.appendChild(titleContainer);
     // A tooltip is a plain attribute the font cipher can't hide, so it only exists while hovered.
-    tab.tab.addEventListener("mouseenter", () => (tab.tab.title = this.titleFor(tab)));
+    tab.tab.addEventListener("mouseenter", () => (tab.tab.title = cipherText(this.titleFor(tab))));
     tab.tab.addEventListener("mouseleave", () => tab.tab.removeAttribute("title"));
 
     // Speaker: shown while the tab is making sound (or muted); click to mute.
@@ -1521,6 +1576,14 @@ class Tab {
    */
   onDocument(tab, { window: win, isTopLevel, client }) {
     const refresh = (how) => this.noteNavigation(tab, typeof how === "string" ? how : undefined);
+    // First, so the natives it keeps are the page's untouched ones (fingerprint-shield.js).
+    if (this.fpShieldOn && this.shield) {
+      try {
+        installShield(win, client, this.shield);
+      } catch (e) {
+        console.warn("[shadow] fingerprint shield failed", e);
+      }
+    }
     if (this.maskText) {
       try {
         maskDocument(win);
@@ -1528,6 +1591,15 @@ class Tab {
         console.warn("[shadow] text masking failed", e);
       }
     }
+
+    // Errors, failed loads and console errors/warnings from the page, for "Copy debug info"
+    // (debugger.js). Read lazily: the address can change without a new document (pushState).
+    try {
+      window.dewasper?.watchPage(win, client, () => {
+        const url = this.currentUrl(tab) || "";
+        return isTopLevel ? url : `${url} (subframe)`;
+      });
+    } catch {}
 
     // WebRTC can't reveal the user's own public address to the page (privacy-guard.js).
     const page = (() => {
@@ -1570,7 +1642,7 @@ class Tab {
       true,
     );
     try {
-      watchAudio(this, tab, win);
+      watchAudio(this, tab, win, client);
     } catch {}
     // Our own right-click menu. Shift+right-click keeps the browser's.
     win.addEventListener(
@@ -1615,14 +1687,19 @@ class Tab {
       e.preventDefault();
       this.createTab(href, undefined, { active: !(e.ctrlKey || e.metaKey), index: this.tabsArr.indexOf(tab) + 1, private: tab.private });
     });
-    win.open = (url) => {
-      let target = "shadow://new";
-      try {
-        if (url) target = new URL(String(url), String(client.url)).href;
-      } catch {}
-      this.createTab(target, undefined, { index: this.tabsArr.indexOf(tab) + 1, private: tab.private });
-      return null;
-    };
+    // Hooks go through Scramjet's client so the page still sees native functions: bot checks (HUMAN's
+    // on Roblox) read their source and fail the visit on a wrapper.
+    client.Proxy("open", {
+      apply: (ctx) => {
+        const url = ctx.args[0];
+        let target = "shadow://new";
+        try {
+          if (url) target = new URL(String(url), String(client.url)).href;
+        } catch {}
+        this.createTab(target, undefined, { index: this.tabsArr.indexOf(tab) + 1, private: tab.private });
+        ctx.return(null);
+      },
+    });
 
     if (!isTopLevel) return;
 
@@ -1631,16 +1708,14 @@ class Tab {
     win.addEventListener("DOMContentLoaded", () => refresh());
     win.addEventListener("popstate", () => refresh("traverse"));
     win.addEventListener("hashchange", () => refresh());
-    const historyProto = Object.getPrototypeOf(win.history);
     for (const method of ["pushState", "replaceState"]) {
-      if (typeof historyProto?.[method] !== "function") continue;
       const how = method === "replaceState" ? "replace" : undefined;
-      win.history[method] = function (...args) {
-        // Looked up per call because proxy-entry.js may wrap these later.
-        const result = historyProto[method].apply(this, args);
-        queueMicrotask(() => refresh(how));
-        return result;
-      };
+      client.Proxy(`History.prototype.${method}`, {
+        apply(ctx) {
+          ctx.return(ctx.call());
+          queueMicrotask(() => refresh(how));
+        },
+      });
     }
     // Title / favicon changes after load (SPAs, unread counters, …)
     win.addEventListener("DOMContentLoaded", () => {
@@ -1875,7 +1950,7 @@ class Tab {
       0,
       indexes.slice(0, 15).map((n) => {
         const entry = tab.hist[n];
-        return { label: entry.title || entry.url, title: entry.url, image: menuIconFor(entry.url), onclick: () => this.goToHistory(tab, n) };
+        return { label: cipherText(entry.title || entry.url), title: entry.url, image: menuIconFor(entry.url), onclick: () => this.goToHistory(tab, n) };
       }),
       { anchor, align: "start" },
     );
@@ -1936,6 +2011,11 @@ class Tab {
     return gameDisplayUrl(url) ?? url;
   }
 
+  /** The address a Shadow page is served at (seeded with obfuscation on): pagePath("admin"). */
+  pagePath(name) {
+    return internalPath(`shadow://${name}`);
+  }
+
   /** What the tab actually loaded (a game is its /pages/embed/ URL). */
   rawUrl(tab) {
     if (tab.pendingUrl) return tab.pendingUrl;
@@ -1956,13 +2036,17 @@ class Tab {
       }
     }
     if (loc.origin !== location.origin || loc.protocol === "blob:") return tab.url;
+    // A single-file build can run in a subfolder (self.__sfb): paths below are the site's own.
+    const path = sitePath(loc.pathname);
     // Shadow's Invidious shows as shadow://in/..., wherever in it the user has gone.
-    if (loc.pathname === "/in" || loc.pathname.startsWith("/in/")) return "shadow://in" + loc.pathname.slice(3) + loc.search + loc.hash;
+    if (path === "/in" || path.startsWith("/in/")) return "shadow://in" + path.slice(3) + loc.search + loc.hash;
     // Local pages that aren't shadow:// pages (the arcade, embeds) keep their path.
     if (isLocalPath(tab.url ?? "") && !tab.url.startsWith("blob:") && loc.pathname.startsWith(tab.url.split(/[?#]/)[0].replace(/[^/]*$/, ""))) return tab.url;
-    if (loc.pathname === "/v1/api/account/start") return "shadow://login";
-    const page = loc.pathname.replace(".html", "").replace("/pages/", "").replace(/\//g, "");
-    return "shadow://" + (page === "books" ? "games" : page || "home");
+    if (path === "/v1/api/account/start") return /[?&]page=desktops\b/.test(loc.search) ? "shadow://desktops" : "shadow://login";
+    // Before its redirect, a page sits at its seeded path (internalPath).
+    const pathname = pageAtPath.has(loc.pathname) ? `/pages/${pageAtPath.get(loc.pathname)}.html` : path;
+    const page = pathname.replace(".html", "").replace("/pages/", "").replace(/\//g, "");
+    return "shadow://" + (page || "home");
   }
 
   // Kept for pages/bookmarks that call tabs.parseUrl().
@@ -1975,8 +2059,8 @@ class Tab {
     if (tab.title) return tab.title;
     if (tab.engine === "stomp" && tab.stompTitle && !tab.pendingUrl) return tab.stompTitle;
     // Fixed names: the cloak rewrites these pages' <title>.
-    const start = (tab.pendingUrl ?? tab.url ?? "").match(/^shadow:\/\/(home|new|login)$/)?.[1];
-    if (start) return { home: "Home", new: "New Tab", login: "My Account" }[start];
+    const start = (tab.pendingUrl ?? tab.url ?? "").match(/^shadow:\/\/(home|new|login|desktops|games|books)\/?$/)?.[1];
+    if (start) return PAGE_TITLES[start];
     let title = "";
     if (!tab.pendingUrl) {
       try {
@@ -1988,9 +2072,9 @@ class Tab {
     const url = tab.pendingUrl ?? tab.url ?? "";
     if (isInternal(url)) {
       const name = url.slice("shadow://".length) || "home";
-      return name.charAt(0).toUpperCase() + name.slice(1);
+      return PAGE_TITLES[name.replace(/\/$/, "")] ?? name.charAt(0).toUpperCase() + name.slice(1);
     }
-    return hostnameOf(url) || url || "New Tab";
+    return hostnameOf(url) || url || PAGE_TITLES.new;
   }
 
   iconFor(tab) {
@@ -2021,7 +2105,8 @@ class Tab {
   renderTab(tab) {
     const title = this.titleFor(tab);
     const titleEl = tab.tab.querySelector(".tab-title");
-    if (titleEl.textContent !== title) titleEl.textContent = title;
+    const shown = cipherText(title);
+    if (titleEl.textContent !== shown) titleEl.textContent = shown;
     // The Back/Forward list shows page titles; a page's title is only known once it has loaded.
     const entry = tab.hist[tab.histIndex];
     if (entry && !tab.loading && !tab.expecting && !tab.pendingUrl) entry.title = title;
@@ -2040,7 +2125,7 @@ class Tab {
     // An extension's new tab page keeps the bar empty too, like Chrome's.
     const override = this.sapphire?.getNewTabOverride();
     const newTab = url === "shadow://new" || (!!override && url === this.sapphire.displayUrl(override.url));
-    searchInput.value = newTab || url === "shadow://home" || url.startsWith("blob:") ? "" : url;
+    searchInput.value = newTab || url === "shadow://home" || url.startsWith("blob:") ? "" : cipherAddress(url);
     document.getElementById("uv-form").classList.toggle("private", !!tab.private);
     // The page info chip, as in Chrome: tune icon on websites, "Not secure" on plain http, an info
     // icon on Shadow's own pages and a plain search icon (not clickable) on the new tab page.
@@ -2068,7 +2153,7 @@ class Tab {
 
   // ---------------------------------------------------------------- suggestions
 
-  async displaySearchSuggestions(value = searchInput.value) {
+  async displaySearchSuggestions(value = realAddress(searchInput.value)) {
     const container = document.getElementById("suggestions");
     // Typing shadow:// (or the start of it) lists Shadow's own pages instead of web suggestions.
     const lower = (value ?? "").trim().toLowerCase();
@@ -2348,6 +2433,74 @@ class Tab {
     showSitePanel(this, document.getElementById("site-button"));
   }
 
+  // ---------------------------------------------------------------- fingerprint shield
+
+  /** Creates the shield state (profile, exit timezone) and letterboxes the tabs. */
+  startShield() {
+    if (!this.shield) this.shield = new Shield({ timezoneMode: this.fpTimezoneMode, debug: this.debugLeaks });
+    this.applyLetterbox();
+    return this.shield.ready;
+  }
+
+  /**
+   * Workers: the shield's preamble goes first in every worker a page starts, blob workers
+   * included (Scramjet asks the frame for each worker's inject scripts, see fp-worker.js).
+   */
+  shieldWorkers(frame) {
+    const iface = frame?.fetchHandler?.context?.interface;
+    if (!iface || typeof iface.getWorkerInjectScripts !== "function" || iface.shadowShielded) return;
+    const original = iface.getWorkerInjectScripts;
+    iface.getWorkerInjectScripts = (meta, isModule, line) => {
+      const rest = original.call(iface, meta, isModule, line);
+      if (!this.fpShieldOn || !this.shield) return rest;
+      let url = "";
+      try {
+        url = meta?.base?.href || "";
+      } catch {}
+      if (this.shield.debug) console.debug("[shield] worker", url);
+      return line(this.shield.workerDataUrl(url)) + rest;
+    };
+    iface.shadowShielded = true;
+  }
+
+  /**
+   * Letterboxing (Tor Browser/Firefox resistFingerprinting): with the shield on, the page area is
+   * rounded down to 200x100 px steps (capped at the profile screen), so the window size a page
+   * measures is one of a few buckets shared by many users. Off in split view.
+   */
+  applyLetterbox() {
+    const on = !!(this.fpShieldOn && this.shield?.profile.letterbox);
+    iframesContainer.classList.toggle("letterbox", on);
+    if (!on) {
+      this.letterboxObserver?.disconnect();
+      iframesContainer.style.removeProperty("--lb-w");
+      iframesContainer.style.removeProperty("--lb-h");
+      return;
+    }
+    const fit = () => {
+      const cs = getComputedStyle(iframesContainer);
+      const w = iframesContainer.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 2;
+      const h = iframesContainer.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - 2;
+      const box = this.shield?.letterboxFor(w, h);
+      if (!box) return;
+      iframesContainer.style.setProperty("--lb-w", `${box.width}px`);
+      iframesContainer.style.setProperty("--lb-h", `${box.height}px`);
+    };
+    if (!this.letterboxObserver) this.letterboxObserver = new ResizeObserver(fit);
+    this.letterboxObserver.observe(iframesContainer);
+    fit();
+  }
+
+  /** Console: what the shield saw in the current tab: scripts it treated as trackers and why. */
+  shieldReport() {
+    const tab = this.tabsArr[this.activeTabIndex];
+    const win = tab?.iframe?.contentWindow;
+    const a = win && this.shield?.attributionFor(win);
+    if (!a) return console.info("[shield] off, or nothing recorded for this tab");
+    console.table(a.summary());
+    return a.summary();
+  }
+
   /** Console: everything the leak debug saw (tabs.debugLeaks = true, then reload the tab). */
   leakReport() {
     console.table(leaks);
@@ -2377,6 +2530,17 @@ class Tab {
         break;
       case "debug-leaks":
         this.debugLeaks = (await this.settings.get(key)) === true;
+        if (this.shield) this.shield.debug = this.debugLeaks;
+        break;
+      case "fingerprint-shield": // pages loaded from now on
+        this.fpShieldOn = (await this.settings.get(key)) === true;
+        if (this.fpShieldOn) this.startShield();
+        this.applyLetterbox();
+        break;
+      case "fingerprint-shield-timezone":
+        this.fpTimezoneMode = (await this.settings.get(key)) || "smart";
+        if (this.shield) this.shield = null;
+        if (this.fpShieldOn) this.startShield();
         break;
       case "vertical-tabs":
         this.setVerticalTabs(!!(await this.settings.get(key)), false);
@@ -2457,9 +2621,11 @@ class Tab {
         { label: "Page tools", icon: ICON.tools, submenu: () => toolsMenuItems(this) },
         { separator: true },
         ...(accountsEnabled ? [{ label: "My Account", icon: ICON.account, onclick: () => this.createTab("shadow://login") }] : []),
+        ...(desktopsEnabled ? [{ label: "Desktops", icon: ICON.desktops, onclick: () => this.createTab("shadow://desktops") }] : []),
         { label: "Settings", icon: ICON.settings, onclick: () => this.createTab("shadow://settings") },
         { label: "Games", icon: ICON.games, onclick: () => this.createTab("shadow://books") },
         { label: "AI", icon: ICON.ai, onclick: () => this.createTab("shadow://ai") },
+        { label: "Music", icon: ICON.music, onclick: () => this.music.openPage() },
         { label: "Extensions", icon: ICON.extensions, onclick: () => this.createTab("shadow://extensions") },
         { label: "More", icon: ICON.more, submenu: () => this.moreMenuItems() },
       ],
@@ -2477,7 +2643,7 @@ class Tab {
       { separator: true },
       { header: true, label: "Recently closed" },
       ...(closed.length
-        ? closed.map((entry) => ({ label: entry.title || entry.url, title: entry.url, image: menuIconFor(entry.url), onclick: () => this.reopenClosedTab(entry) }))
+        ? closed.map((entry) => ({ label: cipherText(entry.title || entry.url), title: entry.url, image: menuIconFor(entry.url), onclick: () => this.reopenClosedTab(entry) }))
         : [{ label: "No tabs closed yet", disabled: true }]),
     ];
   }
@@ -2512,11 +2678,43 @@ class Tab {
       { label: "Devtools", onclick: () => this.toggleDevTools() },
       {
         label: "Copy debug info",
+        // Refresh the page pass status first (at most 1.5 s, inside the click's clipboard allowance).
         onclick: () =>
-          navigator.clipboard.writeText(window.dewasper.dump()).then(
-            () => toast("Debug info copied.", { timeout: 1500 }),
-            () => toast("Couldn't reach the clipboard.", { timeout: 2000 }),
-          ),
+          Promise.resolve(window.dewasper.refreshPass?.())
+            .then(() => navigator.clipboard.writeText(window.dewasper.dump()))
+            .then(
+              () => toast("Debug info copied.", { timeout: 1500 }),
+              () => toast("Couldn't reach the clipboard.", { timeout: 2000 }),
+            ),
+      },
+      // The page pass ref alone: what an admin types into Lookup.
+      ...(window.dewasper?.lastRef?.()
+        ? [{
+            label: "Copy page pass ref",
+            onclick: () => {
+              const ref = window.dewasper.lastRef();
+              navigator.clipboard.writeText(ref).then(
+                () => toast(`Copied ref ${ref}.`, { timeout: 1500 }),
+                () => toast(`Ref: ${ref}`, { timeout: 8000 }),
+              );
+            },
+          }]
+        : []),
+      {
+        // The same text to the server, for someone who can't paste it anywhere: answers a 4-digit code
+        // an admin opens at /v1/api/session/debug (shadow-ops page pass; absent without it).
+        label: "Send debug info to support",
+        onclick: async () => {
+          try {
+            await window.dewasper.refreshPass?.();
+            const r = await fetch("/v1/api/session/debug", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: window.dewasper.dump() }) });
+            const { code } = await r.json();
+            if (!r.ok || !code) throw new Error(String(r.status));
+            toast(`Your support code is ${code}. Share it within an hour.`, { title: "Debug info sent", timeout: 60_000 });
+          } catch {
+            toast("Couldn't send debug info right now. Use Copy debug info instead.", { timeout: 4000 });
+          }
+        },
       },
     ];
   }
@@ -2644,8 +2842,23 @@ document.addEventListener("keydown", (e) => tabs.handleKey(e));
 let suggestTimer;
 searchInput.addEventListener("input", () => {
   clearTimeout(suggestTimer);
-  suggestTimer = setTimeout(() => tabs.displaySearchSuggestions(searchInput.value), 120);
+  suggestTimer = setTimeout(() => tabs.displaySearchSuggestions(), 120);
 });
+// Copying or cutting from the address bar gives the real text, not the cipher it holds.
+for (const type of ["copy", "cut"]) {
+  searchInput.addEventListener(type, (e) => {
+    const { selectionStart: start, selectionEnd: end, value } = searchInput;
+    const held = value.slice(start, end);
+    const text = realAddress(held);
+    if (text === held) return;
+    e.preventDefault();
+    e.clipboardData.setData("text/plain", text);
+    if (type === "cut") {
+      searchInput.setRangeText("", start, end, "end");
+      searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+}
 searchInput.addEventListener("focus", () => {
   if (searchInput.value != "") tabs.displaySearchSuggestions();
 });
@@ -2655,7 +2868,7 @@ searchInput.addEventListener("focus", () => tabs.prewarm(tabs.searchEngine?.repl
 let warmTimer;
 searchInput.addEventListener("input", () => {
   clearTimeout(warmTimer);
-  const value = searchInput.value.trim();
+  const value = realAddress(searchInput.value).trim();
   if (value.length < 4 || value.startsWith("shadow://")) return;
   warmTimer = setTimeout(() => tabs.prewarm(value), 350);
 });

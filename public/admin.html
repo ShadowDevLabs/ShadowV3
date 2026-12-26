@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en" translate="no">
+
+<head>
+  <meta name="google" content="notranslate" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <title>Admin</title>
+  <link rel="stylesheet" href="/css/themes.css" />
+  <script src="/assets/js/themes.js" type="module"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600&display=swap" rel="stylesheet" />
+  <link rel="icon" href="/assets/imgs/icons/logo.png" />
+  <link href="/css/admin.css" rel="stylesheet" />
+</head>
+
+<!-- Shadow's admin dashboard (shadow://admin; shift-click "Admin dashboard" on the account page for
+     the whole window). Everything here comes from admin-only JSON routes (assets/js/admin.js). -->
+<body class="admin-page">
+  <div class="admin-shell">
+    <header class="admin-top">
+      <div class="admin-brand">
+        <img src="/assets/imgs/icons/logo.png" alt="" />
+        <div>
+          <h1>Admin</h1>
+          <p class="admin-sub" id="adminHost"></p>
+        </div>
+      </div>
+      <div class="admin-controls">
+        <span class="admin-live" id="live" data-state="off" hidden><i aria-hidden="true"></i><span>Offline</span></span>
+        <label class="admin-range">
+          <span>Range</span>
+          <select id="range">
+            <option value="6">6 hours</option>
+            <option value="24" selected>24 hours</option>
+            <option value="168">7 days</option>
+            <option value="720">30 days</option>
+          </select>
+        </label>
+        <button class="admin-btn" id="refresh" title="Refresh">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.6M20 4v7h-7" /></svg>
+          <span>Refresh</span>
+        </button>
+        <button class="admin-btn" id="fullscreen" title="Open in the whole window" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="admin-alerts" id="alerts" role="alert"></div>
+    <nav class="admin-nav" id="nav" role="tablist" aria-label="Admin sections"></nav>
+
+    <p class="admin-denied" id="denied" hidden>
+      This page is for Shadow administrators. Sign in on <a href="#" id="openAccount">My Account</a> with an administrator's
+      Discord account on this mirror, then refresh.
+    </p>
+    <main id="view" class="admin-view" aria-live="polite"></main>
+  </div>
+  <div class="admin-drawer" id="drawer" hidden>
+    <div class="admin-drawer-card" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+      <header>
+        <h2 id="drawerTitle"></h2>
+        <div class="admin-head-actions">
+          <button class="admin-btn" id="drawerCopyKey" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></svg>
+            <span></span>
+          </button>
+          <button class="admin-btn" id="drawerCopy" title="Copy everything in this panel">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></svg>
+            <span>Copy all</span>
+          </button>
+          <button class="admin-btn admin-icon" id="drawerClose" aria-label="Close">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+          </button>
+        </div>
+      </header>
+      <div id="drawerBody" class="admin-drawer-body"></div>
+    </div>
+  </div>
+  <script type="module" src="/assets/js/admin.js"></script>
+</body>
+
+</html>

@@ -255,6 +255,16 @@ test(
       assert.equal((await play(game, 90)).status, 204);
     }
     assert.equal((await hit(mirror, survey, { ...answer, partial: true }, cookie)).status, 204);
+    const afterPartial = (await hit(mirror, survey + "/status", undefined, cookie)).body;
+    assert.deepEqual([afterPartial.complete, afterPartial.asked], [false, true]);
+    // A partial answer to an older survey version is asked again; the next answer replaces it.
+    {
+      const { DatabaseSync } = await import("node:sqlite");
+      const raw = new DatabaseSync(join(dir, "accounts.sqlite"));
+      raw.prepare("UPDATE dusq_answers SET record=json_remove(record, '$.v') WHERE uid=?").run(accountId);
+      raw.close();
+      assert.equal((await hit(mirror, survey + "/status", undefined, cookie)).body.asked, false);
+    }
     assert.equal((await hit(mirror, survey, answer, cookie)).status, 204);
     assert.equal((await hit(mirror, survey + "/status", undefined, cookie)).body.complete, true);
     await play("Three", 60);
@@ -273,6 +283,8 @@ test(
     assert.equal(rows[1].accountId, undefined);
     assert.match((await hit(mirror, survey + "/admin?format=csv", undefined, admin)).body, /test_member,2,2,0.05/);
     assert.match((await hit(mirror, survey + "/admin", undefined, admin)).body, /Legacy anonymous/);
+    // Role perks are edited from the mirror's admin dashboard with the member cookie.
+    const perks = api + "/admin/perks";
     const ads = async (site = mirror) =>
       (await hit(site, api + "/ads", undefined, { cookie: session })).body
         .showAds;
@@ -301,10 +313,10 @@ test(
       );
       return result.body;
     }
-    assert.equal((await hit(local, "/admin/roles", {}, auth)).status, 403);
+    assert.equal((await hit(mirror, perks, undefined, { cookie: session })).status, 403);
     assert.equal((await hit(mirror, "/ask", {})).status, 204);
     assert.equal((await link()).premium, true);
-    const listing = await hit(local, "/admin/roles", {}, auth);
+    const listing = await hit(mirror, perks, undefined, { cookie: session });
     assert.deepEqual(listing.body.roles, [
       { id: "123", name: "Premium", color: null },
     ]);
@@ -316,17 +328,14 @@ test(
       const rule = { feature, groups: ["123"], revision: 0 };
       assert.equal(
         (
-          await hit(
-            local,
-            "/admin/save",
-            { ...rule, groups: ["unknown"] },
-            auth,
+          await hit(mirror, perks, { ...rule, groups: ["unknown"] },
+            { cookie: session },
           )
         ).status,
         400,
       );
-      assert.equal((await hit(local, "/admin/save", rule, auth)).status, 200);
-      assert.equal((await hit(local, "/admin/save", rule, auth)).status, 409);
+      assert.equal((await hit(mirror, perks, rule, { cookie: session })).status, 200);
+      assert.equal((await hit(mirror, perks, rule, { cookie: session })).status, 409);
       assert.equal((await hit(mirror, path, {})).status, 403);
       assert.equal(
         (await hit(mirror, path, {}, { cookie: session })).status,
@@ -351,11 +360,8 @@ test(
     );
     assert.equal(
       (
-        await hit(
-          local,
-          "/admin/save",
-          { feature: "noAds", groups: [], revision: 0 },
-          auth,
+        await hit(mirror, perks, { feature: "noAds", groups: [], revision: 0 },
+          { cookie: session },
         )
       ).status,
       200,
@@ -363,11 +369,8 @@ test(
     assert.equal(await ads(), true);
     assert.equal(
       (
-        await hit(
-          local,
-          "/admin/save",
-          { feature: "noAds", groups: ["boost", "123"], revision: 1 },
-          auth,
+        await hit(mirror, perks, { feature: "noAds", groups: ["boost", "123"], revision: 1 },
+          { cookie: session },
         )
       ).status,
       200,
@@ -378,11 +381,8 @@ test(
     assert.equal(await ads(), true);
     assert.equal(
       (
-        await hit(
-          local,
-          "/admin/save",
-          { feature: "ai", groups: ["public"], revision: 1 },
-          auth,
+        await hit(mirror, perks, { feature: "ai", groups: ["public"], revision: 1 },
+          { cookie: session },
         )
       ).status,
       403,

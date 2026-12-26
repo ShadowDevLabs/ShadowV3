@@ -89,20 +89,12 @@
               <button id="continue" class="primary" hidden>
                 Continue to Shadow
               </button>
-              <button
-                id="adminToggle"
-                class="admin-toggle"
-                aria-controls="admin"
-                aria-expanded="false"
-                hidden
-              >
+              <button id="openAdmin" class="admin-toggle admin-open-dash" hidden title="Shift-click to open in the whole window">
                 <svg class="lead" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    d="M12 3l7 3v5c0 4.500-3 8.300-7 10-4-1.700-7-5.500-7-10V6l7-3Z"
-                  />
-                  <path d="M9 12l2 2 4-4" />
+                  <path d="M4 13h6V4H4zM14 20h6v-9h-6zM14 4v4h6V4zM4 20h6v-4H4z" />
                 </svg>
-                <span>Manage role perks</span>
+                <span>Admin dashboard</span>
+                <kbd class="admin-kbd" aria-hidden="true">⇧ full screen</kbd>
                 <svg class="chev" viewBox="0 0 16 16" aria-hidden="true">
                   <path d="M6 3l5 5-5 5" />
                 </svg>
@@ -112,65 +104,6 @@
           </div>
         </div>
 
-        <aside id="admin" class="admin" aria-label="Manage role perks" inert>
-          <div class="panel admin-inner">
-            <header class="admin-head">
-              <h2>Role perks</h2>
-              <button
-                type="button"
-                id="reloadRoles"
-                class="icon"
-                title="Reload roles"
-                aria-label="Reload roles"
-              >
-                <svg viewBox="0 0 16 16" aria-hidden="true">
-                  <path d="M13 8a5 5 0 1 1-1.600-3.700M13 2.500v3h-3" />
-                </svg></button
-              ><button
-                type="button"
-                id="closeAdmin"
-                class="icon"
-                title="Close"
-                aria-label="Close role perks"
-              >
-                <svg viewBox="0 0 16 16" aria-hidden="true">
-                  <path d="M4 4l8 8M12 4l-8 8" />
-                </svg>
-              </button>
-            </header>
-            <p class="admin-status" id="adminStatus" aria-live="polite"></p>
-            <div id="editor" hidden>
-              <div class="picker" id="picker">
-                <button
-                  type="button"
-                  id="rolePick"
-                  class="role-pick"
-                  aria-haspopup="listbox"
-                  aria-expanded="false"
-                  aria-label="Role"
-                ></button>
-                <div class="role-pop" id="rolePop" hidden>
-                  <input
-                    id="roleSearch"
-                    type="search"
-                    placeholder="Search roles"
-                    autocomplete="off"
-                    aria-label="Search roles"
-                    aria-controls="roleList"
-                  />
-                  <ul id="roleList" role="listbox" aria-label="Roles"></ul>
-                </div>
-              </div>
-              <div
-                id="features"
-                class="features"
-                role="group"
-                aria-label="Perks for this role"
-              ></div>
-              <p class="admin-foot">Changes save as you toggle.</p>
-            </div>
-          </div>
-        </aside>
       </div>
     </main>
       <div class="gate" id="gate" role="dialog" aria-modal="true" aria-labelledby="gateTitle" hidden>

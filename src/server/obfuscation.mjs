@@ -17,22 +17,49 @@ import { cipherTable, createFontCipher } from "./fontcipher.mjs";
 import { patchRuntime } from "./runtime-patches.mjs";
 import { stompLayout } from "./stomp.mjs";
 import { markHtmlScripts, markUiStrings, marked } from "./uistrings.mjs";
+import { ops } from "./ops.mjs";
+
+// The decoy (shadow-ops, installed into ./ops/ by scripts/ops-install.mjs). With it, shell pages answer
+// with a study-guide page unless asked with X-Requested-With (its own loader and the service worker ask)
+// and, with the page pass on, a pass cookie. Without it, shell pages are served directly.
+const minify = (code) => transformSync(code, { minify: true, legalComments: "none" }).code.trim();
+const { decoy: DECOY = null, studyText: STUDY_TEXT = "", domCover: DOM_COVER = "", notFound: DECOY_404 = null } = ops?.loadDecoy({ minify }) ?? {};
+const DECOY_HEADER = "X-Requested-With";
+// The 404 for anyone who may not see Shadow yet: the decoy site's own (shadow-ops' not-found.html). A
+// shadow-ops from before it existed gets a bare page that names nobody, never Shadow's.
+const NOT_FOUND = DECOY && (DECOY_404 ?? Buffer.from("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>404 Not Found</title></head><body><h1>Not Found</h1><p>The requested URL was not found on this server.</p></body></html>\n"));
+if (DECOY && !DECOY_404) console.warn("[obfuscation] the installed shadow-ops has no decoy 404 page: pull shadow-ops and run npm run ops");
+// STUDY_TEXT: plain study text added to every shell page after the font cipher, so it stays readable.
+// DOM_COVER: runs before the page's other scripts, so in-page reads of the whole document return the decoy.
+const withStudyText = (html) => {
+  if (!DECOY) return html;
+  const end = html.lastIndexOf("</body>");
+  html = end < 0 ? html : html.slice(0, end) + STUDY_TEXT + html.slice(end);
+  // First <script> or, failing that, </head>: the cover must run before the page's own scripts.
+  return html.replace(/<script|<\/head>/i, (m) => DOM_COVER + m);
+};
 
 // Placeholders: replace with the sites you want the shell to pass as.
+// The decoy's own title, description and icon, read from decoy.html so the two can't drift apart.
+const decoyHead = (re) => DECOY?.toString().match(re)?.[1].replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 export const CLOAK_PRESETS = {
   off: null,
+  // The default: the tab keeps the decoy's title and icon after the swap, so it never changes.
+  // Without the decoy installed there is no lesson preset, and the default falls through to random.
+  lesson: DECOY && { title: decoyHead(/<title>([^<]*)<\/title>/), description: decoyHead(/<meta name="description" content="([^"]*)"/),
+    siteName: decoyHead(/<meta property="og:site_name" content="([^"]*)"/), url: "", favicon: decoyHead(/<link rel="icon" href="([^"]*)"/), lang: "en" },
   ixl: { title: "IXL | Math, Language Arts, Science, Social Studies, and Spanish",
     description: "IXL is the world's most popular subscription-based learning site for K-12.",
     siteName: "IXL Learning", url: "https://www.ixl.com", favicon: "https://www.ixl.com/favicon.ico", lang: "en" },
   classroom: { title: "Classes", description: "Sign in to continue to Google Classroom.",
-    siteName: "Google Classroom", url: "https://classroom.google.com", favicon: "/assets/imgs/icons/cloaks/Classroom.png", lang: "en" },
+    siteName: "Google Classroom", url: "https://classroom.google.com", favicon: "/assets/imgs/icons/cloaks/Classroom.svg", lang: "en" },
   khan: { title: "Dashboard | Khan Academy",
     description: "Learn for free about math, art, computer programming, economics, and more.",
     siteName: "Khan Academy", url: "https://www.khanacademy.org", favicon: "/assets/imgs/icons/cloaks/Khan Academy.ico", lang: "en" },
   canvas: { title: "Dashboard", description: "Canvas by Instructure.",
     siteName: "Canvas", url: "https://canvas.instructure.com", favicon: "/assets/imgs/icons/cloaks/Canvas.ico", lang: "en" },
-  drive: { title: "My Drive - Google Drive", description: "Sign in to continue to Google Drive.",
-    siteName: "Google Drive", url: "https://drive.google.com", favicon: "/assets/imgs/icons/cloaks/Google Drive.ico", lang: "en" },
+  drive: { title: "My Drive · Google Drive", description: "Sign in to continue to Google Drive.",
+    siteName: "Google Drive", url: "https://drive.google.com", favicon: "/assets/imgs/icons/cloaks/Google Drive.png", lang: "en" },
 };
 
 const ALPHA = "abcdefghijklmnopqrstuvwxyz";
@@ -45,11 +72,11 @@ const word = (bytes, length) => {
 };
 const derive = (seed, label) => crypto.createHmac("sha256", seed).update(label).digest();
 
-/** SHADOW_CLOAK: a preset name, "random" (default, seeded) or "off". Unknown names count as random. */
+/** SHADOW_CLOAK: a preset name ("lesson", the decoy's own title, is the default), "random" (seeded) or "off". Unknown names count as random. */
 export function resolveCloak(choice, seed) {
-  choice = (choice ?? "random").toLowerCase();
+  choice = (choice ?? "lesson").toLowerCase();
   if (choice === "off") return null;
-  if (Object.hasOwn(CLOAK_PRESETS, choice)) return CLOAK_PRESETS[choice];
+  if (Object.hasOwn(CLOAK_PRESETS, choice) && CLOAK_PRESETS[choice]) return CLOAK_PRESETS[choice];
   const names = Object.keys(CLOAK_PRESETS).filter((name) => CLOAK_PRESETS[name]);
   return CLOAK_PRESETS[names[derive(seed, "cloak")[0] % names.length]];
 }
@@ -66,8 +93,6 @@ export function applyCloak(html, cloak) {
   <meta name="description" content="${escapeHtml(cloak.description)}" />
   <meta property="og:title" content="${escapeHtml(cloak.title)}" />
   <meta property="og:description" content="${escapeHtml(cloak.description)}" />
-  <meta property="og:site_name" content="${escapeHtml(cloak.siteName)}" />
-  <meta property="og:url" content="${escapeHtml(cloak.url)}" />
   <meta property="og:type" content="website" />
   <link rel="icon" href="${escapeHtml(cloak.favicon)}" />
 `;
@@ -307,7 +332,28 @@ export function buildUiRewrite(sources, seed, reserved = new Set(), names = disc
     if (!sources.has(url.pathname)) return original;
     return `${quote}${assetPath(url.pathname)}${url.search}${url.hash}${quote}`;
   });
-  return { map, assetPath, render };
+  return { map, assetPath, assetDir, render };
+}
+
+// Shadow's own pages (public/pages/<name>.html) also get a seeded folder and file names; their original
+// paths stay served. tabs.js and sw.js get { name: [seeded path, address] } in place of PAGES_MARKER,
+// the address being "shadow://<name>" in this seed's cipher: the address bar holds that, and the
+// font draws it as the real one.
+const PAGES_MARKER = '"__shadow_pages__"';
+// cipher-text.js gets this seed's font cipher table, for text only known at runtime.
+const CIPHER_MARKER = '"__shadow_cipher__"';
+const PAGE_FILE = /^\/pages\/([\w-]+)\.html$/;
+// Pages only ever shown inside Shadow's tabs, whose <title> the tab strip draws in the page font.
+const framedOnly = (path) => path.startsWith("/pages/");
+function seededPages(seed, paths, taken, cipher) {
+  let dir;
+  for (let n = 0; !dir || taken.has(dir); n++) dir = word(derive(seed, `pages${n}`), 5);
+  const pages = {};
+  for (const path of paths) {
+    const name = PAGE_FILE.exec(path)?.[1];
+    if (name) pages[name] = [`/${dir}/${word(derive(seed, `page${name}`), 10)}.html`, cipher.encodeText(`shadow://${name}`)];
+  }
+  return pages;
 }
 
 // Quoted references to the shell's CSS/JS get swapped for their random paths.
@@ -438,10 +484,10 @@ function referenceSite(seed, shell, reserved) {
     return text.replaceAll("${location.host}/g4n8q2x/", `\${location.host}${wispPath}`);
   };
   for (const [path, text] of sources) sources.set(path, moveRuntime(text));
-  const { render, assetPath } = buildUiRewrite(sources, seed, new Set([...reserved, runtimeDir, config.prefix.slice(1, -1)]), shell.names);
+  const uiReserved = new Set([...reserved, runtimeDir, config.prefix.slice(1, -1)]);
+  const { render, assetPath, assetDir } = buildUiRewrite(sources, seed, uiReserved, shell.names);
   const assets = [...sources.keys()].filter((path) => /\.(?:css|m?js)$/.test(path));
   // The worker precaches every current CSS/JS path and drops older ones.
-  const assetDir = assetPath("/sw.js").split("/")[1];
   const stomp = siteStomp(seed, new Set([...reserved, runtimeDir, assetDir, config.prefix.slice(1, -1), wispPath.slice(1, -1)]));
   const swSource = sources.get("/sw.js")
     ?.replace("const UI_ASSETS = null;", () => `const UI_ASSETS = ${JSON.stringify(assets.map(assetPath))};`)
@@ -460,14 +506,21 @@ function referenceSite(seed, shell, reserved) {
   const cipher = createFontCipher(table);
   const fontUrl = (key) => assetPath(`/fonts/${key}.ttf`).replace(/\.js$/, ".ttf");
   for (const [key, font] of cipher.fonts) add(fontUrl(key), font, "public, max-age=31536000, immutable");
+  const pages = seededPages(seed, sources.keys(), new Set([...uiReserved, assetDir]), cipher);
+  const pagesJson = JSON.stringify(pages);
   // The page's own stylesheets, for the Google Fonts they @import.
   const linkedCss = (path, html) => [...html.matchAll(/href=["']([^"']+\.css)["']/g)]
     .map((m) => sources.get(new URL(m[1], new URL(path, "http://shadow.invalid")).pathname) ?? "").join("\n");
   for (const [path, source] of sources) {
     if (path.endsWith(".json")) continue;
     const body = (path === "/sw.js" ? minifyAsset(path, render(path, swSource)) : render(path, source)) // the rest was minified once
-      .replace(marked, (m, run) => cipherRun(cipher, run));
-    if (path.endsWith(".html")) add(path, cipher.render(body, fontUrl, linkedCss(path, source)), "public, max-age=0, must-revalidate");
+      .replace(marked, (m, run) => cipherRun(cipher, run)).replaceAll(PAGES_MARKER, () => pagesJson).replaceAll(CIPHER_MARKER, () => JSON.stringify(table));
+    if (path.endsWith(".html")) {
+      const html = withStudyText(cipher.render(body, fontUrl, linkedCss(path, source), { title: framedOnly(path) }));
+      add(path, html, "public, max-age=0, must-revalidate");
+      const seeded = pages[PAGE_FILE.exec(path)?.[1]]?.[0];
+      if (seeded) add(seeded, html, "public, max-age=0, must-revalidate");
+    }
     else if (path === "/sw.js") {
       add(assetPath(path), body, "no-cache", true);
       add(path, body, "no-cache", true); // workers registered at /sw.js before update to this one: the original imports paths that are gone
@@ -566,7 +619,7 @@ function compileShell(shell) {
     const url = new URL(reference, new URL(path, "http://shadow.invalid"));
     if (!sources.has(url.pathname)) return original;
     return `${quote}${slot(`a${url.pathname}`)}${url.search}${url.hash}${quote}`;
-  }).replace(marked, (m, run) => slot(`c${run}`));
+  }).replace(marked, (m, run) => slot(`c${run}`)).replaceAll(PAGES_MARKER, () => slot("!pg")).replaceAll(CIPHER_MARKER, () => slot("!cf"));
   // The page's own stylesheets, for the Google Fonts they @import (font cipher).
   const linkedCss = (path, html) => [...html.matchAll(/href=["']([^"']+\.css)["']/g)]
     .map((m) => sources.get(new URL(m[1], new URL(path, "http://shadow.invalid")).pathname) ?? "").join("\n");
@@ -602,6 +655,7 @@ function compileShell(shell) {
     const minified = minifyAsset("/sw.js", source.replace("const UI_ASSETS = null;", () => `const UI_ASSETS = ${UI_ASSETS};`).replace(STOMP_SW_LINE, () => `const STOMP_SW = ${STOMP_MARK};`));
     if (!minified.includes(UI_ASSETS)) throw new Error("[obfuscation] sw.js lost its UI_ASSETS marker in minification");
     if (minified.split(STOMP_MARK).length !== 2) throw new Error("[obfuscation] sw.js lost its STOMP_SW marker in minification");
+    if (sources.get("/sw.js").includes(PAGES_MARKER) && !minified.includes(PAGES_MARKER)) throw new Error("[obfuscation] sw.js lost its pages marker in minification");
     sw = encodeParts(compile(render("/sw.js", moveRuntime(minified)).replace(UI_ASSETS, () => slot("!ui")).replace(STOMP_MARK, () => slot("!stomp"))));
   }
   // The CSS/JS the worker precaches, by original path (assetPath() of each, per site).
@@ -716,6 +770,8 @@ function buildSite(seed, shell, reserved) {
         else if (rest === "ui") v = JSON.stringify(t.assets.map(assetPath));
         else if (rest === "stomp") v = JSON.stringify(stomp.worker);
         else if (rest === "vw") v = virtualWasm;
+        else if (rest === "pg") v = JSON.stringify(pages);
+        else if (rest === "cf") v = JSON.stringify(table);
         else if (rest === "mf") v = JSON.stringify([basename("/controller/controller.inject.js"), virtualWasm, basename("/scramjet/scramjet.js")].filter(Boolean));
     }
     if (v === undefined) throw new Error(`[obfuscation] no value for template slot ${key}`);
@@ -738,9 +794,13 @@ function buildSite(seed, shell, reserved) {
   const cipher = createFontCipher(table);
   const fontUrl = (key) => assetPath(`/fonts/${key}.ttf`).replace(/\.js$/, ".ttf");
   for (const [key, font] of cipher.fonts) add([[fontUrl(key)]], font, LONG, `font:${key}`);
+  const pages = seededPages(seed, t.files.keys(), new Set([...reserved, runtimeDir, config.prefix.slice(1, -1), assetDir]), cipher);
 
   const page = (path, { parts, css, bytes }) => {
-    if (path.endsWith(".html")) add([[path, REVALIDATE]], Buffer.from(cipher.render(fill(parts, value), fontUrl, css)), REVALIDATE, path);
+    if (path.endsWith(".html")) {
+      const seeded = pages[PAGE_FILE.exec(path)?.[1]]?.[0];
+      add([[path, REVALIDATE], ...(seeded ? [[seeded, REVALIDATE]] : [])], Buffer.from(withStudyText(cipher.render(fill(parts, value), fontUrl, css, { title: framedOnly(path) }))), REVALIDATE, path);
+    }
     // The path changes whenever the file does; the original URL gets the same renamed copy, never a mismatched one.
     else add([[assetPath(path), LONG], [path, REVALIDATE]], fillBytes(bytes, value), LONG, path);
   };
@@ -773,7 +833,8 @@ function buildSite(seed, shell, reserved) {
 /** Internals for test/obfuscation.test.mjs. */
 export const __testing = { prepareShell, referenceSite, buildSite };
 
-export function installObfuscation(app, { publicPath, runtime = new Map() }) {
+/** `pass`: shadow-ops' createPagePass(), or null for the header-only swap. */
+export function installObfuscation(app, { publicPath, runtime = new Map(), pass = null }) {
   const enabled = process.env.SHADOW_OBFUSCATE !== "off";
   const seed = process.env.SHADOW_UI_SEED || crypto.randomBytes(16).toString("hex");
   const listedDomain = domainMatcher(process.env.SHADOW_DOMAINS);
@@ -782,11 +843,23 @@ export function installObfuscation(app, { publicPath, runtime = new Map() }) {
   const maxSites = Math.max(1, Number(process.env.SHADOW_SITE_CACHE) || 300);
   let shell; // prepareShell(), once, and only when obfuscation is on
   const sites = new Map(); // listed domain ("" = default) -> site, least recently used first
+  const seedOf = (domain) => (domain ? derive(seed, `host:${domain}`).toString("hex") : seed);
+  let libMounted = false;
+  // One seeded path per domain for the ad network's loader: "/<6 letters>/<8 letters>.js".
+  const libPath = (host) => {
+    const built = site(host);
+    if (built.libPath) return built.libPath;
+    const domain = listedDomain(host) ?? "";
+    const prefix = built.config.prefix.slice(1, -1);
+    let dir;
+    for (let n = 0; !dir || reserved.has(dir) || dir === prefix || `/${dir}` === built.cloudPath; n++) dir = word(derive(seedOf(domain), `lib${n}`), 6);
+    return (built.libPath = `/${dir}/${word(derive(seedOf(domain), "libfile"), 8)}.js`);
+  };
   const site = (host) => {
     const domain = listedDomain(host) ?? "";
     let built = sites.get(domain);
     if (built) sites.delete(domain); // re-added below, as the most recently used
-    else built = buildSite(domain ? derive(seed, `host:${domain}`).toString("hex") : seed, (shell ??= prepareShell(publicPath, runtime)), reserved);
+    else built = buildSite(seedOf(domain), (shell ??= prepareShell(publicPath, runtime)), reserved);
     sites.set(domain, built);
     if (sites.size > maxSites) sites.delete(sites.keys().next().value);
     return built;
@@ -794,12 +867,21 @@ export function installObfuscation(app, { publicPath, runtime = new Map() }) {
 
   app.get("/v1/api/config", (req, res) => {
     res.set("Cache-Control", "no-store");
+    // lib: where this domain serves the ad network's loader (ad-loader.mjs), when index.js mounts it.
+    // stomp: STomp's seeded layout for Roblox's sites (stomp.mjs).
     if (!enabled) return res.json({ stomp: stompLayout().client });
     const built = site(req.hostname);
-    res.json({ ...built.config, stomp: built.stomp.client });
+    res.json({ ...built.config, ...(libMounted ? { lib: libPath(req.hostname) } : {}), stomp: built.stomp.client });
   });
   if (!enabled) return;
   site(); // build the default site at startup, so a broken source fails now and not on a request
+
+  // Whether this request may see Shadow itself rather than the decoy: with a page pass gate, only with a
+  // valid pass; without one, only when asked as the decoy's loader and Shadow's own tabs ask.
+  const mayShowShadow = (req) => {
+    if (pass) return pass.check(req);
+    return req.get(DECOY_HEADER) === "XMLHttpRequest" || (req.get("Sec-Fetch-Dest") === "iframe" && req.get("Sec-Fetch-Site") === "same-origin");
+  };
 
   app.use((req, res, next) => {
     if (req.method !== "GET" && req.method !== "HEAD") return next();
@@ -813,7 +895,23 @@ export function installObfuscation(app, { publicPath, runtime = new Map() }) {
     if (path === "/privacy") path = "/privacy.html";
     const asset = site(req.hostname).served.get(path);
     if (!asset) return next();
-    res.set("Cache-Control", asset.cache);
+    if (DECOY && path.endsWith(".html")) {
+      res.vary(DECOY_HEADER).vary("Sec-Fetch-Dest").vary("Sec-Fetch-Site");
+      // Shadow's own tabs frame its pages: those skip the decoy, a direct visit never does.
+      const ownFrame = req.get("Sec-Fetch-Dest") === "iframe" && req.get("Sec-Fetch-Site") === "same-origin";
+      if (req.get(DECOY_HEADER) !== "XMLHttpRequest" && !ownFrame) return res.set("Cache-Control", "no-cache").type("html").send(DECOY);
+      // Both of those headers are trivial to forge, so with a page pass gate the real page also needs a
+      // valid page pass. A framed request without one gets the decoy, whose loader mints the pass and
+      // swaps; an explicit real-page request without one gets 403 (the service worker's precache skips it).
+      if (pass) {
+        res.vary("Cookie").vary("X-Shadow-Pass");
+        if (!pass.check(req)) {
+          res.set("Cache-Control", "no-store").type("html");
+          return req.get(DECOY_HEADER) === "XMLHttpRequest" ? res.status(403).send(DECOY) : res.send(DECOY);
+        }
+      }
+    }
+    res.set("Cache-Control", DECOY && pass && path.endsWith(".html") ? "private, no-store" : asset.cache);
     if (asset.worker) res.set("Service-Worker-Allowed", "/"); // registered with scope "/" from outside its folder
     res.set("ETag", asset.etag);
     res.vary("Host"); // one URL, a different body per domain: shared caches must not mix them
@@ -831,15 +929,51 @@ export function installObfuscation(app, { publicPath, runtime = new Map() }) {
     if (asset.job.gzip || !req.acceptsEncodings("gzip")) return send(asset.job);
     asset.job.want().then(send, next);
   });
+  const page = (path, host) => {
+    const asset = site(host).served.get(path);
+    if (!asset) return undefined;
+    const bytes = asset.job.body ?? gunzipSync(asset.job.gzip);
+    return path.endsWith(".wasm") ? Buffer.from(bytes) : bytes.toString();
+  };
   return {
-    page: (path, host) => {
-      const asset = site(host).served.get(path);
-      if (!asset) return undefined;
-      const bytes = asset.job.body ?? gunzipSync(asset.job.gzip);
-      return path.endsWith(".wasm") ? Buffer.from(bytes) : bytes.toString();
+    page,
+    /**
+     * Answers a missing path. Shadow's own 404 names the site, so until the visitor may see Shadow (see
+     * mayShowShadow) it is the decoy site's 404 instead: a made-up URL on any domain or mirror looks like the
+     * study site. Not cacheable by shared caches (Bunny included): the answer depends on the pass.
+     */
+    notFound(req, res) {
+      res.status(404);
+      if (DECOY) {
+        res.vary(DECOY_HEADER).vary("Sec-Fetch-Dest").vary("Sec-Fetch-Site");
+        if (pass) res.vary("Cookie").vary("X-Shadow-Pass");
+        res.set("Cache-Control", "private, no-store");
+        if (!mayShowShadow(req)) return res.type("html").send(NOT_FOUND);
+      }
+      res.vary("Host");
+      const shadow404 = page("/404.html", req.hostname);
+      if (shadow404) return res.type("html").send(shadow404);
+      res.sendFile(join(publicPath, "404.html"));
     },
     wispPath: (host) => site(host).wispPath,
+    /** Serve `handle` at each domain's seeded ad-loader path, and announce it in /v1/api/config. */
+    mountLib(handle) {
+      libMounted = true;
+      app.use((req, res, next) => (req.method === "GET" && req.path === libPath(req.hostname) ? handle(req, res) : next()));
+    },
     proxyConfig: (host) => site(host).config,
     stomp: (host) => site(host).stomp,
+    // One seeded path segment per domain for a service mounted under it (astra.mjs), e.g. "/kfqzpa".
+    // Six letters, so it can't be the five-letter asset or runtime folders or the seven-letter Wisp path;
+    // `avoid` lists names the mounted service treats as its own routes.
+    cloudPath: (host, avoid = new Set()) => {
+      const built = site(host);
+      if (built.cloudPath) return built.cloudPath;
+      const domain = listedDomain(host) ?? "";
+      const prefix = built.config.prefix.slice(1, -1);
+      let name;
+      for (let n = 0; !name || reserved.has(name) || avoid.has(name) || name === prefix; n++) name = word(derive(seedOf(domain), `cloud${n}`), 6);
+      return (built.cloudPath = `/${name}`);
+    },
   };
 }

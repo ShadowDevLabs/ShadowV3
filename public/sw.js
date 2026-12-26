@@ -54,7 +54,7 @@ self.addEventListener("message", (event) => toStomp("message", event));
 // Bump to invalidate the static cache when a change can't wait for the background refresh.
 const STATIC_CACHE = "shadow-static-v3";
 // Shadow's own HTML pages, kept for offline use (network first, see pageRequest()).
-const PAGE_CACHE = "shadow-pages-v2";
+const PAGE_CACHE = "shadow-pages-v3";
 const CACHEABLE_EXT = /\.(css|js|mjs|png|jpe?g|svg|ico|webp|gif|woff2?|ttf|otf|json|wasm)$/i;
 // Never cache: the proxy runtime routes, the live config/transport, API responses.
 const NO_CACHE = /^\/(wisp|webclient|epoxy|libcurl|v1\/api)(\/|$)/;
@@ -100,7 +100,6 @@ const PRECACHE_PAGES = [
   "/pages/new.html",
   "/pages/home.html",
   "/pages/books.html",
-  "/pages/games.html",
   "/pages/history.html",
   "/pages/downloads.html",
   "/pages/settings.html",
@@ -127,19 +126,61 @@ const pageKey = (url) => url.origin + url.pathname;
 // With obfuscation on, the server fills this with its random CSS/JS paths, replacing the ones in
 // PRECACHE_ASSETS. Older cached CSS/JS is dropped on activate.
 const UI_ASSETS = null;
+// With obfuscation on, the server swaps the marker for { name: [seeded path, ...] }: Shadow's pages
+// at their seeded paths, precached too. Unobfuscated it stays a String (see tabs.js).
+const SEEDED_PAGES = Object("__shadow_pages__");
+
+// Without this header the server answers shell pages with its decoy.
+const REAL_PAGE = { "X-Requested-With": "XMLHttpRequest" };
+
+// Origin-local page pass only. Storage errors must never stall cookie users.
+function pagePassStore() {
+  return new Promise(function (resolve) {
+    var timer = setTimeout(fail, 1500), finished = false;
+    function finish(result) { finished = true; clearTimeout(timer); resolve(result || ""); }
+    function fail() { finish(""); }
+    try {
+      var open = indexedDB.open("shadow-page-pass", 1);
+      open.onupgradeneeded = function () { open.result.createObjectStore("passes"); };
+      open.onerror = open.onblocked = fail;
+      open.onsuccess = function () {
+        var db = open.result;
+        try {
+          if (finished) return;
+          var tx = db.transaction("passes", "readonly");
+          var store = tx.objectStore("passes");
+          var op = store.get("current");
+          tx.onabort = fail;
+          tx.oncomplete = function () { finish(op.result); };
+        } catch (e) { fail(); } finally { db.close(); }
+      };
+    } catch (e) { fail(); }
+  });
+}
+
+const shellPages = new Set([...PRECACHE_PAGES, "/index.html",
+  ...(SEEDED_PAGES instanceof String ? [] : Object.values(SEEDED_PAGES).map(([path]) => path))]);
+
+function pageHeaders(token) {
+  return token ? { ...REAL_PAGE, "X-Shadow-Pass": token } : REAL_PAGE;
+}
 
 async function precache() {
   if (DEV) return;
   const pages = await caches.open(PAGE_CACHE);
   const assets = await caches.open(STATIC_CACHE);
+  const token = await pagePassStore();
   const add = async (cache, path, key) => {
     try {
-      const res = await fetch(path, { credentials: "same-origin" });
+      const protectedPage = cache === pages && new URL(path, self.location.origin).origin === self.location.origin;
+      const res = await fetch(path, { credentials: "same-origin", headers: pageHeaders(protectedPage && token),
+        redirect: protectedPage && token ? "error" : "follow" });
       if (res.ok && res.type === "basic") await cache.put(key, res);
     } catch {}
   };
   await Promise.all([
-    ...PRECACHE_PAGES.map((path) => add(pages, path, self.location.origin + path)),
+    ...[...PRECACHE_PAGES, ...(SEEDED_PAGES instanceof String ? [] : Object.values(SEEDED_PAGES).map(([path]) => path))]
+      .map((path) => add(pages, path, self.location.origin + path)),
     ...(UI_ASSETS ? [...UI_ASSETS, ...PRECACHE_ASSETS.filter((path) => !/\.(?:css|m?js)$/.test(path))] : PRECACHE_ASSETS)
       .map((path) => add(assets, path, path)),
   ]);
@@ -148,8 +189,14 @@ async function precache() {
 /** Navigations to Shadow's own pages: network first, cached copy when offline. */
 async function pageRequest(request, url) {
   const cache = await caches.open(PAGE_CACHE);
+  // A top-level navigation gets the decoy first (src/server/decoy.html); its own script swaps to the real
+  // page after the person interacts, so whatever reads the page as it loads — filter extensions included —
+  // sees only the study page, on every visit. Sub-resource page fetches and the precache ask for the real
+  // page directly. "manual" keeps redirects legal for a navigation.
+  const real = request.destination !== "document";
   try {
-    const res = await fetch(request);
+    const token = real && url.origin === self.location.origin && shellPages.has(url.pathname) ? await pagePassStore() : "";
+    const res = await fetch(url.href, { credentials: "same-origin", headers: real ? pageHeaders(token) : {}, redirect: "manual" });
     if (res.ok && res.type === "basic") cache.put(pageKey(url), res.clone());
     return res;
   } catch (e) {
@@ -197,13 +244,16 @@ self.addEventListener("message", (event) => {
 // Scramjet's rewrite on the shell's thread again (about a second for a few MB of JS). Responses the
 // site lets browsers cache (max-age / immutable, no cookies involved) are kept here, after the
 // rewrite, until they expire. Keyed by the real URL: proxied URLs carry per-session ids.
-const REWRITE_CACHE_VERSION = 1;
+const REWRITE_CACHE_VERSION = 2; // 2: entries carry x-shadow-size for the byte budget
 // Largest response kept, per kind of request.
 const REWRITE_LIMITS = { script: 12e6, style: 4e6, worker: 12e6, sharedworker: 12e6, font: 4e6, image: 2e6 };
-const REWRITE_MAX_ENTRIES = 2500;
+// Bytes kept in all. Past this, expired entries and then the oldest go, down to 80% of it: an entry
+// count alone let a few sites' scripts and images fill hundreds of MB.
+const REWRITE_MAX_BYTES = 15e6;
 const REWRITE_MAX_AGE = 7 * 24 * 3600;
 let rewriteSetup = null;
-let rewritePuts = 0;
+let rewriteBytes = null; // the cache's size, known once the worker has trimmed it
+let rewriteTrim = null;
 
 function rewriteCacheSetup() {
   rewriteSetup ??= fetch("/v1/api/config", { cache: "no-store" })
@@ -241,6 +291,21 @@ function cacheLifetime(response) {
   return life >= 300 ? Math.min(life, REWRITE_MAX_AGE) : 0;
 }
 
+/** Drops expired entries, and when the cache is over REWRITE_MAX_BYTES the oldest (keys() lists oldest first). Returns the bytes left. */
+async function trimRewriteCache(cache) {
+  const entries = await Promise.all((await cache.keys()).map(async (key) => [key, (await cache.match(key))?.headers]));
+  const size = (headers) => Number(headers?.get("x-shadow-size") || 0);
+  let total = entries.reduce((sum, [, headers]) => sum + size(headers), 0);
+  const trimTo = total > REWRITE_MAX_BYTES ? REWRITE_MAX_BYTES * 0.8 : Infinity;
+  const now = Date.now();
+  for (const [key, headers] of entries) {
+    if (Number(headers?.get("x-shadow-expires")) > now && total <= trimTo) continue;
+    total -= size(headers);
+    await cache.delete(key);
+  }
+  return total;
+}
+
 async function proxiedRequest(event) {
   const request = event.request;
   // Not request.cache "reload": frames Shadow opens get it on every subresource, not just hard reloads.
@@ -269,11 +334,13 @@ async function proxiedRequest(event) {
         if (body.byteLength > maxBytes) return;
         const headers = new Headers(copy.headers);
         headers.set("x-shadow-expires", String(Date.now() + life * 1000));
+        headers.set("x-shadow-size", String(body.byteLength));
         await cache.put(key, new Response(body, { status: 200, statusText: copy.statusText, headers }));
-        // Every 50 writes: over the limit, drop the oldest batch (keys() lists oldest first).
-        if (++rewritePuts % 50) return;
-        const keys = await cache.keys();
-        if (keys.length > REWRITE_MAX_ENTRIES) await Promise.all(keys.slice(0, 250).map((k) => cache.delete(k)));
+        if (rewriteBytes !== null) rewriteBytes += body.byteLength;
+        if (rewriteBytes === null || rewriteBytes > REWRITE_MAX_BYTES) {
+          rewriteTrim ??= trimRewriteCache(cache).then((total) => (rewriteBytes = total)).finally(() => (rewriteTrim = null));
+          await rewriteTrim;
+        }
       })().catch(() => {}),
     );
   }
