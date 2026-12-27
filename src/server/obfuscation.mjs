@@ -847,10 +847,14 @@ export function installObfuscation(app, { publicPath, runtime = new Map(), pass 
     return built;
   };
 
+  // Relays with their own hostname and TLS, for browsers that can reach them (public/assets/js/routes.js).
+  const directRelays = (process.env.SHADOW_DIRECT_RELAYS ?? "").split(",").map((s) => s.trim()).filter((s) => /^wss:\/\/[^?#\s]+\/$/.test(s));
   app.get("/v1/api/config", (req, res) => {
     res.set("Cache-Control", "no-store");
     // lib: where this domain serves the ad network's loader (ad-loader.mjs), when index.js mounts it.
-    res.json(enabled ? { ...site(req.hostname).config, ...(libMounted ? { lib: libPath(req.hostname) } : {}) } : {});
+    // relays: only for browsers with a page pass, so asking for the config doesn't list them.
+    const relays = directRelays.length && (!pass || pass.check(req)) ? { relays: directRelays } : {};
+    res.json(enabled ? { ...site(req.hostname).config, ...(libMounted ? { lib: libPath(req.hostname) } : {}), ...relays } : relays);
   });
   if (!enabled) return;
   site(); // build the default site at startup, so a broken source fails now and not on a request
@@ -935,8 +939,8 @@ export function installObfuscation(app, { publicPath, runtime = new Map(), pass 
       res.sendFile(join(publicPath, "404.html"));
     },
     wispPath: (host) => site(host).wispPath,
-    /** The home relay tunnel's path: the Wisp path and one more seeded folder. */
-    homePath: (host) => (site(host).homePath ??= site(host).wispPath + word(derive(seedOf(listedDomain(host) ?? ""), "home"), 7) + "/"),
+    /** For a member add-on's own tunnel: the Wisp path and one more seeded folder, which Caddy can tell by its shape. */
+    addonPath: (host) => (site(host).addonPath ??= site(host).wispPath + word(derive(seedOf(listedDomain(host) ?? ""), "addon"), 7) + "/"),
     /** Serve `handle` at each domain's seeded ad-loader path, and announce it in /v1/api/config. */
     mountLib(handle) {
       libMounted = true;

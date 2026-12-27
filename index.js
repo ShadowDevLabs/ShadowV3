@@ -22,7 +22,6 @@ import { createAdLoader } from "./src/server/ad-loader.mjs";
 import { createMetrics } from "./src/server/metrics.mjs";
 import { syncRouter } from "./src/server/sync.js";
 import { clientKey, rateLimit } from "./src/server/ratelimit.js";
-import { pipeToBroker } from "./src/server/accounts/home.mjs";
 import { loadSignupGuard } from "./src/server/accounts/signup-guard.mjs";
 import { dusqRouter } from "./src/server/dusq.mjs";
 import { faviconRoute } from "./src/server/favicons.mjs";
@@ -74,7 +73,7 @@ app.use(compression());
 const accountService = process.env.SHADOW_ACCOUNT_ORIGIN
   ? (await import("./src/server/accounts/index.mjs")).accounts(process.env, fetch, fetch, await loadSignupGuard(), {
       // `obfuscation` is set further down, before any request arrives.
-      homePath: (host) => homePath(host),
+      addonPath: (host) => obfuscation?.addonPath(host) ?? "/g4n8q2x/h7m3k9r/",
     })
   : null;
 // Older shells can still ask for access or submit a join after the player is paused.
@@ -83,7 +82,7 @@ app.all(["/v1/api/account/access/roblox", "/v1/api/native-join"], (_req, res) =>
 );
 // CDN (Bunny) mirror hostnames for account approval, posted with SHADOW_CDN_KEY.
 if (accountService) app.use("/v1/api/cdn-hosts", accountService.cdnHosts);
-if (accountService?.homeBroker) app.use("/v1/api/home-broker", accountService.homeBroker);
+accountService?.addon?.mount(app);
 if (accountService) app.use(accountService.middleware);
 // app.get("/v1/api/account/access/roblox", async (req,res) => res.set("Cache-Control","no-store").sendStatus(!accountService || await accountService.allowed(req,"roblox") ? 204 : 403));
 app.get("/v1/api/account/ads", (_req,res) => res.set("Cache-Control","no-store").json({ showAds:true }));
@@ -995,22 +994,15 @@ async function openAdminLive(req, socket, head) {
   });
 }
 
-// Where a mirror's tabs open their home relay tunnel (src/server/accounts/home.mjs): two folders, so Caddy
-// can tell it from the plain Wisp path by its shape.
-const homePath = (host) => obfuscation?.homePath(host) ?? "/g4n8q2x/h7m3k9r/";
 server.on("upgrade", (req, socket, head) => {
   try { watchRequest(req, true); } catch {}
-  if (accountService?.isLoginHost(req.headers.host)) {
-    // A member's home computer dialing in.
-    if (accountService.homeBroker && req.url === "/home/link") return pipeToBroker(req, socket, head, "/link", upgradeIp(req));
-    return socket.end();
-  }
+  if (accountService?.addon?.upgrade(req, socket, head, upgradeIp(req), accountService.isLoginHost(req.headers.host))) return;
+  if (accountService?.isLoginHost(req.headers.host)) return socket.end();
   if (req.url.split("?")[0] === ADMIN_LIVE_PATH) return void openAdminLive(req, socket, head).catch(() => socket.destroy());
   // The Host header without its port (also for [ipv6]:port).
   const wispPath = obfuscation?.wispPath(req.headers.host?.replace(/:\d+$/, "")) ?? "/g4n8q2x/";
   const path = req.url.split("?")[0];
   if (astra.enabled && astra.upgrade(req, socket, head, req.headers.host?.replace(/:\d+$/, "") ?? "")) return;
-  if (accountService?.homeBroker && path === homePath(req.headers.host?.replace(/:\d+$/, ""))) return pipeToBroker(req, socket, head, "/tunnel", upgradeIp(req));
   if (path.endsWith(wispPath + "wt")) relayWebTransport(req, socket, head);
   else if (req.url.endsWith(wispPath)) {
     if (!admitWisp(socket, req)) return socket.destroy();

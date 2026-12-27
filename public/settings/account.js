@@ -57,10 +57,3 @@ if (account.enabled) {
     sync?.emit?.();
   });
 }
-
-// Home Relay (shadow://relay), where this mirror's account service offers it.
-fetch("/v1/api/account/enabled", { cache: "no-store" })
-  .then((r) => (r.ok ? r.json() : {}))
-  .then((c) => (document.getElementById("homeRelaySection").hidden = !(c.enabled && c.home)))
-  .catch(() => {});
-document.getElementById("homeRelayOpen").addEventListener("click", () => window.top?.tabs?.createTab("shadow://relay"));

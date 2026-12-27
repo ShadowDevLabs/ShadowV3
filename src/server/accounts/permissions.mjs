@@ -5,7 +5,10 @@ const AI_PLAN_ROLES = {
   aiPlus: ["1192301226516299797"], // Shadow Plus
   aiPremium: ["1196194973125718066"], // Shadow Premium
 };
+import { addonFeatures } from "../member-addon.mjs";
+
 export const features = {
+  ...addonFeatures,
   noAds: "No ads",
   roblox: "Roblox player",
   ai: "Shadow AI",
@@ -16,7 +19,6 @@ export const features = {
   aiPremium: "Shadow AI: Shadow Premium plan",
   cloudPriority: "Cloud games: skip the line",
   desktop: "Desktops: your own PCs in Shadow",
-  homeRelay: "Home relay: browse through your own computer",
 };
 // Who skips the cloud-games line at first, besides the premium roles (add Supporter etc. in the admin panel).
 const CLOUD_PRIORITY_ROLES = ["boost", ...AI_PLAN_ROLES.aiPlus, ...AI_PLAN_ROLES.aiPremium];
@@ -52,7 +54,7 @@ export function permissionStore(db, premiumRoles) {
           ? ["boost", ...premiumRoles]
           : key === "cloudPriority"
             ? [...new Set([...CLOUD_PRIORITY_ROLES, ...premiumRoles])]
-          : key === "desktop"
+          : key === "desktop" || Object.hasOwn(addonFeatures, key)
             ? [...new Set([...AI_PLAN_ROLES.aiPremium, ...premiumRoles])]
           : Object.hasOwn(AI_PLAN_ROLES, key)
             ? AI_PLAN_ROLES[key]
