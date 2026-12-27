@@ -74,6 +74,7 @@ const accountService = process.env.SHADOW_ACCOUNT_ORIGIN
   ? (await import("./src/server/accounts/index.mjs")).accounts(process.env, fetch, fetch, await loadSignupGuard(), {
       // `obfuscation` is set further down, before any request arrives.
       addonPath: (host) => obfuscation?.addonPath(host) ?? "/g4n8q2x/h7m3k9r/",
+      builtPage: (path, host) => obfuscation?.page(path, host),
     })
   : null;
 // Older shells can still ask for access or submit a join after the player is paused.

@@ -119,8 +119,9 @@ const perkNames = {
 let lastPerks = "";
 let userName = "";
 function display(status) {
-  // Opened by Desktops in a normal browser tab for a sign-in: back there once it's done.
-  if (!embedded && params.get("next") === "desktops") return location.replace("/desktops");
+  // Another page of this site sent them here to sign in: back there once it's done.
+  const next = params.get("next");
+  if (!embedded && next && /^\/?[a-z]+(\/[\w-]+)*$/.test(next)) return location.replace("/" + next.replace(/^\//, ""));
   el("resumeSession").hidden = true;
   if (status.name) userName = status.name;
   el("title").textContent = userName ? "Hey, " + userName : "My Account";
@@ -152,6 +153,8 @@ function display(status) {
         : [make("span", "none", "Standard access")]),
     );
   }
+  el("upgrade").hidden = !status.upgrade;
+  el("upgrade").onclick = () => (embedded ? send("open-premium") : location.assign(status.upgrade));
   showGames(status);
   el("discord-status").textContent = status.linked
     ? "Connected · roles sync automatically"

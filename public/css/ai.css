@@ -1399,3 +1399,16 @@ select:focus-visible {
     max-width: 90%;
   }
 }
+
+/* Beside whatever a plan stops: opens shadow://premium. */
+.upgrade-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-light);
+  font: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}

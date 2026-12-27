@@ -1,6 +1,7 @@
 import { renderMarkdown } from "/dist/markdown.js";
 
 import { confirmRemoval } from "/assets/js/ui.js";
+import { openPremium } from "/assets/js/premium.js";
 import { SettingsManager } from "/assets/js/settings_manager.js";
 
 const textarea = document.querySelector(".input-container textarea");
@@ -65,6 +66,14 @@ const PLANS = {
 };
 let tier = "free"; // this visitor's plan, as the server reported it
 let canUpload = false; // shows the upload button
+function upgradeLink() {
+  const link = document.createElement("button");
+  link.type = "button";
+  link.className = "upgrade-link";
+  link.textContent = "See Premium";
+  link.addEventListener("click", () => openPremium("aiPremium"));
+  return link;
+}
 /** Whether this visitor's plan is below the one `option` (a model) needs. */
 const lockedFor = (option) => PLANS[option.dataset.tier ?? "free"].rank > PLANS[tier].rank;
 let pending = []; // uploads waiting for the next message: { name, part }
@@ -439,7 +448,8 @@ function setModel(value) {
   // Clicked or picked with the keyboard: say which plan it needs instead of choosing it.
   if (lockedFor(option)) {
     composerHint.classList.add("warn");
-    composerHint.textContent = `${option.text} needs the ${PLANS[option.dataset.tier].name} plan.`;
+    composerHint.textContent = `${option.text} needs the ${PLANS[option.dataset.tier].name} plan. `;
+    composerHint.append(upgradeLink());
     return;
   }
   modelSelector.value = value;
@@ -603,6 +613,7 @@ function renderUsage() {
   note.textContent = out
     ? "You're out for now. Come back when it resets."
     : PLANS[tier].next;
+  if (tier !== "premium") note.append(" ", upgradeLink());
   usageCard.classList.toggle("out", out);
   usageCard.replaceChildren(head, ...rows, note);
   usageCard.hidden = false;

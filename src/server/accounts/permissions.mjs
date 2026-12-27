@@ -22,6 +22,8 @@ export const features = {
 };
 // Who skips the cloud-games line at first, besides the premium roles (add Supporter etc. in the admin panel).
 const CLOUD_PRIORITY_ROLES = ["boost", ...AI_PLAN_ROLES.aiPlus, ...AI_PLAN_ROLES.aiPremium];
+/** The roles that are Shadow Premium: ours, and any set in DISCORD_PREMIUM_ROLE_IDS. */
+export const premiumRolesOf = (roles) => [...new Set([...AI_PLAN_ROLES.aiPremium, ...roles])];
 export function permissionStore(db, premiumRoles) {
   db.exec("BEGIN IMMEDIATE");
   try {

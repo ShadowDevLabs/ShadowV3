@@ -201,6 +201,17 @@ Use a private window to check a guest against a restricted feature (for example 
 
 Passwords use Argon2id with a random 128-bit salt per account, 64 MiB of memory and three passes. Account management runs on a separate browser origin. Discord user tokens are never persisted.
 
+### Selling Premium
+
+`shadow://premium` shows what Premium has, and every locked feature opens it: Home Relay, Desktops, AI plans, the cloud-games line, "Go ad-free". It lists only what the rules above give the Premium role and not everyone, and what this server has switched on, so if **No ads** isn't on it, that rule doesn't include Premium. Wording and payment links: `src/server/accounts/premium.mjs`.
+
+Whoever doesn't have all of it also sees a card on the home page, a pill on the new tab page, "Get Premium" in the menu, and a reminder on the new tab page at most every three days (never on their first day; two weeks after "Not now"). Members see none of this.
+
+| Variable | Default | |
+| --- | --- | --- |
+| `SHADOW_PREMIUM_URL` | `https://discord.gg/goshadow` | Where the main button goes, e.g. the Discord shop page |
+| `SHADOW_PREMIUM_PRICE` | none | Shown as written, e.g. `$4.99 a month` |
+
 ## Desktops (`shadow://desktops`)
 
 Premium members link their own PCs and use them in a Shadow tab. This is an optional private add-on: its page, server part and PC installer come from the `shadowdesk` repo. Without that repo, Desktops is off and hidden.

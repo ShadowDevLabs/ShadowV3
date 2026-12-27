@@ -1,5 +1,6 @@
 // Home: invites signed-out visitors to make a Shadow account; welcomes members back with their
 // top game, one click from playing it.
+import { getPremium, openPremium } from "/assets/js/premium.js";
 import { getAccount, openAccount, playtime } from "/assets/js/shadow-account.js";
 
 const box = document.getElementById("account");
@@ -37,4 +38,17 @@ if (account.enabled) {
     box.append(avatar, text, join);
   }
   box.hidden = false;
+}
+
+// What Premium has, for whoever doesn't have it.
+const premium = await getPremium();
+if (premium.perks?.length && !premium.owned) {
+  const card = document.getElementById("premium");
+  const text = el("div", null, "text");
+  const missing = premium.perks.filter((p) => !p.have).map((p) => p.title);
+  text.append(el("strong", "Shadow Premium"), el("span", missing.slice(0, 3).join(" · ") + (missing.length > 3 ? " and more" : "") + (premium.price ? ` · ${premium.price}` : "")));
+  const more = el("button", "See what you get");
+  more.addEventListener("click", () => openPremium());
+  card.append(text, more);
+  card.hidden = false;
 }

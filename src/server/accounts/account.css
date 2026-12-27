@@ -634,3 +634,23 @@ button:disabled {
     transform: translateY(10px) scale(0.97);
   }
 }
+
+/* What Premium adds: opens shadow://premium. */
+.upgrade {
+  width: 100%;
+  margin-top: 12px;
+  padding: 10px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.upgrade:hover {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.upgrade[hidden] {
+  display: none;
+}

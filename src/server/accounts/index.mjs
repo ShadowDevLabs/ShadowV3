@@ -3,14 +3,15 @@ import { blockedSignupName } from "./username.mjs";
 import { accountDomains } from "./domains.mjs";
 import { cdnHostRouter, cdnHostStore } from "./cdn-hosts.mjs";
 import { posix } from "node:path";
-import { features, permissionStore } from "./permissions.mjs";
+import { features, permissionStore, premiumRolesOf } from "./permissions.mjs";
+import { premiumOffer } from "./premium.mjs";
 import { createDesktops } from "../desk.mjs";
-import { createAddon } from "../member-addon.mjs";
+import { addonPitches, createAddon } from "../member-addon.mjs";
 import cookieParser from "cookie-parser";
 import { createHash, randomBytes, timingSafeEqual, argon2 } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
-import { mkdirSync, chmodSync } from "node:fs";
+import { mkdirSync, chmodSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -59,7 +60,7 @@ export function accounts(
   discordFetch = fetch,
   lookupDomain = fetch,
   signupFactory,
-  { addonPath = () => "/g4n8q2x/h7m3k9r/" } = {},
+  { addonPath = () => "/g4n8q2x/h7m3k9r/", builtPage = () => null } = {},
 ) {
   const primary = origin(env.SHADOW_ACCOUNT_ORIGIN);
   let cdnHosts;
@@ -220,6 +221,7 @@ export function accounts(
     return {
       permissions: rules.evaluate(groups),
       admin: discord && admins.has(user.discord),
+      premiumRole: premiumRolesOf(roles).some((id) => groups.has(id)),
       linked: !!user.discord,
       premium: discord && !!user.premium,
       booster: discord && !!user.boost,
@@ -246,7 +248,13 @@ export function accounts(
   // A member's own PCs (../desk.mjs); null unless ShadowDesk is installed and SHADOW_DESK_ORIGIN is set.
   const desktops = createDesktops?.({ express, db, env, primary, limit, fail, member });
   // A private extra for some members (../member-addon.mjs); null unless it's installed and configured.
-  const addon = createAddon?.({ express, db, env, primary, limit, fail, member, session: memberSession, approved, isCdn, pathFor: addonPath });
+  const addon = createAddon?.({ express, db, env, primary, limit, fail, member, session: memberSession,
+    account: (req) => (req.accountOrigin === primary ? read(req.cookies?.[accountCookie], "account", primary) : undefined),
+    approved, isCdn, pathFor: addonPath,
+    // shadow://premium with `perk` first: what a Premium page shows to someone without it.
+    locked: (perk, host) => String(builtPage("/premium.html", host) ?? readFileSync(asset("../../../public/premium.html"))).replace(/<body\b/, `<body data-perk="${perk}"`) });
+  const premiumRoles = premiumRolesOf(roles);
+  const offer = premiumOffer({ env, desktops: !!desktops, extra: addon ? addonPitches : [], evaluate: rules.evaluate, premiumRoles });
   const auth = express.Router();
   auth.use(cookieParser());
   auth.use((_req, res, next) => {
@@ -402,13 +410,16 @@ export function accounts(
     renew(raw, req.login, res, central ? accountCookie : null, accountCookieOptions);
     next();
   });
-  auth.post("/status", async (req, res) =>
+  auth.post("/status", async (req, res) => {
+    const status = await member(req.login.uid);
+    const { url, owned } = offer(status.permissions, status.premiumRole);
     res.json({
-      ...(await member(req.login.uid)),
+      ...status,
+      upgrade: owned ? null : url,
       name: sql("SELECT name FROM users WHERE id=?").get(req.login.uid)?.name,
       ...gameStats(req.login.uid),
-    }),
-  );
+    });
+  });
   desktops?.routes(auth);
   async function guildRoles() {
     const r = await discordFetch(
@@ -589,7 +600,9 @@ export function accounts(
     next();
   });
   shell.get("/enabled", (req, res) =>
-    res.json({ enabled: true, primary, fallback: fallback(req.accountOrigin), ...(desktops && { desktops: true }), member: !!read(req.cookies[shellCookie], "mirror", req.accountOrigin) }),
+    res.json({ enabled: true, primary, fallback: fallback(req.accountOrigin), ...(desktops && { desktops: true }), member: !!read(req.cookies[shellCookie], "mirror", req.accountOrigin),
+      // Premium pages everyone can find: until they have the perk, these open what it is and how to get it.
+      ...(addon && { pages: addon.pages }) }),
   );
   shell.get("/entry.js", (_req, res) =>
     res.sendFile(asset("../../../public/assets/js/account-entry.js")),
@@ -723,6 +736,13 @@ export function accounts(
     if (!sameOrigin(req)) return res.sendStatus(403);
     const login = shellLogin(req);
     res.json((login && (await addon?.extras(login.uid, req))) || {});
+  });
+  // What Premium has, and which of it this visitor has already.
+  shell.get("/premium", async (req, res) => {
+    if (!sameOrigin(req)) return res.sendStatus(403);
+    const login = shellLogin(req);
+    const status = login && (await member(login.uid));
+    res.json({ signedIn: !!login, linked: !!status?.linked, ...offer(status?.permissions ?? null, status?.premiumRole) });
   });
   shell.get("/me", async (req, res) => {
     if (!sameOrigin(req)) return res.sendStatus(403);

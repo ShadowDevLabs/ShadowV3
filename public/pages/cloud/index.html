@@ -25,7 +25,7 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #000; colo
 <body>
 <!-- No allow-popups: the player's page can't open pop-up or pop-under windows. -->
 <iframe id="player" hidden allowfullscreen allow="fullscreen; gamepad; autoplay; clipboard-write; keyboard-map" sandbox="allow-scripts allow-same-origin allow-forms allow-pointer-lock"></iframe>
-<div id="cover"><div id="ring"></div><div id="place" hidden></div><div id="status"></div><button id="again" type="button" hidden></button><div id="perk" hidden>Supporters skip the line. <a class="shadow-account-entry" href="/v1/api/account/start" target="_blank" hidden>Sign in or link Discord</a></div></div>
+<div id="cover"><div id="ring"></div><div id="place" hidden></div><div id="status"></div><button id="again" type="button" hidden></button><div id="perk" hidden>Premium skips the line. <a id="upgrade" href="#">Get Premium</a> or <a class="shadow-account-entry" href="/v1/api/account/start" target="_blank" hidden>Sign in or link Discord</a></div></div>
 <script>
 // A cloud game (src/server/astra.mjs). The server starts a session with its key and answers with the
 // player's URL on this domain; the player then streams over WebRTC straight from the game machine.
@@ -37,6 +37,7 @@ const again = document.getElementById('again');
 const ring = document.getElementById('ring');
 const placeEl = document.getElementById('place');
 const perk = document.getElementById('perk');
+document.getElementById('upgrade').onclick = (e) => { e.preventDefault(); import('/assets/js/premium.js').then((m) => m.openPremium('cloudPriority')); };
 // The player keeps its session here (sessionStorage is shared by the whole tab on this origin).
 const SESSION_KEY = 'cg-stream-session';
 let base = '';

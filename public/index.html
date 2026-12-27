@@ -497,7 +497,7 @@ is “mapped the trail before lunch.”</pre>
             title: "Using an ad blocker?",
             timeout: 30_000,
             buttons: [
-              { label: "Go ad-free", onclick: () => window.tabs?.createTab("shadow://login") },
+              { label: "Go ad-free", onclick: () => import("/assets/js/premium.js").then((m) => m.openPremium("noAds")) },
               { label: "Not now", onclick: () => {} },
             ],
           });
@@ -523,7 +523,7 @@ is “mapped the trail before lunch.”</pre>
         } catch {}
       }
       // Also tells sync to start or stop following the account (sign in/out, Discord link, etc).
-      window.shadowAccount = { refresh: () => (check(), window.tabs?.loadExtras?.().catch(() => {}), window.shadowSync?.checkAccount?.().catch(() => {})) };
+      window.shadowAccount = { refresh: () => (check(), import("/assets/js/premium.js").then((m) => m.getPremium({ fresh: true })), window.tabs?.loadExtras?.().catch(() => {}), window.shadowSync?.checkAccount?.().catch(() => {})) };
       check();
       setInterval(() => member && !document.hidden && check(), 60_000);
       document.addEventListener("visibilitychange", () => member && !document.hidden && check());

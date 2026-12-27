@@ -7,3 +7,5 @@ const addon = existsSync(file) ? await import(file) : null;
 export const createAddon = addon?.createAddon ?? null;
 /** Perks it adds to the admin panel ({key: label}). They start out with the premium roles. */
 export const addonFeatures = addon?.features ?? {};
+/** What it adds to the Premium page (accounts/premium.mjs PITCHES). */
+export const addonPitches = addon?.pitches ?? [];

@@ -550,6 +550,12 @@ body.vertical-tabs .tab.grouped {
   }
 }
 
+/* The one entry that's drawn to be noticed (Get Premium). */
+.shadow-menu-item.accent {
+  color: var(--accent-light);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
 /* ---- toasts ------------------------------------------------------------------ */
 
 #shadow-toasts {

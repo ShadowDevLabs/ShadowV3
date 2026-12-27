@@ -13,6 +13,7 @@ const builtinShortcuts = [
   { name: "Settings", url: "shadow://settings", icon: "/assets/imgs/icons/shortcuts/settings.svg" },
   { name: "My Account", url: "shadow://account", icon: "/assets/imgs/icons/shortcuts/account.svg" },
   { name: "Desktops", url: "shadow://desktops", icon: "/assets/imgs/icons/shortcuts/desktops.svg", needs: "desktops" },
+  { name: "Premium", url: "shadow://premium", icon: "/assets/imgs/icons/shortcuts/premium.svg", needs: "premium" },
   { name: "Roblox", url: "shadow://roblox", icon: "/v1/api/favicon?host=roblox.com&sz=64", soon: true },
 ];
 // What this mirror's account service offers: a shortcut that `needs` something shows only then.
@@ -171,8 +172,16 @@ async function loadShortcuts() {
   fetch("/v1/api/account/enabled", { cache: "no-store" })
     .then((r) => (r.ok ? r.json() : {}))
     .then((c) => {
-      offers = c;
+      offers = { ...offers, ...c };
       if (c.desktops) renderQuickLinks();
+    })
+    .catch(() => {});
+  // Gone once they have it.
+  import("/assets/js/premium.js")
+    .then((m) => m.getPremium())
+    .then((p) => {
+      offers = { ...offers, premium: p.perks?.length && !p.owned };
+      if (offers.premium) renderQuickLinks();
     })
     .catch(() => {});
   const stored = await settings.get("shortcuts");

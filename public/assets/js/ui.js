@@ -188,6 +188,7 @@ function buildMenu(items, depth) {
     else if (item.image) lead.append(h("img", { src: item.image, alt: "", onerror: (e) => e.target.remove() }));
     else if (item.dot) lead.append(h("span", { class: "shadow-menu-dot", style: { background: item.dot } }));
     const row = h("div", { class: "shadow-menu-item", role: "menuitem", title: item.title }, lead, h("span", { class: "shadow-menu-label" }, item.badge && h("img", { class: "shadow-menu-badge", src: item.badge, alt: "", onerror: (e) => e.target.remove() }), item.label ?? ""));
+    if (item.accent) row.classList.add("accent");
     if (item.indent) row.style.paddingLeft = `${10 + item.indent * 14}px`;
 
     if (item.controls) {

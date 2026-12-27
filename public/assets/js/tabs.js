@@ -11,6 +11,7 @@ import { Shield, installShield } from "/assets/js/fingerprint-shield.js";
 import { HistoryHelper } from "/assets/js/history_helper.js";
 import { SettingsManager } from "/assets/js/settings_manager.js";
 import { ExtensionUI } from "/assets/js/extension_ui.js";
+import { getPremium, openPremium, premiumNow, startReminders } from "/assets/js/premium.js";
 import { byId, headOf, qs, titleOf } from "/assets/js/native-dom.js";
 import { cipherText } from "/assets/js/cipher-text.js";
 import { Routes } from "/assets/js/routes.js";
@@ -108,7 +109,7 @@ const googleFavicon = (host) => `/v1/api/favicon?host=${encodeURIComponent(host)
 // Tab-strip names of Shadow's pages (which have no <title>). The games library is titled Books, so a tab list doesn't say "Games".
 const PAGE_TITLES = {
   home: "Home", new: "New Tab", login: "My Account", desktops: "Desktops", admin: "Admin", games: "Books", books: "Books", ai: "AI", credits: "Credits", downloads: "Downloads", music: "Music",
-  extensions: "Extensions", history: "History", privacy: "Privacy", roblox: "Roblox", settings: "Settings", store: "Store",
+  extensions: "Extensions", history: "History", premium: "Premium", privacy: "Privacy", roblox: "Roblox", settings: "Settings", store: "Store",
 };
 const MAX_CLOSED_TABS = 25;
 // Recently closed tabs survive a reload of the shell (but not the browser tab closing).
@@ -198,6 +199,7 @@ const ICON = {
   more: "M240-400q-33 0-56.500-23.500T160-480q0-33 23.500-56.500T240-560q33 0 56.500 23.500T320-480q0 33-23.500 56.500T240-400Zm240 0q-33 0-56.500-23.500T400-480q0-33 23.500-56.500T480-560q33 0 56.500 23.500T560-480q0 33-23.500 56.500T480-400Zm240 0q-33 0-56.500-23.500T640-480q0-33 23.500-56.500T720-560q33 0 56.500 23.500T800-480q0 33-23.500 56.500T720-400Z",
   bookmark: "m354-287 126-76 126 77-33-144 111-96-146-13-58-136-58 135-146 13 111 97-33 143ZM233-120l65-281L80-590l288-25 112-265 112 265 288 25-218 189 65 281-247-149-247 149Z",
   zoom: "M784-120 532-372q-30 24-69 38t-83 14q-109 0-184.5-75.5T120-580q0-109 75.5-184.5T380-840q109 0 184.5 75.5T640-580q0 44-14 83t-38 69l252 252-56 56ZM380-400q75 0 127.5-52.5T560-580q0-75-52.5-127.5T380-760q-75 0-127.5 52.5T200-580q0 75 52.5 127.5T380-400Zm-40-60v-80h-80v-80h80v-80h80v80h80v80h-80v80h-80Z",
+  premium: "m354-247 126-76 126 77-33-144 111-96-146-13-58-136-58 135-146 13 111 97-33 143ZM233-80l65-281L80-550l288-25 112-265 112 265 288 25-218 189 65 281-247-149L233-80Zm247-350Z",
   desktops: "M320-120v-80h80v-80H160q-33 0-56.500-23.500T80-360v-400q0-33 23.500-56.500T160-840h640q33 0 56.500 23.500T880-760v400q0 33-23.500 56.500T800-280H560v80h80v80H320ZM160-360h640v-400H160v400Z",
   fullscreen: "M120-120v-200h80v120h120v80H120Zm520 0v-80h120v-120h80v200H640ZM120-640v-200h200v80H200v120h-80Zm640 0v-120H640v-80h200v200h-80Z",
 };
@@ -219,6 +221,9 @@ firstOffer.catch(() => {});
 // Pages only this member's account has (loadExtras): name -> {name, title, path, aliases}.
 const extraPages = new Map();
 
+/** The word beside a menu entry this visitor would need Premium for. */
+const lockTag = (perk) => (premiumNow().perks?.some((p) => p.key === perk && !p.have) ? "Premium" : undefined);
+
 const isInternal = (url) => url.startsWith("shadow://");
 // Address-bar autocomplete for shadow:// (most useful first; the bar shows five).
 const SHADOW_PAGES = [
@@ -230,6 +235,7 @@ const SHADOW_PAGES = [
   { name: "login", aliases: ["account", "accounts"] },
   { name: "desktops", aliases: ["desktop", "pc", "remote"] },
   { name: "store", aliases: ["extensions", "webstore"] },
+  { name: "premium", aliases: ["upgrade", "plus", "vip"] },
   { name: "history" },
   { name: "downloads" },
   { name: "home" },
@@ -753,12 +759,12 @@ class Tab {
 
   /** Pages and a route of this member's own, if their account has any. Run again when it changes. */
   async loadExtras(offer = accountsOffer()) {
-    const { member } = await offer;
-    let extras = {};
+    const { member, pages } = await offer;
+    let extras = { pages };
     if (member) {
       const r = await fetch("/v1/api/account/extras", { cache: "no-store" });
       if (!r.ok) throw new Error("extras: " + r.status);
-      extras = await r.json();
+      extras = { pages, ...(await r.json()) };
     }
     for (const page of extraPages.values()) {
       SHADOW_PAGES.splice(SHADOW_PAGES.indexOf(page), 1);
@@ -2528,7 +2534,8 @@ class Tab {
         { label: "Page tools", icon: ICON.tools, submenu: () => toolsMenuItems(this) },
         { separator: true },
         ...(accountsEnabled ? [{ label: "My Account", icon: ICON.account, onclick: () => this.createTab("shadow://login") }] : []),
-        ...(desktopsEnabled ? [{ label: "Desktops", icon: ICON.desktops, onclick: () => this.createTab("shadow://desktops") }] : []),
+        ...(accountsEnabled && !premiumNow().owned ? [{ label: "Get Premium", icon: ICON.premium, accent: true, onclick: () => openPremium() }] : []),
+        ...(desktopsEnabled ? [{ label: "Desktops", icon: ICON.desktops, shortcut: lockTag("desktop"), onclick: () => this.createTab("shadow://desktops") }] : []),
         { label: "Settings", icon: ICON.settings, onclick: () => this.createTab("shadow://settings") },
         { label: "Games", icon: ICON.games, onclick: () => this.createTab("shadow://books") },
         { label: "AI", icon: ICON.ai, onclick: () => this.createTab("shadow://ai") },
@@ -2574,7 +2581,7 @@ class Tab {
     return [
       { label: "Roblox (coming soon)", onclick: () => this.createTab("shadow://roblox") },
       { label: "Store", onclick: () => this.createTab("shadow://store") },
-      ...[...extraPages.values()].map((page) => ({ label: page.title, onclick: () => this.createTab("shadow://" + page.name) })),
+      ...[...extraPages.values()].map((page) => ({ label: page.title, shortcut: lockTag(page.perk), onclick: () => this.createTab("shadow://" + page.name) })),
       { label: "Chat", onclick: () => toast("Coming in Shadow 3.1.1", { timeout: 2500 }) },
       { label: "Discord", onclick: () => this.createTab("discord.gg/goshadow") },
       { separator: true },
@@ -2744,6 +2751,8 @@ class Tab {
 
 const tabs = new Tab();
 window.tabs = tabs;
+// After the page is up: nobody is waiting for this.
+setTimeout(() => accountsEnabled && getPremium().then((p) => !p.owned && startReminders(tabs, toast)), 5000);
 
 document.addEventListener("keydown", (e) => tabs.handleKey(e));
 
