@@ -13,6 +13,7 @@ import { SettingsManager } from "/assets/js/settings_manager.js";
 import { ExtensionUI } from "/assets/js/extension_ui.js";
 import { byId, headOf, qs, titleOf } from "/assets/js/native-dom.js";
 import { cipherText } from "/assets/js/cipher-text.js";
+import { HomeRelay } from "/assets/js/home-relay.js";
 import { showMenu, hideMenu, menuOpenFor, hidePopover, toast, svgIcon, faviconFor } from "/assets/js/ui.js";
 import { TabGroups } from "/assets/js/tabgroups.js";
 import { watchAudio, setTabMuted, forgetAudio, sameOriginFrames, ICON_SOUND, ICON_MUTED } from "/assets/js/tabaudio.js";
@@ -106,7 +107,7 @@ const GLOBE_ICON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://
 const googleFavicon = (host) => `/v1/api/favicon?host=${encodeURIComponent(host)}&sz=32`;
 // Tab-strip names of Shadow's pages (which have no <title>). The games library is titled Books, so a tab list doesn't say "Games".
 const PAGE_TITLES = {
-  home: "Home", new: "New Tab", login: "My Account", desktops: "Desktops", admin: "Admin", games: "Books", books: "Books", ai: "AI", credits: "Credits", downloads: "Downloads", music: "Music",
+  home: "Home", new: "New Tab", login: "My Account", desktops: "Desktops", relay: "Home Relay", admin: "Admin", games: "Books", books: "Books", ai: "AI", credits: "Credits", downloads: "Downloads", music: "Music",
   extensions: "Extensions", history: "History", privacy: "Privacy", roblox: "Roblox", settings: "Settings", store: "Store",
 };
 const MAX_CLOSED_TABS = 25;
@@ -204,11 +205,14 @@ const ICON = {
 let accountsEnabled = false;
 // ...and members' own PCs (shadow://desktops).
 let desktopsEnabled = false;
+// ...and the home relay (shadow://relay).
+let homeRelayEnabled = false;
 fetch("/v1/api/account/enabled", { cache: "no-store" })
   .then((r) => (r.ok ? r.json() : {}))
   .then((c) => {
     accountsEnabled = !!c.enabled;
     desktopsEnabled = accountsEnabled && !!c.desktops;
+    homeRelayEnabled = accountsEnabled && !!c.home;
   })
   .catch(() => {});
 
@@ -222,6 +226,7 @@ const SHADOW_PAGES = [
   { name: "invidious", aliases: ["in", "youtube", "yt", "video"] },
   { name: "login", aliases: ["account", "accounts"] },
   { name: "desktops", aliases: ["desktop", "pc", "remote"] },
+  { name: "relay", aliases: ["homerelay", "residential", "wisp"] },
   { name: "store", aliases: ["extensions", "webstore"] },
   { name: "history" },
   { name: "downloads" },
@@ -323,6 +328,8 @@ class Tab {
     this.music = new Music(this);
     // this.roblox = new RobloxBridge(this); // shadow://roblox (roblox.js)
     this.workspaces = new Workspaces(this);
+    /** Browsing through the member's own computer (home-relay.js). */
+    this.homeRelay = new HomeRelay(() => this.setTransport());
     /** Split view: {left, right} tab objects while two tabs share the window, else null. */
     this.split = null;
     this.forceDark = false;
@@ -752,12 +759,15 @@ class Tab {
       url = defaultWisp;
     }
 
-    const key = `${transport}|${url}`;
+    // `url` stays the saved choice; a home relay that's on goes first without being saved over it.
+    const home = await this.homeRelay.url();
+    const wisp = home ?? url;
+    const key = `${transport}|${wisp}`;
     if (key !== this.transportKey) {
       let instance;
       if (transport === transports[0]) {
         try {
-          instance = threadedTransport(url);
+          instance = threadedTransport(wisp);
           await instance.init();
         } catch {
           instance = null;
@@ -765,8 +775,16 @@ class Tab {
       }
       if (!instance) {
         const { default: Transport } = await import(transport);
-        instance = new Transport({ wisp: url });
+        instance = new Transport({ wisp });
         await instance.init?.();
+      }
+      if (home) {
+        const send = instance.request.bind(instance);
+        instance.request = (url, method, ...rest) => this.homeRelay.request(() => send(url, method, ...rest)).catch((err) => {
+          // The computer went away before this was answered: ask again over whatever is in use now.
+          if (this.transport === instance || !/^(GET|HEAD)$/i.test(method ?? "GET") || rest[2]?.aborted) throw err;
+          return this.transport.request(url, method, ...rest);
+        });
       }
       this.transport = instance;
       this.transportKey = key;
@@ -2516,6 +2534,7 @@ class Tab {
     return [
       { label: "Roblox (coming soon)", onclick: () => this.createTab("shadow://roblox") },
       { label: "Store", onclick: () => this.createTab("shadow://store") },
+      ...(homeRelayEnabled ? [{ label: "Home Relay", onclick: () => this.createTab("shadow://relay") }] : []),
       { label: "Chat", onclick: () => toast("Coming in Shadow 3.1.1", { timeout: 2500 }) },
       { label: "Discord", onclick: () => this.createTab("discord.gg/goshadow") },
       { separator: true },

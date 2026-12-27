@@ -5,6 +5,7 @@ import { cdnHostRouter, cdnHostStore } from "./cdn-hosts.mjs";
 import { posix } from "node:path";
 import { features, permissionStore } from "./permissions.mjs";
 import { createDesktops } from "../desk.mjs";
+import { createHome } from "./home.mjs";
 import cookieParser from "cookie-parser";
 import { createHash, randomBytes, timingSafeEqual, argon2 } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -58,6 +59,7 @@ export function accounts(
   discordFetch = fetch,
   lookupDomain = fetch,
   signupFactory,
+  { homePath = () => "/g4n8q2x/h7m3k9r/" } = {},
 ) {
   const primary = origin(env.SHADOW_ACCOUNT_ORIGIN);
   let cdnHosts;
@@ -243,6 +245,8 @@ export function accounts(
   }
   // A member's own PCs (../desk.mjs); null unless ShadowDesk is installed and SHADOW_DESK_ORIGIN is set.
   const desktops = createDesktops?.({ express, db, env, primary, limit, fail, member });
+  // A member's own computer as their exit (home.mjs); null unless SHADOW_HOME_KEY is set.
+  const home = createHome({ express, db, env, primary, limit, fail, member, session: memberSession, approved, isCdn, pathFor: homePath });
   const auth = express.Router();
   auth.use(cookieParser());
   auth.use((_req, res, next) => {
@@ -316,6 +320,7 @@ export function accounts(
   for (const file of ["account.js", "account.css"])
     auth.get("/" + file, (_req, res) => res.sendFile(asset(file)));
   desktops?.open(auth);
+  home?.open(auth);
   auth.use(
     (req, res, next) =>
       req.method === "POST" &&
@@ -584,7 +589,7 @@ export function accounts(
     next();
   });
   shell.get("/enabled", (req, res) =>
-    res.json({ enabled: true, primary, fallback: fallback(req.accountOrigin), ...(desktops && { desktops: true }) }),
+    res.json({ enabled: true, primary, fallback: fallback(req.accountOrigin), ...(desktops && { desktops: true }), ...(home && { home: true, member: !!read(req.cookies[shellCookie], "mirror", req.accountOrigin) }) }),
   );
   shell.get("/entry.js", (_req, res) =>
     res.sendFile(asset("../../../public/assets/js/account-entry.js")),
@@ -712,6 +717,7 @@ export function accounts(
     return !site || site === "same-origin";
   };
   const shellLogin = (req) => read(req.cookies[shellCookie], "mirror", req.accountOrigin);
+  home?.routes(shell, { sameOrigin });
   shell.get("/me", async (req, res) => {
     if (!sameOrigin(req)) return res.sendStatus(403);
     const login = shellLogin(req);
@@ -797,6 +803,8 @@ export function accounts(
     "https://" + host === primary || !!mirrorForLogin("https://" + host);
   return {
     isLoginHost,
+    /** What the home relay's broker asks (home.mjs); mount at /v1/api/home-broker. Null when it's off. */
+    homeBroker: home?.questions ?? null,
     /** Whether "https://host" is one of Shadow's approved mirrors (or a CDN mirror of one). */
     approvedOrigin: (origin) => approved(origin),
     /** POST/DELETE/GET CDN mirror hostnames with SHADOW_CDN_KEY; mount at /v1/api/cdn-hosts. */
@@ -881,6 +889,7 @@ export function accounts(
     close() {
       clearInterval(timer);
       desktops?.close();
+      home?.close();
       db.close();
     },
     async middleware(req, res, next) {

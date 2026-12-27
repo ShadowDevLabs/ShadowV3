@@ -1,0 +1,59 @@
+name: Home relay
+
+on:
+  push:
+    paths: ["home-relay/**", "compose.home-relay.yaml", ".github/workflows/home-relay.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    # Installs the app for real, links it, connects through it and has it remove itself.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: home-relay
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: home-relay/go.mod
+          cache-dependency-path: home-relay/go.sum
+      - run: go vet ./...
+      - run: go test -count=1 -v ./app
+        env:
+          SHADOW_RELAY_INSTALL_TEST: "1"
+  image:
+    # The compose build, then the broker's tests with the FinalWisp that image ships.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SHADOW_ACCOUNT_ORIGIN: https://login.example.org
+      SHADOW_HOME_KEY: 0123456789012345678901234567890123456789
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: home-relay/go.mod
+          cache-dependency-path: home-relay/go.sum
+      - run: docker compose -f compose.home-relay.yaml up -d --build
+      - name: It answers, and hands out every app to whoever has the key
+        run: |
+          sleep 2
+          docker compose -f compose.home-relay.yaml logs
+          for t in windows-amd64 darwin-arm64 darwin-amd64 linux-amd64 linux-arm64; do
+            curl -fsS -H "Authorization: Bearer $SHADOW_HOME_KEY" "http://127.0.0.1:6002/app/$t" -o "/tmp/$t"
+            file "/tmp/$t"
+            grep -q "$SHADOW_ACCOUNT_ORIGIN" "/tmp/$t"
+          done
+      - name: A whole tunnel through the image's FinalWisp
+        run: |
+          docker compose -f compose.home-relay.yaml cp broker:/finalwisp /tmp/finalwisp
+          cd home-relay && FINALWISP=/tmp/finalwisp go test -count=1 -race -v ./broker

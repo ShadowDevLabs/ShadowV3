@@ -16,6 +16,7 @@ export const features = {
   aiPremium: "Shadow AI: Shadow Premium plan",
   cloudPriority: "Cloud games: skip the line",
   desktop: "Desktops: your own PCs in Shadow",
+  homeRelay: "Home relay: browse through your own computer",
 };
 // Who skips the cloud-games line at first, besides the premium roles (add Supporter etc. in the admin panel).
 const CLOUD_PRIORITY_ROLES = ["boost", ...AI_PLAN_ROLES.aiPlus, ...AI_PLAN_ROLES.aiPremium];

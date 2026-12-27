@@ -190,6 +190,7 @@ Open **Shadow Settings → Shadow account**, create or sign in to your account, 
 | Shadow AI | Everyone | The AI page and the server endpoint that calls WaveAI |
 | Invidious video | Everyone | Shadow's built-in video service under `/in/` |
 | Desktops | Shadow Premium and imported premium roles | Linking and using your own PCs at `shadow://desktops` |
+| Home relay | Everyone with an account | Browsing through your own computer at `shadow://relay` |
 
 To make AI premium-only, select **Shadow AI**, clear **Everyone (including guests)**, check your Premium role, and save. To also allow boosters, check **Active server boosters**. Any checked group grants access. Clearing every group disables the feature for everyone, including admins. An admin can always reopen the panel to change the rule. Roblox permissions apply to Shadow's integrated player and relay. General web browsing is a separate feature.
 
@@ -206,6 +207,50 @@ Passwords use Argon2id with a random 128-bit salt per account, 64 MiB of memory 
 Premium members link their own PCs and use them in a Shadow tab. This is an optional private add-on: its page, server part and PC installer come from the `shadowdesk` repo. Without that repo, Desktops is off and hidden.
 
 Clone `shadowdesk` next to this checkout (or to `/usr/local/lib/shadowdesk`, or set `SHADOWDESK_DIR`). `npm install` then installs it into `src/server/desk/`, and so does `npm run desk`. Pull it and run that again to update. Its `shadow/README.md` covers the server and the settings.
+
+## Home relay (`shadow://relay`)
+
+Signed-in members can browse through their own computer: they open a small app on it once, and from then on their tabs leave from that computer's internet connection, on every mirror. No port forwarding; the app dials out.
+
+```
+tab -> Caddy -> broker -> the member's own FinalWisp -> broker -> their computer -> site
+```
+
+FinalWisp takes one `--upstream` per process, so the broker (`home-relay/broker`) starts one for each home computer in use and stops it two minutes after its last tab. The shared FinalWisp on port 6001 isn't involved or changed.
+
+### Set it up
+
+Accounts have to be on (above). In the Shadow checkout:
+
+```sh
+echo "SHADOW_HOME_KEY=$(openssl rand -hex 32)" >> .env
+docker compose -f compose.home-relay.yaml up -d --build
+```
+
+Then restart Shadow. The build also makes the Windows, macOS and Linux apps, with `SHADOW_ACCOUNT_ORIGIN` built in, so build again if that changes. Without `SHADOW_HOME_KEY` the feature is off and hidden.
+
+Tunnels work through Shadow as is. With the `@home_tunnel` and `/home/link` routes from the caddyfiles repo they go from Caddy straight to the broker instead, which also keeps them up while Shadow restarts.
+
+| Variable | Default | |
+| --- | --- | --- |
+| `SHADOW_HOME_KEY` | off | Shared by Shadow and the broker, 32+ characters |
+| `SHADOW_HOME_BROKER` | `http://127.0.0.1:6002` | Where Shadow finds the broker |
+| `SHADOW_HOME_APP` | `http://127.0.0.1:7778` | Where the broker finds Shadow |
+| `SHADOW_HOME_MAX` | 500 | Home computers in use at once (one FinalWisp each, about 4 MB idle) |
+| `SHADOW_HOME_MEMORY` | `4g` | Memory limit for the broker and all of them together |
+
+Everyone with an account can use it at first; the **Home relay** permission in the admin panel limits it to roles.
+
+### What it does and doesn't do
+
+- Only the member's own tabs can use their computer. Each tunnel is checked against the mirror's member cookie, and each FinalWisp has its own password for the way out.
+- The app only connects to the public internet. It refuses private addresses, the networks the computer is on and the home's own public address, checked as each socket connects, plus port 25.
+- Names are resolved at home too, so DNS and traffic leave from the same place.
+- When the computer is offline, tabs go back to Shadow's server and say so. Members who turn on **Only browse through home** get no fallback.
+- Wisp traffic only. What Shadow's server fetches itself (site icons, search suggestions, Invidious, the WebTransport game relay) still leaves from the server, and so does the timezone the fingerprint shield reports.
+- The apps aren't code signed, so Windows shows a SmartScreen warning the first time.
+
+`cd home-relay && go test ./...` tests the Go side; set `FINALWISP=/path/to/finalwisp` to include a real FinalWisp.
 
 ## Moving the games to a new server
 

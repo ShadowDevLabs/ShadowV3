@@ -935,6 +935,8 @@ export function installObfuscation(app, { publicPath, runtime = new Map(), pass 
       res.sendFile(join(publicPath, "404.html"));
     },
     wispPath: (host) => site(host).wispPath,
+    /** The home relay tunnel's path: the Wisp path and one more seeded folder. */
+    homePath: (host) => (site(host).homePath ??= site(host).wispPath + word(derive(seedOf(listedDomain(host) ?? ""), "home"), 7) + "/"),
     /** Serve `handle` at each domain's seeded ad-loader path, and announce it in /v1/api/config. */
     mountLib(handle) {
       libMounted = true;
