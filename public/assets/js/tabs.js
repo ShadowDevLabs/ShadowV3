@@ -11,6 +11,7 @@ import { Shield, installShield } from "/assets/js/fingerprint-shield.js";
 import { HistoryHelper } from "/assets/js/history_helper.js";
 import { SettingsManager } from "/assets/js/settings_manager.js";
 import { ExtensionUI } from "/assets/js/extension_ui.js";
+import { Refused } from "/assets/js/refused.js";
 import { getPremium, openPremium, premiumNow, startReminders } from "/assets/js/premium.js";
 import { byId, headOf, qs, titleOf } from "/assets/js/native-dom.js";
 import { cipherText } from "/assets/js/cipher-text.js";
@@ -340,6 +341,8 @@ class Tab {
     /** Which relay the tabs go through (routes.js). */
     this.routes = new Routes(() => this.setTransport());
     this.routes.ready = this.loadExtras(firstOffer).catch((e) => console.warn("[extras]", e?.message ?? e));
+    /** Offers a way around when a site turns Shadow's server away (refused.js). */
+    this.refused = new Refused(this);
     /** Split view: {left, right} tab objects while two tabs share the window, else null. */
     this.split = null;
     this.forceDark = false;
@@ -1588,6 +1591,7 @@ class Tab {
   /** iframe "load": fires for internal pages and proxied pages alike. */
   onFrameLoad(tab) {
     this.setLoading(tab, false);
+    if (this.isProxied(tab)) this.refused.loaded(tab);
     try {
       const win = tab.iframe.contentWindow;
       // Internal pages aren't run through Scramjet, so wire their shortcuts here.
@@ -1667,8 +1671,9 @@ class Tab {
   }
 
   /** Every proxied response, after rewriting: the place for per-site response rules. */
-  onProxyResponse(tab, { url, destination, headers }) {
+  onProxyResponse(tab, { url, destination, status, headers }) {
     if (destination !== "document" && destination !== "iframe") return;
+    this.refused.response(tab, url, status);
     // The top document decides by its own host; frames follow the tab they're in.
     let host = this.hostFor(tab);
     if (destination === "document") {
@@ -2752,7 +2757,7 @@ class Tab {
 const tabs = new Tab();
 window.tabs = tabs;
 // After the page is up: nobody is waiting for this.
-setTimeout(() => accountsEnabled && getPremium().then((p) => !p.owned && startReminders(tabs, toast)), 5000);
+setTimeout(() => accountsEnabled && getPremium().then((p) => !p.owned && startReminders(tabs)), 5000);
 
 document.addEventListener("keydown", (e) => tabs.handleKey(e));
 

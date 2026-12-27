@@ -44,11 +44,13 @@ if (account.enabled) {
 const premium = await getPremium();
 if (premium.perks?.length && !premium.owned) {
   const card = document.getElementById("premium");
+  const avatar = el("div", null, "avatar");
+  avatar.innerHTML = '<svg viewBox="0 -960 960 960"><path d="m233-80 65-281L80-550l288-25 112-265 112 265 288 25-218 189 65 281-247-149L233-80Z"/></svg>';
   const text = el("div", null, "text");
-  const missing = premium.perks.filter((p) => !p.have).map((p) => p.title);
-  text.append(el("strong", "Shadow Premium"), el("span", missing.slice(0, 3).join(" · ") + (missing.length > 3 ? " and more" : "") + (premium.price ? ` · ${premium.price}` : "")));
-  const more = el("button", "See what you get");
+  const next = premium.perks.find((p) => !p.have);
+  text.append(el("strong", "Shadow Premium"), el("span", premium.price ? `${next.heading} and more, ${premium.price}` : `${next.heading} and more`));
+  const more = el("button", "See Premium");
   more.addEventListener("click", () => openPremium());
-  card.append(text, more);
+  card.append(avatar, text, more);
   card.hidden = false;
 }

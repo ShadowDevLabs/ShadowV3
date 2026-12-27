@@ -7,21 +7,21 @@ const { free, premium } = AI_TIERS;
 const best = Object.keys(AI_MODELS).filter((m) => AI_MODELS[m].tier === "premium").length;
 
 // key: the feature in permissions.mjs. on: whether this server has it. page: where it lives.
+// free, premium: one row of the comparison. sites: hosts that refuse servers, which this gets around
+// (public/assets/js/refused.js offers it there).
 const PITCHES = [
-  { key: "desktop", icon: "desktop", title: "Desktops", text: "Your own PC in a Shadow tab. Play and work on it from anywhere.", page: "desktops", on: (env, { desktops }) => desktops },
-  { key: "noAds", icon: "noads", title: "No ads", text: "No banners, no pop-ups, no video ads. On every mirror.", on: () => true },
-  { key: "aiPremium", icon: "ai", title: "The best of Shadow AI", page: "ai",
-    text: `${premium.perDay} messages a day instead of ${free.perDay}, ${premium.uploads && !free.uploads ? "file uploads, " : ""}and ${best > 1 ? "the smartest models" : "the smartest model"}.`,
+  { key: "desktop", title: "Desktops", text: "Open your own PC in a Shadow tab and play or work on it from anywhere.", free: "Not included", premium: "Included", page: "desktops", on: (env, { desktops }) => desktops },
+  { key: "noAds", title: "Ads", heading: "Shadow without ads", text: "No banners, pop-ups or video ads, on every mirror.", free: "Shown", premium: "None", on: () => true },
+  { key: "aiPremium", title: "Shadow AI", heading: "More Shadow AI", page: "ai",
+    text: `Send ${premium.perDay} messages a day instead of ${free.perDay}${premium.uploads && !free.uploads ? ", upload files" : ""} and use ${best > 1 ? "the smartest models" : "the smartest model"}.`,
+    free: `${free.perDay} messages a day`, premium: `${premium.perDay} a day${premium.uploads && !free.uploads ? ", with files" : ""}`,
     on: (env) => !!env.WAVEAI_KEYS },
-  { key: "cloudPriority", icon: "fast", title: "Skip the line", text: "Cloud games start right away, however many people are waiting.", page: "books",
+  { key: "cloudPriority", title: "Cloud games", heading: "Skip the line for cloud games", text: "Your game starts right away, however many people are waiting.", free: "Wait in line", premium: "Start right away", page: "books",
     on: (env) => !!(env.ASTRA_SECRET_KEY || env.SHADOW_ASTRA_KEY) && env.SHADOW_ASTRA !== "off" },
 ];
 
 // What the Discord role itself comes with (#perks-donation), whatever this server has switched on.
-const WITH_THE_ROLE = [
-  { key: "links", icon: "link", title: "20 unblocked links", text: "Plus the links only Premium gets, and full access to the automatic link creator." },
-  { key: "support", icon: "chat", title: "First in line for help", text: "Top priority, support by direct message, and previews of what's coming." },
-];
+const WITH_THE_ROLE = "20 unblocked links, the Premium-only links, full access to the link creator, support by direct message, and previews of what's coming.";
 
 /** Besides Discord. The team adds the role by hand for these. */
 const OTHER_WAYS = [
@@ -43,8 +43,7 @@ export function premiumOffer({ env, desktops, extra = [], evaluate, premiumRoles
     const everyone = evaluate(new Set(["public"]));
     const members = evaluate(new Set(["public", ...premiumRoles]));
     const perks = offered.filter(({ key }) => members[key] && !everyone[key])
-      .map(({ key, icon, title, text, page }) => ({ key, icon, title, text, page, have: !!mine?.[key] }));
-    perks.push(...WITH_THE_ROLE.map((perk) => ({ ...perk, have: role })));
-    return { url, others: OTHER_WAYS, price, perks, owned: perks.every((p) => p.have) };
+      .map(({ on, ...perk }) => ({ heading: perk.title, ...perk, have: !!mine?.[perk.key] }));
+    return { url, others: OTHER_WAYS, price, perks, discord: WITH_THE_ROLE, owned: role && perks.every((p) => p.have) };
   };
 }

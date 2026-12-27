@@ -371,6 +371,8 @@ export function toast(text, options = {}) {
   const message = document.createElement("span");
   message.textContent = text;
   body.appendChild(message);
+  const buttons = document.createElement("div");
+  buttons.className = "shadow-toast-buttons";
   for (const button of options.buttons ?? []) {
     const b = document.createElement("button");
     b.textContent = button.label;
@@ -379,8 +381,9 @@ export function toast(text, options = {}) {
       button.onclick();
       dismiss(true);
     });
-    body.appendChild(b);
+    buttons.appendChild(b);
   }
+  if (buttons.childElementCount) body.appendChild(buttons);
   el.appendChild(body);
 
   let gone = false;

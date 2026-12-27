@@ -205,7 +205,9 @@ Passwords use Argon2id with a random 128-bit salt per account, 64 MiB of memory 
 
 `shadow://premium` shows what Premium has, and every locked feature opens it: Home Relay, Desktops, AI plans, the cloud-games line, "Go ad-free". It lists only what the rules above give the Premium role and not everyone, and what this server has switched on, so if **No ads** isn't on it, that rule doesn't include Premium. Wording and payment links: `src/server/accounts/premium.mjs`.
 
-Whoever doesn't have all of it also sees a card on the home page, a pill on the new tab page, "Get Premium" in the menu, and a reminder on the new tab page at most every three days (never on their first day; two weeks after "Not now"). Members see none of this.
+When a site turns Shadow's server away, a card slides in offering Home Relay (`public/assets/js/refused.js`). It shows for the add-on's list of sites known to do this, for a 429, and for pages that say they blocked you; a bare 403 doesn't count. At most once per site per visit and three a day, and not for three days after "Not now". Members who aren't browsing from home get a link to Home Relay instead of the pitch. The check runs in the browser and nothing about the sites is stored or sent.
+
+Whoever doesn't have all of it also sees a card on the home page, a pill on the new tab page, "Get Premium" in the menu, and a reminder on the new tab page at most every three days (never on their first day; two weeks after "Not now"). Members see none of that.
 
 | Variable | Default | |
 | --- | --- | --- |
