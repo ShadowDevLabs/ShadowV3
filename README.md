@@ -203,11 +203,15 @@ Passwords use Argon2id with a random 128-bit salt per account, 64 MiB of memory 
 
 ### Selling Premium
 
-`shadow://premium` shows what Premium has, and every locked feature opens it: Home Relay, Desktops, AI plans, the cloud-games line, "Go ad-free". It lists only what the rules above give the Premium role and not everyone, and what this server has switched on, so if **No ads** isn't on it, that rule doesn't include Premium. Wording and payment links: `src/server/accounts/premium.mjs`.
+`shadow://premium` shows what Premium has, and every locked feature opens it with that feature first: `shadow://relay` goes straight there, as do the buttons in Desktops, Shadow AI, the cloud-games line and the ad blocker message. Each perk has its own colour and picture (`public/assets/js/premium-art.js`). It lists only what the rules above give the Premium role and not everyone, and what this server has switched on, so if **No ads** isn't on it, that rule doesn't include Premium. Wording and payment links: `src/server/accounts/premium.mjs`.
 
 When a site turns Shadow's server away, a card slides in offering Home Relay (`public/assets/js/refused.js`). It shows for the add-on's list of sites known to do this, for a 429, and for pages that say they blocked you; a bare 403 doesn't count. At most once per site per visit and three a day, and not for three days after "Not now". Members who aren't browsing from home get a link to Home Relay instead of the pitch. The check runs in the browser and nothing about the sites is stored or sent.
 
-Whoever doesn't have all of it also sees a card on the home page, a pill on the new tab page, "Get Premium" in the menu, and a reminder on the new tab page at most every three days (never on their first day; two weeks after "Not now"). Members see none of that.
+Shadow AI asks above the message box, once an answer is in: at 3 messages left, when they're used up (with the reset time), and when someone picks a model or attaches a file their plan doesn't have.
+
+Whoever doesn't have all of it also sees a line on the home page's account card, a pill on the new tab page, "Get Premium" in the menu, and a reminder on the new tab page at most every three days (never on their first day; two weeks after "Not now"). Both show the perk they last ran into, if that was in the last two weeks (kept on the device). Members see none of that.
+
+To see what works, `premium_seen`, `premium_go`, `premium_later`, `premium_closed`, `premium_page` and `premium_pay` events go to the site's Google Analytics, with the perk and where it was shown, never a site, game or message.
 
 | Variable | Default | |
 | --- | --- | --- |

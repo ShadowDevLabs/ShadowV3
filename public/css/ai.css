@@ -1412,3 +1412,97 @@ select:focus-visible {
   text-underline-offset: 2px;
   cursor: pointer;
 }
+
+/* What they just ran into and what Premium changes (ai.js offerPremium). */
+.upsell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 10px;
+  padding: 10px 12px 10px 16px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, #b69cff 55%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, #b69cff 16%, var(--primary));
+  font-size: 13px;
+  line-height: 1.45;
+  animation: rise 0.28s var(--ease-out) both;
+}
+.upsell[hidden] {
+  display: none;
+}
+.upsell-words {
+  flex: 1;
+  min-width: 0;
+}
+.upsell strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.upsell p {
+  margin: 0;
+  color: var(--muted);
+}
+.upsell-go {
+  flex: none;
+  height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--r-sm);
+  font: 600 13px/1 var(--font);
+  cursor: pointer;
+}
+.upsell-go:hover {
+  filter: brightness(1.08);
+}
+.upsell-go:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+.upsell-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.upsell-close svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.upsell.out {
+  padding: 0 16px 0 0;
+}
+.upsell-art {
+  flex: 0 0 44%;
+}
+@media (max-width: 640px) {
+  .upsell.out {
+    flex-wrap: wrap;
+    padding: 0 0 14px;
+  }
+  .upsell-art {
+    flex: 1 0 100%;
+  }
+  .upsell.out .upsell-words {
+    padding-left: 14px;
+  }
+  .upsell.out .upsell-go {
+    margin-right: 14px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .upsell {
+    animation: none;
+  }
+}

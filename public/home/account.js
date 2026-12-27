@@ -1,6 +1,7 @@
 // Home: invites signed-out visitors to make a Shadow account; welcomes members back with their
 // top game, one click from playing it.
-import { getPremium, openPremium } from "/assets/js/premium.js";
+import { lookOf } from "/assets/js/premium-art.js";
+import { getPremium, missingPerks, openPremium } from "/assets/js/premium.js";
 import { getAccount, openAccount, playtime } from "/assets/js/shadow-account.js";
 
 const box = document.getElementById("account");
@@ -40,17 +41,15 @@ if (account.enabled) {
   box.hidden = false;
 }
 
-// What Premium has, for whoever doesn't have it.
-const premium = await getPremium();
-if (premium.perks?.length && !premium.owned) {
-  const card = document.getElementById("premium");
-  const avatar = el("div", null, "avatar");
-  avatar.innerHTML = '<svg viewBox="0 -960 960 960"><path d="m233-80 65-281L80-550l288-25 112-265 112 265 288 25-218 189 65 281-247-149L233-80Z"/></svg>';
-  const text = el("div", null, "text");
-  const next = premium.perks.find((p) => !p.have);
-  text.append(el("strong", "Shadow Premium"), el("span", premium.price ? `${next.heading} and more, ${premium.price}` : `${next.heading} and more`));
+// What Premium has, for whoever doesn't have it: the foot of the same card.
+const { perks, owned } = await getPremium();
+if (perks.length && !owned) {
+  const [perk] = missingPerks(perks);
+  const strip = el("div", null, "premium");
+  Object.assign(strip.style, { background: lookOf(perk.key).color, color: lookOf(perk.key).ink });
   const more = el("button", "See Premium");
-  more.addEventListener("click", () => openPremium());
-  card.append(avatar, text, more);
-  card.hidden = false;
+  more.addEventListener("click", () => openPremium(perk.key));
+  strip.append(el("b", perk.short), more);
+  box.append(strip);
+  box.hidden = false;
 }

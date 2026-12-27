@@ -70,9 +70,10 @@
         <div class="messages" aria-live="polite"><div class="thread"></div></div>
 
         <div class="composer">
+          <div id="upsell" class="upsell" role="status" hidden></div>
           <div id="attachments" class="attachments" hidden></div>
           <div class="input-container">
-            <!-- Shadow AI Pro only: ai.js shows it when the server says so. -->
+            <!-- For plans with uploads; for the others it says which plans those are (ai.js). -->
             <button id="attach-btn" class="attach-btn" type="button" aria-label="Attach files" title="Attach images, PDFs or text files" hidden>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9" /></svg>
             </button>

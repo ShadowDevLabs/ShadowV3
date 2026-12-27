@@ -251,7 +251,7 @@ export function accounts(
   const addon = createAddon?.({ express, db, env, primary, limit, fail, member, session: memberSession,
     account: (req) => (req.accountOrigin === primary ? read(req.cookies?.[accountCookie], "account", primary) : undefined),
     approved, isCdn, pathFor: addonPath,
-    // shadow://premium with `perk` first: what a Premium page shows to someone without it.
+    // What a Premium page answers someone without it: sends the tab to shadow://premium, with `perk` first.
     locked: (perk, host) => String(builtPage("/premium.html", host) ?? readFileSync(asset("../../../public/premium.html"))).replace(/<body\b/, `<body data-perk="${perk}"`) });
   const premiumRoles = premiumRolesOf(roles);
   const offer = premiumOffer({ env, desktops: !!desktops, extra: addon ? addonPitches : [], evaluate: rules.evaluate, premiumRoles });

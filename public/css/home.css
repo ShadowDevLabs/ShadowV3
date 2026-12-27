@@ -108,13 +108,16 @@ h1 {
 /* Shadow Account: an invite when signed out, welcome back + top game when signed in. */
 .account:not([hidden]) {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 14px;
+  box-sizing: border-box;
   width: min(460px, calc(100vw - 32px));
   margin-top: 18px;
+  overflow: hidden;
   padding: 14px 16px;
   text-align: left;
-  background: color-mix(in srgb, var(--primary) 55%, transparent);
+  background: color-mix(in srgb, var(--primary) 72%, transparent);
   border: 1px solid var(--line-strong);
   border-radius: 18px;
   backdrop-filter: blur(20px);
@@ -180,10 +183,28 @@ h1 {
   background: transparent;
 }
 
-/* Shadow Premium, under the account card, for whoever doesn't have it. */
-.account.premium:not([hidden]) {
-  margin-top: 10px;
-  animation-delay: 0.12s;
+/* Shadow Premium: the foot of the card, in the colour of the perk it names. */
+.account .premium {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 0 -16px -14px;
+  padding: 9px 10px 9px 16px;
+  font-size: 13.5px;
+}
+.account .premium b {
+  font-weight: 600;
+}
+.account .premium button {
+  height: 32px;
+  border: 0;
+  background: rgba(0, 0, 0, 0.82);
+  color: #fff;
+}
+.account .premium button:hover {
+  background: #000;
 }
 
 @keyframes rise {

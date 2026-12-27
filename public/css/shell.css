@@ -564,14 +564,18 @@ body.vertical-tabs .tab.grouped {
   z-index: 10001;
   box-sizing: border-box;
   width: min(340px, calc(100vw - 32px));
-  padding: 20px;
+  overflow: hidden;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-lg);
-  background: radial-gradient(ellipse 90% 70% at 100% 0%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 70%), color-mix(in srgb, var(--primary) 96%, var(--text));
+  background: color-mix(in srgb, var(--primary) 96%, var(--text));
   box-shadow: var(--shadow);
   color: var(--text);
   font: 13px/1.55 var(--font);
   animation: premium-card-in 0.42s var(--ease-out) both;
+}
+.premium-card-body {
+  position: relative;
+  padding: 16px 18px 18px;
 }
 .premium-card.leaving {
   animation: premium-card-out 0.24s var(--ease-in) both;
@@ -597,30 +601,10 @@ body.vertical-tabs .tab.grouped {
   margin: 4px 0 0;
   color: var(--muted);
 }
-.premium-card dl {
-  margin: 14px 0 0;
-}
-.premium-card dl div {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 8px 0;
-  border-top: 1px solid var(--line);
-}
-.premium-card dt {
-  color: var(--muted);
-}
-.premium-card dd {
-  margin: 0;
-  text-align: right;
-}
-.premium-card dl div:last-child dd {
-  font-weight: 600;
-}
 .premium-card-actions {
   display: flex;
   gap: 8px;
-  margin-top: 12px;
+  margin-top: 14px;
 }
 .premium-card button {
   height: 36px;
@@ -637,17 +621,15 @@ body.vertical-tabs .tab.grouped {
 }
 .premium-card .premium-card-go {
   flex: 1;
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
+  font-weight: 600;
 }
 .premium-card .premium-card-go:hover {
-  background: color-mix(in srgb, var(--accent) 86%, #fff);
+  filter: brightness(1.08);
 }
 .premium-card .premium-card-close {
   position: absolute;
   top: 14px;
-  right: 14px;
+  right: 12px;
   display: grid;
   place-items: center;
   width: 28px;

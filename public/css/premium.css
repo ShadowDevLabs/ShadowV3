@@ -16,7 +16,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 main {
-  max-width: 760px;
+  max-width: 800px;
   min-height: 420px;
   margin: 0 auto;
   padding: 36px 40px 32px;
@@ -93,54 +93,56 @@ p {
   color: var(--on-accent);
 }
 .primary:hover {
-  background: color-mix(in srgb, var(--accent) 86%, #fff);
+  background: var(--accent);
+  filter: brightness(1.08);
 }
 .button:focus-visible {
   outline: none;
   box-shadow: var(--ring);
 }
 
-/* What they have next to what they'd have. */
-table {
-  width: 100%;
-  margin: 34px 0 10px;
-  border-collapse: separate;
-  border-spacing: 0;
-  text-align: left;
+/* The perks, each in its own colour (premium-art.js). */
+.perks {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin: 30px 0 14px;
+  padding: 0;
+  list-style: none;
 }
-th,
-td {
-  width: 34%;
-  padding: 13px 16px 13px 0;
-  border-top: 1px solid var(--line);
-  font-weight: 400;
-  vertical-align: top;
+.perks li {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
 }
-thead th,
-thead td {
-  border-top: 0;
-  font-weight: 600;
+.perks li > :first-child {
+  display: grid;
+  align-items: center;
 }
-tbody th {
-  width: 32%;
-  font-weight: 500;
+.words {
+  padding: 16px 18px 18px;
 }
-tbody td {
-  color: var(--muted);
+.words .button {
+  height: 36px;
+  margin-top: 12px;
 }
-tr > :last-child {
-  padding-left: 18px;
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  color: var(--text);
+.wide {
+  grid-column: 1 / -1;
 }
-tbody td:last-child {
-  font-weight: 500;
-}
-thead tr > :last-child {
-  border-radius: var(--r) var(--r) 0 0;
-}
-tbody tr:last-child > :last-child {
-  border-radius: 0 0 var(--r) var(--r);
+@media (min-width: 640px) {
+  .perks .wide {
+    display: grid;
+    grid-template-columns: 1.15fr 1fr;
+  }
+  .wide .words {
+    align-self: center;
+    padding: 24px;
+  }
+  .wide h2 {
+    font-size: 20px;
+  }
 }
 
 section {
@@ -159,30 +161,6 @@ section + section {
 section p + p {
   margin-top: 8px;
 }
-.yours {
-  margin: 26px 0 0;
-  padding: 0;
-  list-style: none;
-}
-.yours li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 32px;
-  padding: 16px 0;
-  border-top: 1px solid var(--line);
-}
-.yours strong {
-  font-size: 15px;
-  font-weight: 600;
-}
-.yours p {
-  margin: 2px 0 0;
-}
-.yours .button {
-  height: 38px;
-}
-
 @media (max-width: 560px) {
   body {
     padding: 0;
@@ -203,13 +181,8 @@ section p + p {
   .actions .button:not(.primary) {
     flex: 1;
   }
-  th,
-  td {
-    padding-right: 10px;
-    font-size: 13px;
-  }
-  tr > :last-child {
-    padding-left: 12px;
+  .perks {
+    grid-template-columns: 1fr;
   }
   .row {
     flex-direction: column;

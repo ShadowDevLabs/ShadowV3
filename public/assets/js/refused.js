@@ -1,7 +1,7 @@
 // Sites that turn Shadow's server away because it isn't a home connection. When someone runs into one,
 // a card offers what gets around it: a perk with `sites` (accounts/premium.mjs, from the private
 // add-on), or its page for someone who has the perk but isn't using it.
-import { getPremium, openPremium, premiumCard, quietFor } from "/assets/js/premium.js";
+import { getPremium, noteInterest, openPremium, premiumCard, quietFor } from "/assets/js/premium.js";
 import { isMaskedText, unmaskString } from "/assets/js/textmask.js";
 
 const DAY = 86_400_000;
@@ -86,9 +86,12 @@ export class Refused {
     if ((!known && !refused) || !this.allowed() || !this.current(tab, host)) return;
 
     this.asked.add(host);
+    if (!perk.have) noteInterest(perk.key);
     const leaving = new AbortController();
     const watch = setInterval(() => this.current(tab, host) || leaving.abort(), 400);
     const answer = await premiumCard({
+      perk,
+      place: "blocked-site",
       heading: refused ? `${name} blocked Shadow's server` : `${name} often blocks Shadow's server`,
       text: perk.have ? `Load it through your computer at home instead. Set up or turn on ${perk.title} and reload the page.`
         : `${perk.title} loads it through your own computer at home, so it sees a normal home connection. It comes with Premium.`,
