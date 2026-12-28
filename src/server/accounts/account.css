@@ -323,140 +323,265 @@ button:disabled {
   color: var(--text);
   animation: rise var(--dur) var(--ease-out);
 }
-/* Signed in on a wide enough screen: a wider card, perks and Discord beside the games. */
-@media (min-width: 760px) {
-  main:has(#member:not([hidden])) {
-    --card: 46rem;
-  }
-  #member:not([hidden]) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    column-gap: 14px;
-    align-items: start;
-  }
-  #member > * {
-    grid-column: 1 / -1;
-  }
-  #member > .block {
-    grid-column: 1;
-  }
-  #member > .games {
-    grid-column: 2;
-    grid-row: span 2;
-  }
-  /* No games yet: perks and Discord side by side instead. */
-  #member:has(#games[hidden]) > .block {
-    grid-column: auto;
-  }
+/* Signed in: a page of panels, like shadow://premium, instead of the one card. */
+body:has(#member:not([hidden])) {
+  padding: 20px clamp(16px, 5vw, 80px);
+  background: linear-gradient(color-mix(in srgb, var(--accent) 13%, transparent), transparent 70vh), var(--background);
 }
-.mirror {
-  margin: -8px 0 12px;
-  font-size: 12px;
-  color: var(--faint);
-  overflow-wrap: anywhere;
-}
-.mirror:empty {
+body:has(#member:not([hidden])) .aurora {
   display: none;
 }
+main:has(#member:not([hidden])) {
+  --card: 100%;
+  width: min(100%, 1120px);
+}
+main:has(#member:not([hidden])) :is(.card, .panel) {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+main:has(#member:not([hidden])) .eyebrow {
+  display: none;
+}
+main:has(#member:not([hidden])) .hero {
+  gap: 16px;
+  margin-bottom: clamp(14px, 2.6vh, 28px);
+}
+main:has(#member:not([hidden])) .avatar {
+  width: 64px;
+  height: 64px;
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 22%, var(--primary));
+  box-shadow: 0 0 32px color-mix(in srgb, var(--accent) 35%, transparent);
+  color: var(--accent-light);
+  font-size: 26px;
+}
+main:has(#member:not([hidden])) h1 {
+  padding: 0 0.1em 0.08em 0;
+  font-size: clamp(30px, 4vw, 44px);
+  line-height: 1.05;
+  letter-spacing: -0.05em;
+  background: linear-gradient(120deg, var(--accent-light), var(--accent) 55%, var(--text));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 28px color-mix(in srgb, var(--accent) 45%, transparent));
+}
+main:has(#member:not([hidden])) .sub {
+  font-size: 15px;
+}
+#member:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: 14px;
+}
+#member > * {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+#member > .column {
+  grid-column: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+#member > .mirror {
+  display: none; /* the address bar says it */
+}
+/* Beside the name, which keeps clear of them. */
+@media (min-width: 761px) {
+  main:has(#member:not([hidden])) .hero {
+    padding-right: 310px;
+  }
+  main:has(#member:not([hidden])) h1 {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+/* The page fits a short window without scrolling: the top three games there, five in a taller one. */
+@media (min-width: 761px) and (max-height: 720px) {
+  .game-list li:nth-child(n + 3) {
+    display: none;
+  }
+}
+#member > .account-actions {
+  position: absolute;
+  top: 14px;
+  right: 0;
+  display: flex;
+  gap: 8px;
+}
+.account-actions .admin-kbd {
+  display: none; /* its title says it */
+}
 .block {
-  margin-top: 14px;
-  padding: 14px;
+  padding: 16px 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--primary) 82%, transparent);
+}
+/* The columns end level: the last panel of the shorter one takes the rest. */
+.column > .games,
+.column > .premium,
+.column:has(> .premium[hidden]) > .block {
+  flex: 1;
+}
+/* No games yet: one narrower column. */
+main:has(#member:not([hidden]) #games[hidden]) {
+  width: min(100%, 620px);
+}
+#member:not([hidden]):has(#games[hidden]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+#member h2 {
+  margin-bottom: 10px;
+  color: var(--accent-light);
+  font-size: 17px;
+  letter-spacing: -0.01em;
+  text-transform: none;
+}
+.block.premium {
+  display: flex;
+  flex-direction: column;
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 20%, transparent), transparent 75%),
+    color-mix(in srgb, var(--primary) 82%, transparent);
+}
+#upgrade {
+  margin-top: auto;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: none;
+}
+.perks,
+.game-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.perks li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 0;
+}
+.missing {
+  margin-bottom: 12px;
+}
+/* A round badge with a tick; a plus for what Premium would add. */
+.perks li::before {
+  content: "";
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background:
+    linear-gradient(var(--accent-light), var(--accent-light)) center / 10px 2px no-repeat,
+    linear-gradient(var(--accent-light), var(--accent-light)) center / 2px 10px no-repeat,
+    color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.perks:not(.missing) li::before {
+  content: "✓";
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent-light);
+  font-size: 13px;
+  font-weight: 600;
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin: 0 0 10px;
+}
+.stats div {
+  display: flex;
+  flex-direction: column-reverse; /* the number over its name */
+  padding: 8px 14px;
   border: 1px solid var(--line);
   border-radius: var(--r);
   background: var(--surface);
 }
-.perks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.perks span {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 12px 4px 10px;
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  color: var(--text);
-  font-size: 13px;
-  animation: rise var(--dur) var(--ease-out) both;
-}
-.perks span::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent-light);
-  box-shadow: 0 0 8px var(--accent);
-}
-.perks span.none {
-  border-color: var(--line);
-  background: transparent;
+.stats dt {
   color: var(--muted);
+  font-size: 13px;
 }
-.perks span.none::before {
-  background: var(--faint);
-  box-shadow: none;
+.stats dd {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.03em;
 }
-.games h2 {
-  margin-bottom: 10px;
+.top-game,
+.game-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px 16px;
 }
 .top-game {
-  display: grid;
-  gap: 2px;
   padding: 12px 14px;
   border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
-  border-radius: calc(var(--r) - 4px);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  animation: rise var(--dur) var(--ease-out) both;
+  border-radius: var(--r);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 22%, transparent), var(--surface));
 }
 .top-game:empty {
   display: none;
 }
-.top-game strong {
-  font-size: 17px;
-  color: var(--text);
+.top-words {
+  display: grid;
+  min-width: 0;
 }
 .top-label {
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--accent-light);
+  font-size: 13px;
+}
+.top-game strong {
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.025em;
+}
+.top-game strong,
+.game-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .top-stat {
-  font-size: 12px;
   color: var(--muted);
-}
-.game-list {
-  list-style: none;
-  margin: 8px 0 0;
-  padding: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 .game-list li {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 7px 2px;
-  border-bottom: 1px solid var(--line);
-  font-size: 14px;
-  color: var(--text);
+  padding: 10px 14px 0;
 }
-.game-list li:last-child {
-  border-bottom: 0;
-}
-.game-meta {
-  margin: 8px 0 0;
-  font-size: 12px;
-  color: var(--faint);
-}
-.game-meta:empty {
-  display: none;
+.bar {
+  grid-column: 1 / -1;
+  height: 4px;
+  border-radius: 4px;
+  background: linear-gradient(to right, var(--accent) var(--share), var(--line-strong) var(--share));
 }
 .discord {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
+}
+@media (max-width: 760px) {
+  #member > .account-actions {
+    position: static;
+    justify-content: center;
+  }
+  #member:not([hidden]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .discord-mark {
   display: grid;
@@ -635,22 +760,3 @@ button:disabled {
   }
 }
 
-/* What Premium adds: opens shadow://premium. */
-.upgrade {
-  width: 100%;
-  margin-top: 12px;
-  padding: 10px 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--r);
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--text);
-  font: inherit;
-  font-weight: 500;
-  cursor: pointer;
-}
-.upgrade:hover {
-  background: color-mix(in srgb, var(--accent) 28%, transparent);
-}
-.upgrade[hidden] {
-  display: none;
-}

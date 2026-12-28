@@ -673,4 +673,4 @@ const hostedShell = () => {
     return false; // a cross-origin parent
   }
 };
-if (window.top === window || hostedShell()) window.shadowUI = { dialog, confirmDialog, promptDialog, toast };
+if (window.top === window || hostedShell()) window.shadowUI = { dialog, confirmDialog, promptDialog, toast, showMenu, hideMenu };

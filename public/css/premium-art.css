@@ -8,6 +8,8 @@
   padding: 18px;
   box-sizing: border-box;
   overflow: hidden;
+  background: color-mix(in srgb, var(--accent) 14%, var(--primary));
+  color: var(--accent-light);
   font: 500 13px/1.3 var(--font);
 }
 .art.small {
@@ -104,81 +106,19 @@
   grid-template-columns: repeat(4, auto);
 }
 
-/* A Shadow window, with the theme's wallpaper and nothing in the way. */
-.art-window {
-  align-self: flex-end;
-  display: flex;
-  flex-direction: column;
-  width: min(300px, 100%);
+/* Shadow itself: the picture fills the panel, from the top. */
+.art:has(.art-shot) {
+  padding: 0;
+}
+.art-shot {
+  width: 100%;
   height: 100%;
-  margin-bottom: -18px;
-  overflow: hidden;
-  border: 1px solid var(--line-strong);
-  border-bottom: 0;
-  border-radius: 12px 12px 0 0;
-  background: var(--primary);
-  box-shadow: 0 -6px 30px rgba(0, 0, 0, 0.35);
+  object-fit: cover;
+  object-position: top;
 }
-.art-tabs {
-  display: flex;
-  gap: 5px;
-  padding: 7px 8px;
-}
-.art-tabs i {
-  width: 58px;
-  height: 14px;
-  border-radius: 5px;
-  background: var(--surface-strong);
-}
-.art-tabs i:first-child {
-  background: color-mix(in srgb, var(--accent) 45%, var(--primary));
-}
-.art-page {
-  position: relative;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  background: var(--home-bg) center / cover;
-}
-.art-page b {
-  font-size: 30px;
-  font-weight: 600;
-  line-height: 1.1;
-  letter-spacing: -0.04em;
-  color: #fff;
-}
-.art-page > i {
-  width: 62%;
-  height: 20px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.45);
-}
-.small .art-page b {
-  font-size: 20px;
-}
-.small .art-page > i {
-  display: none;
-}
-.art-desktop {
-  align-items: flex-start;
-  justify-content: flex-start;
-  padding: 10px;
-}
-.art-desktop u {
-  width: 20px;
-  height: 20px;
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.75);
-}
-.art-desktop s {
-  position: absolute;
-  inset: auto 0 0;
-  height: 16px;
-  background: rgba(0, 0, 0, 0.6);
+/* Windows, down to its taskbar. */
+.art-shot[src*="desktops"] {
+  object-position: bottom;
 }
 
 @media (max-width: 560px) {

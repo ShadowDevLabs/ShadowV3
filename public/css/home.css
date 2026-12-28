@@ -183,32 +183,27 @@ h1 {
   background: transparent;
 }
 
-/* Shadow Premium: the foot of the card, in the colour of the perk it names. */
+/* Shadow Premium: a second, quieter row of the same card, lined up with the one above. */
 .account .premium {
   display: flex;
   flex: 1 0 100%;
   align-items: center;
-  justify-content: space-between;
   gap: 14px;
-  margin: 0 -16px -14px;
-  padding: 9px 16px;
+  padding-top: 12px;
   border-top: 1px solid var(--line);
   font-size: 13.5px;
 }
+.account .premium svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0 11px;
+  fill: var(--accent-light);
+}
 .account .premium b {
-  font-weight: 600;
+  flex: 1;
+  font-weight: 500;
 }
-.account .premium button {
-  height: 32px;
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
-}
-.account .premium button:hover {
-  background: var(--accent);
-  filter: brightness(1.08);
-}
-
 @keyframes rise {
   from {
     opacity: 0;

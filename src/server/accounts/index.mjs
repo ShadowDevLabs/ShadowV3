@@ -6,6 +6,7 @@ import { posix } from "node:path";
 import { features, permissionStore, premiumRolesOf } from "./permissions.mjs";
 import { premiumOffer } from "./premium.mjs";
 import { createDesktops } from "../desk.mjs";
+import { musicLibrary } from "./music.mjs";
 import { addonPitches, createAddon } from "../member-addon.mjs";
 import cookieParser from "cookie-parser";
 import { createHash, randomBytes, timingSafeEqual, argon2 } from "node:crypto";
@@ -412,9 +413,10 @@ export function accounts(
   });
   auth.post("/status", async (req, res) => {
     const status = await member(req.login.uid);
-    const { url, owned } = offer(status.permissions, status.premiumRole);
+    const { url, owned, perks } = offer(status.permissions, status.premiumRole);
     res.json({
       ...status,
+      missing: perks.filter((p) => !p.have && p.key !== "desktop").map((p) => p.short),
       upgrade: owned ? null : url,
       name: sql("SELECT name FROM users WHERE id=?").get(req.login.uid)?.name,
       ...gameStats(req.login.uid),
@@ -799,6 +801,13 @@ export function accounts(
       sql("DELETE FROM game_favorites WHERE uid=? AND game NOT IN (SELECT game FROM game_favorites WHERE uid=? ORDER BY added DESC LIMIT 1000)").run(req.member.uid, req.member.uid);
     res.json({ favorites: favoritesOf(req.member.uid) });
   });
+  const music = musicLibrary({ express, db, limit, fail });
+  shell.use("/music", (req, res, next) => {
+    if (!sameOrigin(req) || (req.method !== "GET" && !req.is("application/json"))) return res.sendStatus(403);
+    req.uid = shellLogin(req)?.uid;
+    if (!req.uid) return res.status(401).json({ error: "Not signed in." });
+    next();
+  }, music);
   // Role perks for the mirror's admin dashboard (admin.html): the same rules the account page
   // edited, read and saved with this mirror's member cookie. Same-origin JSON only.
   const isAdminUid = (uid) =>

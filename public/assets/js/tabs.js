@@ -207,14 +207,11 @@ const ICON = {
 
 // Whether this mirror offers Shadow accounts (decides if the menu shows My Account).
 let accountsEnabled = false;
-// ...and members' own PCs (shadow://desktops).
-let desktopsEnabled = false;
 const accountsOffer = () =>
   fetch("/v1/api/account/enabled", { cache: "no-store" })
     .then((r) => (r.ok ? r.json() : {}))
     .then((c) => {
       accountsEnabled = !!c.enabled;
-      desktopsEnabled = accountsEnabled && !!c.desktops;
       return c;
     });
 const firstOffer = accountsOffer();
@@ -230,7 +227,7 @@ const isInternal = (url) => url.startsWith("shadow://");
 const SHADOW_PAGES = [
   { name: "books", aliases: ["games", "arcade"] },
   { name: "ai", aliases: ["chat"] },
-  { name: "music", aliases: ["spotify", "songs", "applemusic", "audius"] },
+  { name: "music", aliases: ["spotify", "songs", "applemusic", "soundcloud"] },
   { name: "settings" },
   { name: "invidious", aliases: ["in", "youtube", "yt", "video"] },
   { name: "login", aliases: ["account", "accounts"] },
@@ -2540,7 +2537,6 @@ class Tab {
         { separator: true },
         ...(accountsEnabled ? [{ label: "My Account", icon: ICON.account, onclick: () => this.createTab("shadow://login") }] : []),
         ...(accountsEnabled && !premiumNow().owned ? [{ label: "Get Premium", icon: ICON.premium, accent: true, onclick: () => openPremium() }] : []),
-        ...(desktopsEnabled ? [{ label: "Desktops", icon: ICON.desktops, shortcut: lockTag("desktop"), onclick: () => this.createTab("shadow://desktops") }] : []),
         { label: "Settings", icon: ICON.settings, onclick: () => this.createTab("shadow://settings") },
         { label: "Games", icon: ICON.games, onclick: () => this.createTab("shadow://books") },
         { label: "AI", icon: ICON.ai, onclick: () => this.createTab("shadow://ai") },

@@ -84,7 +84,7 @@ export function missingPerks(perks) {
 const ranInto = (perk) => Date.now() - (interests()[perk.key] ?? 0) < 14 * DAY;
 
 /**
- * A card that slides in at the corner, in the perk's colour with its picture. Resolves to "go",
+ * A card that slides in at the corner, with the perk's picture. Resolves to "go",
  * "later" or "closed" (also when `signal` aborts). `place`: where it was shown, for measure().
  * `host`: the site it's about, for the picture only.
  */

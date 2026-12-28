@@ -86,6 +86,9 @@ if (accountService) app.use("/v1/api/cdn-hosts", accountService.cdnHosts);
 accountService?.addon?.mount(app);
 if (accountService) app.use(accountService.middleware);
 // app.get("/v1/api/account/access/roblox", async (req,res) => res.set("Cache-Control","no-store").sendStatus(!accountService || await accountService.allowed(req,"roblox") ? 204 : 403));
+// npm run dev without an account server: dummy accounts, so their pages can be seen.
+const devAccounts = process.env.SHADOW_DEV === "1" && !accountService ? (await import("./src/server/dev-accounts.mjs")).devAccounts() : null;
+if (devAccounts) app.use(devAccounts);
 app.get("/v1/api/account/ads", (_req,res) => res.set("Cache-Control","no-store").json({ showAds:true }));
 app.get("/v1/api/account/enabled", (_req,res) => res.set("Cache-Control","no-store").json({enabled:false}));
 app.get("/v1/api/account/start", (_req,res) => res.status(503).type("text").send("Accounts are not configured on this mirror."));
@@ -474,7 +477,7 @@ app.use("/v1/api/sync", syncRouter());
 // Site icons for Shadow's own UI, fetched and cached here instead of by each browser (favicons.mjs).
 app.get("/v1/api/favicon", faviconRoute({ dir: join(dirname(fileURLToPath(import.meta.url)), "data", "favicons") }));
 // Music (src/server/music.mjs): Spotify sign-in through one auth origin, Apple Music developer tokens,
-// and the free Audius catalog. Sign-ins may return to any of Shadow's own domains.
+// and YouTube and SoundCloud songs. Sign-ins may return to any of Shadow's own domains.
 const musicDomain = process.env.SHADOW_DOMAINS ? domainMatcher(process.env.SHADOW_DOMAINS) : null;
 app.use("/v1/api/music", musicRouter({
   invidious: invidious.enabled,
@@ -710,7 +713,7 @@ const aiFlood = rateLimit(300, "Too many requests from your network; wait a minu
 /** The visitor's Shadow AI plan (a key of AI_TIERS), from their account's perks. Shadow
  * administrators get Premium's. */
 const aiTier = async (req) => {
-  if (!accountService) return "free";
+  if (!accountService) return devAccounts ? aiTierOf((feature) => devAccounts.allowed(req, feature)) : "free";
   if (await accountService.isAdmin(req).catch(() => false)) return "premium";
   return aiTierOf((feature) => accountService.allowed(req, feature));
 };

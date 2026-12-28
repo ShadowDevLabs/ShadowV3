@@ -19,7 +19,8 @@
     "singlefile": "node scripts/ops-run.mjs singlefile/build.mjs",
     "relay": "node scripts/ops-run.mjs relay/cli.mjs",
     "ops": "node scripts/ops-install.mjs",
-    "desk": "node scripts/desk-install.mjs"
+    "desk": "node scripts/desk-install.mjs",
+    "ytdlp": "node scripts/ytdlp-install.mjs"
   },
   "keywords": [
     "proxy"

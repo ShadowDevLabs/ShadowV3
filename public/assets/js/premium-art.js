@@ -1,15 +1,9 @@
 // What each perk looks like, made of Shadow's own pieces: the sites it opens, the models it adds.
 // Shown on shadow://premium, the corner card and Shadow AI (css/premium-art.css).
 
-const TURN = { homeRelay: -55, desktop: 0, aiPremium: 28, noAds: 55 }; // degrees from the accent
-const canTurn = CSS.supports("color", "oklch(from red l c calc(h + 10))");
-/** {field, ink} for a perk: a panel in its shade of the theme's accent, and text on it. */
-export function lookOf(key) {
-  const color = canTurn ? `oklch(from var(--accent) 0.72 min(c, 0.15) calc(h + ${TURN[key] ?? 0}))` : "var(--accent)";
-  return { field: `color-mix(in srgb, ${color} 17%, var(--primary))`, ink: `color-mix(in srgb, ${color} 72%, var(--text))` };
-}
-
 const picture = (src) => Object.assign(document.createElement("img"), { src, alt: "", decoding: "async" });
+/** A picture of Shadow itself, in public/assets/imgs/premium/. */
+const shot = (name) => Object.assign(picture(`/assets/imgs/premium/${name}.webp`), { className: "art-shot" });
 /** A site's icon, or nothing if it has none to give. */
 function siteIcon(host) {
   const img = picture(`/v1/api/favicon?host=${encodeURIComponent(host)}&sz=64`);
@@ -44,22 +38,19 @@ const SCENES = {
     );
   },
   noAds(el) {
-    put(el, '<div class="art-window"><div class="art-tabs"><i></i><i></i></div><div class="art-page"><b>Shadow</b><i></i></div></div>');
+    el.append(shot("new-tab"));
   },
   desktop(el) {
-    put(el, '<div class="art-window"><div class="art-tabs"><i></i><i></i></div><div class="art-page art-desktop"><u></u><u></u><u></u><s></s></div></div>');
+    el.append(shot("desktops"));
   },
 };
 
 /** The picture for a perk of accounts/premium.mjs. Decoration: the words beside it say the same. */
 export function artOf(perk, options = {}) {
-  const { field, ink } = lookOf(perk.key);
   const el = document.createElement("div");
   el.className = "art";
   if (options.small) el.classList.add("small");
   el.setAttribute("aria-hidden", "true");
-  el.style.background = field;
-  el.style.color = ink;
   SCENES[perk.key]?.(el, perk, options);
   return el;
 }

@@ -148,11 +148,12 @@ h1 {
   fill: currentColor;
 }
 
-/* Speed dial: rows of tiles that fill from the middle, icon on a plate with the name always
+/* Speed dial: six tiles to a row, the last row from the left. Icon on a plate with the name always
    shown underneath, like a launcher rather than floating buttons. */
 .shortcuts {
-  display: flex;
-  flex-wrap: wrap;
+  --tile: 96px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, var(--tile));
   gap: 8px 12px;
   justify-content: center;
   width: min(680px, 92vw);
@@ -217,7 +218,7 @@ h1 {
 
 .shortcut {
   box-sizing: border-box;
-  width: 96px;
+  width: var(--tile);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -396,8 +397,8 @@ svg {
     margin-bottom: 2rem;
   }
 
-  .shortcut {
-    width: 84px;
+  .shortcuts {
+    --tile: 84px;
   }
 
   .add .shortcut-plate {
@@ -414,11 +415,8 @@ svg {
 
 @media (max-width: 480px) {
   .shortcuts {
+    --tile: 76px;
     gap: 4px 6px;
-  }
-
-  .shortcut {
-    width: 76px;
   }
 
   .add .shortcut-plate {

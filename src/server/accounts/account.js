@@ -113,7 +113,6 @@ const perkNames = {
   aiPlus: "AI Plus plan",
   aiPremium: "AI Premium plan",
   video: "Invidious",
-  desktop: "Desktops",
 };
 let lastPerks = "";
 let userName = "";
@@ -137,22 +136,19 @@ function display(status) {
   el("credentials").hidden = true;
   el("member").hidden = false;
   const perks = Object.keys(perkNames).filter((key) => status.permissions[key]);
-  const key = perks.join();
+  const missing = status.upgrade ? status.missing : [];
+  const key = perks.join() + "|" + missing.join();
   if (key !== lastPerks) {
     // Only re-render (and re-animate) when something actually changed.
     if (lastPerks) changed();
     lastPerks = key;
     el("benefit").replaceChildren(
-      ...(perks.length
-        ? perks.map((p, i) => {
-            const tag = make("span", null, perkNames[p]);
-            tag.style.animationDelay = i * 40 + "ms";
-            return tag;
-          })
-        : [make("span", "none", "Standard access")]),
+      ...(perks.length ? perks.map((p) => make("li", null, perkNames[p])) : [make("li", null, "Standard access")]),
     );
+    // What Shadow Premium would add.
+    el("missing").replaceChildren(...missing.map((text) => make("li", null, text)));
+    el("without").hidden = !missing.length;
   }
-  el("upgrade").hidden = !status.upgrade;
   el("upgrade").onclick = () => (embedded ? send("open-premium") : location.assign(status.upgrade));
   showGames(status);
   el("discord-status").textContent = status.linked
@@ -228,29 +224,36 @@ function showGames(status) {
   el("games").hidden = !top.length && !favorites.length;
   if (el("games").hidden) return;
   const best = top[0];
+  // How long each was played, as a bar next to the top one.
+  const bar = (g) => {
+    const node = make("span", "bar");
+    node.style.setProperty("--share", Math.max(3, (g.seconds / (best.seconds || 1)) * 100) + "%");
+    return node;
+  };
+  const words = make("div", "top-words");
+  if (best) words.append(make("span", "top-label", "Most played"), make("strong", null, best.label || best.game));
   el("topGame").replaceChildren(
-    ...(best
-      ? [
-          make("span", "top-label", "Top game"),
-          make("strong", null, best.label || best.game),
-          make("span", "top-stat", playtime(best.seconds) + " · " + best.plays + (best.plays === 1 ? " play" : " plays")),
-        ]
-      : []),
+    ...(best ? [words, make("span", "top-stat", playtime(best.seconds) + " · " + best.plays + (best.plays === 1 ? " play" : " plays")), bar(best)] : []),
   );
   el("gameList").replaceChildren(
     ...top.slice(1).map((g) => {
       const li = make("li");
-      li.append(make("span", null, g.label || g.game), make("span", "top-stat", playtime(g.seconds)));
+      li.append(make("span", "game-name", g.label || g.game), make("span", "top-stat", playtime(g.seconds)), bar(g));
       return li;
     }),
   );
   const totals = status.gameTotals || {};
-  el("gameMeta").textContent = [
-    totals.games ? totals.games + (totals.games === 1 ? " game played" : " games played") : "",
-    favorites.length ? favorites.length + (favorites.length === 1 ? " favorite" : " favorites") : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  el("gameStats").replaceChildren(
+    ...[
+      [playtime(totals.seconds || 0), "played"],
+      [totals.games || 0, totals.games === 1 ? "game" : "games"],
+      [favorites.length, favorites.length === 1 ? "favorite" : "favorites"],
+    ].map(([value, name]) => {
+      const stat = make("div");
+      stat.append(make("dt", null, name), make("dd", null, value));
+      return stat;
+    }),
+  );
 }
 // Click: a Shadow tab. Shift-click: the dashboard takes the whole window.
 el("openAdmin").onclick = (e) => send("open-admin", { fullscreen: e.shiftKey });

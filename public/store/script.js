@@ -70,6 +70,7 @@ function setIcon(box, entry) {
   img.alt = "";
   img.loading = "lazy";
   img.decoding = "async";
+  img.referrerPolicy = "no-referrer"; // Google answers 429 when the page is http://localhost:9090
   img.onerror = () => img.replaceWith(letter());
   img.src = storeIcon(entry.icon);
   box.replaceChildren(img);

@@ -58,39 +58,48 @@
 
             <section id="member" hidden>
               <p id="mirror" class="mirror"></p>
-              <section class="block">
-                <h2>Your perks</h2>
-                <div id="benefit" class="perks"></div>
-                <button id="upgrade" class="upgrade" type="button" hidden>Get Shadow Premium</button>
-              </section>
-              <section class="block games" id="games" hidden>
-                <h2>Your games</h2>
-                <div class="top-game" id="topGame"></div>
-                <ol class="game-list" id="gameList"></ol>
-                <p class="game-meta" id="gameMeta"></p>
-              </section>
-              <section class="block discord">
-                <div class="discord-mark" aria-hidden="true">
-                  <svg viewBox="0 0 24 24">
-                    <path
-                      d="M10 14a4 4 0 0 0 5.700 0l3-3a4 4 0 0 0-5.700-5.700l-1 1"
-                    />
-                    <path
-                      d="M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1"
-                    />
-                  </svg>
-                </div>
-                <div class="discord-text">
-                  <strong>Discord</strong>
-                  <span id="discord-status"></span>
-                </div>
-                <button id="link" class="pill">Link</button>
-                <button id="unlink" class="pill quiet" hidden>Unlink</button>
-              </section>
+              <div class="column">
+                <section class="block games" id="games" hidden>
+                  <h2>Your games</h2>
+                  <dl class="stats" id="gameStats"></dl>
+                  <div class="top-game" id="topGame"></div>
+                  <ol class="game-list" id="gameList"></ol>
+                </section>
+                <section class="block discord">
+                  <div class="discord-mark" aria-hidden="true">
+                    <svg viewBox="0 0 24 24">
+                      <path
+                        d="M10 14a4 4 0 0 0 5.700 0l3-3a4 4 0 0 0-5.700-5.700l-1 1"
+                      />
+                      <path
+                        d="M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1"
+                      />
+                    </svg>
+                  </div>
+                  <div class="discord-text">
+                    <strong>Discord</strong>
+                    <span id="discord-status"></span>
+                  </div>
+                  <button id="link" class="pill">Link</button>
+                  <button id="unlink" class="pill quiet" hidden>Unlink</button>
+                </section>
+              </div>
+              <div class="column">
+                <section class="block">
+                  <h2>Your perks</h2>
+                  <ul id="benefit" class="perks"></ul>
+                </section>
+                <section class="block premium" id="without" hidden>
+                  <h2>Add with Premium</h2>
+                  <ul id="missing" class="perks missing"></ul>
+                  <button id="upgrade" class="primary" type="button">Get Shadow Premium</button>
+                </section>
+              </div>
               <button id="continue" class="primary" hidden>
                 Continue to Shadow
               </button>
-              <button id="openAdmin" class="admin-toggle admin-open-dash" hidden title="Shift-click to open in the whole window">
+              <div class="account-actions">
+              <button id="openAdmin" class="pill admin-toggle admin-open-dash" hidden title="Shift-click to open in the whole window">
                 <svg class="lead" viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M4 13h6V4H4zM14 20h6v-9h-6zM14 4v4h6V4zM4 20h6v-4H4z" />
                 </svg>
@@ -100,7 +109,8 @@
                   <path d="M6 3l5 5-5 5" />
                 </svg>
               </button>
-              <button id="logout" class="quiet">Sign out on all mirrors</button>
+              <button id="logout" class="pill" title="Signs you out on every mirror">Sign out</button>
+              </div>
             </section>
           </div>
         </div>
