@@ -21,7 +21,7 @@ const gameFrame = document.getElementById('game');
 const faviconEl = document.getElementById('favicon');
 const GAME_BASE_PATH = '/books/files/k12learning/';
 const GAME_INDEX_CACHE_KEY = 'books_game_index_v1';
-const GAME_INDEX_CACHE_VERSION = 1;
+const GAME_INDEX_CACHE_VERSION = 2;
 
 let inMemoryGameIndex = null;
 let tabContext = null;
@@ -50,10 +50,11 @@ function buildGameIndex(data) {
   const index = {};
   (data.games || []).forEach(game => {
     if (!game || !game.url) return;
-    const gameUrl = GAME_BASE_PATH + game.url;
+    const abs = (u) => (u.startsWith('/') ? u : GAME_BASE_PATH + u);
+    const gameUrl = abs(game.url);
     index[normalizeGameUrl(gameUrl)] = {
       label: game.label || '',
-      iconUrl: game.imageUrl ? GAME_BASE_PATH + game.imageUrl : null
+      iconUrl: game.imageUrl ? abs(game.imageUrl) : null
     };
   });
   return index;
@@ -131,14 +132,46 @@ function safeFrameUrl(value) {
   }
 }
 
+// Until the game has loaded: what the service worker can't do for it.
+// The hosts sw.js sends to the server (GAME_HOSTS).
+const GAME_HOSTS = ["cdn.jsdelivr.net", "rawcdn.githack.com", "raw.githack.com", "bbcdn.githack.com", "raw.githubusercontent.com", "cdn.statically.io", "unpkg.com", "cdnjs.cloudflare.com", "code.jquery.com", "ajax.googleapis.com"];
+let preparedDoc = null;
+function prepareGame() {
+  try {
+    const win = gameFrame.contentWindow, doc = win.document;
+    if (win.location.href === 'about:blank') return;
+    // GN Math's side ads: their server is down, and games that start on "load" wait 20 s for them.
+    // (^= because the obfuscator would rename a plain #id as one of Shadow's.)
+    doc.querySelectorAll('[id^="sidebarad"]').forEach(box => { box.style.display = 'none'; box.querySelector('iframe')?.remove(); });
+    if (preparedDoc === doc) return;
+    preparedDoc = doc;
+    // Synchronous requests (GameMaker's text files) skip the service worker: send them to the server here.
+    const proto = win.XMLHttpRequest.prototype, open = proto.open;
+    proto.open = function (method, address, async, ...rest) {
+      if (arguments.length < 3) return open.call(this, method, address);
+      if (!async) {
+        const file = new URL(address, doc.baseURI);
+        if (GAME_HOSTS.includes(file.host)) address = location.origin + '/books/cdn/' + file.host + file.pathname;
+      }
+      return open.call(this, method, address, async, ...rest);
+    };
+  } catch {}
+}
+
 url = url && safeFrameUrl(url.replace(/\.html\.html$/i, '.html'));
 
 if (!url) {
   document.body.innerHTML = '<p style="color:#fff;padding:20px">No URL provided.</p>';
 } else {
   // The game's own <title> is plain text a filter can read; the tab shows the name, ciphered.
+  const preparing = setInterval(prepareGame, 30);
+  gameFrame.addEventListener('load', () => { if (preparedDoc) clearInterval(preparing); });
   gameFrame.addEventListener('load', () => { try { gameFrame.contentDocument.title = ''; } catch {} });
-  gameFrame.src = url;
+  window.gameUrl = url;
+  // The service worker fetches the game's CDN files (sw.js, gameFile): on a first visit, let it start.
+  const worker = navigator.serviceWorker;
+  if (!worker || worker.controller) gameFrame.src = url;
+  else Promise.race([worker.ready, new Promise(r => setTimeout(r, 3000))]).finally(() => { gameFrame.src = url; });
 
   const queryLabel = params.get('title') || '';
   const queryIcon = params.get('icon') || '';
@@ -162,9 +195,11 @@ if (!url) {
 import { getAccount, reportPlay } from "/assets/js/shadow-account.js";
 const BASE = "/books/files/k12learning/";
 let path = "";
-try { path = new URL(document.getElementById("game").src).pathname; } catch {}
-if (path.startsWith(BASE)) {
-  const game = decodeURIComponent(path.slice(BASE.length));
+try { path = new URL(window.gameUrl).pathname; } catch {}
+const shelf = path.startsWith("/books/shelf/");
+if (shelf || path.startsWith(BASE)) {
+  // The same key the library uses for favourites (books/script.js, gameKeyOf).
+  const game = shelf ? path.slice("/books/".length) : decodeURIComponent(path.slice(BASE.length));
   const label = () => (window.gameLabel || "").slice(0, 120);
     // Everyone: "players per game" on the admin dashboard (src/server/metrics.mjs). A random id for this
   // game frame and the game, once a minute while it's on screen.

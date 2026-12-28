@@ -25,6 +25,7 @@ import { clientKey, rateLimit } from "./src/server/ratelimit.js";
 import { loadSignupGuard } from "./src/server/accounts/signup-guard.mjs";
 import { dusqRouter } from "./src/server/dusq.mjs";
 import { faviconRoute } from "./src/server/favicons.mjs";
+import { cdnRoute, shelfRoute } from "./src/server/shelf.mjs";
 import { AI_MODELS, AI_TIERS, aiClient, aiKeyPool, aiLimiter, aiTierOf, checkAiMessages, hasFiles, hasImages, tierAllows } from "./src/server/ai.mjs";
 import { patchRuntime, PATCHES as RUNTIME_PATCHES } from "./src/server/runtime-patches.mjs";
 import { readFileSync, statSync } from "node:fs";
@@ -36,7 +37,6 @@ import { startH3Relay } from "./src/server/h3-relay.mjs";
 // import { relayTickets } from "./src/server/relay-ticket.mjs";
 import { storeListing, storeIcon } from "./src/server/webstore.mjs";
 import { invidiousHealth, invidiousProxy, startInvidious } from "./src/server/invidious.mjs";
-import { ASTRA_ROUTES, createAstra } from "./src/server/astra.mjs";
 import { musicRouter } from "./src/server/music.mjs";
 import cluster from "node:cluster";
 import { subresourceFallback } from "./src/server/subresource-fallback.mjs";
@@ -140,21 +140,6 @@ const invidious = startInvidious({
 });
 if (invidious.enabled) app.use("/in", invidiousProxy(invidious));
 app.get("/v1/api/invidious/health", invidious.enabled ? invidiousHealth(invidious) : (req, res) => res.json({ ok: false }));
-// Astra cloud games (src/server/astra.mjs): their player under one seeded path per domain, sessions
-// started here with the server's key. `obfuscation` is set further down, before any request arrives.
-const astra = createAstra({
-  pathFor: (host) => obfuscation?.cloudPath(host, ASTRA_ROUTES) ?? "/astra",
-  ipOf: (req) => req.ip ?? upgradeIp(req),
-  // The "cloudPriority" perk (Discord roles, set in the admin panel) and admins skip the line.
-  priority: async (req) =>
-    !!accountService && ((await accountService.allowed(req, "cloudPriority")) || (await accountService.isAdmin(req))),
-  isAdmin: (req) => accountService?.isAdmin(req) ?? false,
-  worker: cluster.worker?.id ?? 0,
-});
-if (astra.enabled) {
-  app.use(astra.middleware);
-  app.use("/v1/api/play", astra.router);
-}
 
 app.use((req, res, next) => {
   if (req.method === 'POST') {
@@ -215,7 +200,6 @@ if (obfuscation && adLoaderUpstream !== "off") {
   const adLoader = createAdLoader({ upstream: adLoaderUpstream, cacheFile: join(dirname(fileURLToPath(import.meta.url)), "data", "ad-loader.json") });
   obfuscation.mountLib(adLoader.handle);
 }
-astra.begin();
 if (!obfuscation) {
   const runtimeStatic = { maxAge: 3600000 }; // 1 hour: these change whenever the packages are bumped
   // Runtime files with speed fixes (src/server/runtime-patches.mjs), patched once here.
@@ -319,6 +303,9 @@ app.use("/books/files/", (req, res) => {
   // The visitor left: stop downloading on their behalf.
   res.on("close", () => upstream.destroy());
 });
+
+app.use("/books/shelf", shelfRoute({ notFound: (req, res) => notFound(req, res) }));
+app.use("/books/cdn", cdnRoute());
 
 // Tells the page whether this browser honours Document-Isolation-Policy (roblox.js, play()).
 app.get("/v1/api/isolation-probe", (req, res) => {
@@ -428,12 +415,6 @@ app.get("/v1/api/admin/members", async (req, res) => {
   if (!accountService?.stats) return res.status(404).json({ error: "Accounts aren't enabled on this server." });
   res.json({ ...accountService.stats({ days: 30 }), online: metrics.current().signedIn });
 });
-// Astra cloud games: demand, also when Astra is off here now (what it logged before).
-app.get("/v1/api/admin/cloud", async (req, res) => {
-  if (!(await adminOnly(req, res))) return;
-  const days = Math.min(Math.max(Math.floor(Number(req.query.days)) || 7, 1), 90);
-  res.json({ enabled: !!astra.enabled, ...(await astra.demandSummary(days)) });
-});
 app.get("/v1/api/admin/metrics", async (req, res) => {
   res.set("Cache-Control", "private, no-store");
   if (!(await Promise.resolve(accountService?.isAdmin(req)).catch(() => false))) return res.status(403).json({ error: "admin" });
@@ -454,7 +435,6 @@ app.get("/v1/api/admin/overview", async (req, res) => {
     uptime: up < 3600 ? `${Math.round(up / 60)} min` : up < 86400 ? `${Math.round(up / 3600)} h` : `${Math.round(up / 86400)} d`,
     ops: opsInfo && { commit: opsInfo.commit, installedAt: opsInfo.installedAt },
     pass: !!pagePass,
-    astra: !!astra.enabled || (await astra.demandSummary(30).then((d) => d.days.some((x) => x.joins || x.starts), () => false)),
     accounts: !!accountService,
   });
 });
@@ -997,7 +977,6 @@ server.on("upgrade", (req, socket, head) => {
   // The Host header without its port (also for [ipv6]:port).
   const wispPath = obfuscation?.wispPath(req.headers.host?.replace(/:\d+$/, "")) ?? "/g4n8q2x/";
   const path = req.url.split("?")[0];
-  if (astra.enabled && astra.upgrade(req, socket, head, req.headers.host?.replace(/:\d+$/, "") ?? "")) return;
   if (path.endsWith(wispPath + "wt")) relayWebTransport(req, socket, head);
   else if (req.url.endsWith(wispPath)) {
     if (!admitWisp(socket, req)) return socket.destroy();

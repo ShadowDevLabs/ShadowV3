@@ -25,7 +25,11 @@
     </svg>
     <input type="search" id="searchInput" placeholder="Search…">
   </div>
-  <div class="filters" id="filters"></div>
+  <details class="menu" id="providerMenu">
+    <summary>All providers</summary>
+    <div class="menu-list" id="providers" role="group" aria-label="Provider"></div>
+  </details>
+  <div class="filters" id="filters" role="group" aria-label="Category"></div>
   <div class="count" id="countDisplay"></div>
 </div>
 

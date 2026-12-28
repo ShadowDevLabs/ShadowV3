@@ -834,7 +834,7 @@ export function installObfuscation(app, { publicPath, runtime = new Map(), pass 
     const domain = listedDomain(host) ?? "";
     const prefix = built.config.prefix.slice(1, -1);
     let dir;
-    for (let n = 0; !dir || reserved.has(dir) || dir === prefix || `/${dir}` === built.cloudPath; n++) dir = word(derive(seedOf(domain), `lib${n}`), 6);
+    for (let n = 0; !dir || reserved.has(dir) || dir === prefix; n++) dir = word(derive(seedOf(domain), `lib${n}`), 6);
     return (built.libPath = `/${dir}/${word(derive(seedOf(domain), "libfile"), 8)}.js`);
   };
   const site = (host) => {
@@ -941,17 +941,5 @@ export function installObfuscation(app, { publicPath, runtime = new Map(), pass 
       app.use((req, res, next) => (req.method === "GET" && req.path === libPath(req.hostname) ? handle(req, res) : next()));
     },
     proxyConfig: (host) => site(host).config,
-    // One seeded path segment per domain for a service mounted under it (astra.mjs), e.g. "/kfqzpa".
-    // Six letters, so it can't be the five-letter asset or runtime folders or the seven-letter Wisp path;
-    // `avoid` lists names the mounted service treats as its own routes.
-    cloudPath: (host, avoid = new Set()) => {
-      const built = site(host);
-      if (built.cloudPath) return built.cloudPath;
-      const domain = listedDomain(host) ?? "";
-      const prefix = built.config.prefix.slice(1, -1);
-      let name;
-      for (let n = 0; !name || reserved.has(name) || avoid.has(name) || name === prefix; n++) name = word(derive(seedOf(domain), `cloud${n}`), 6);
-      return (built.cloudPath = `/${name}`);
-    },
   };
 }

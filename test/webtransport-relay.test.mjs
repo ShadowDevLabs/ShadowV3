@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createHash, X509Certificate } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import WebSocket from "ws";
 import { createWebTransportRelay, T } from "../src/server/webtransport-relay.mjs";
 
@@ -14,11 +14,15 @@ try {
 } catch {
   lib = null; // optional dependency missing: nothing to test
 }
-const skip = lib ? false : "@fails-components/webtransport isn't installed";
-
-const certPem = readFileSync(new URL("./fixtures/wt-cert.pem", import.meta.url));
-const keyPem = readFileSync(new URL("./fixtures/wt-key.pem", import.meta.url));
-const pin = createHash("sha256").update(new X509Certificate(certPem).raw).digest("base64");
+// Made fresh each run: a certificate that can be pinned may be valid for 14 days at most.
+let pem = "";
+try {
+  pem = execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "10",
+    "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost", "-keyout", "-", "-out", "-"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+} catch {}
+const [keyPem, certPem] = ["PRIVATE KEY", "CERTIFICATE"].map((name) => new RegExp(`-----BEGIN ${name}-----[^]+?-----END ${name}-----\\n?`).exec(pem)?.[0]);
+const skip = !lib ? "@fails-components/webtransport isn't installed" : !certPem || !keyPem ? "openssl isn't installed" : false;
+const pin = certPem && createHash("sha256").update(new X509Certificate(certPem).raw).digest("base64");
 const PORT = 47433;
 
 async function echoServer() {

@@ -455,6 +455,18 @@ async function faviconRequest(event) {
   return refresh();
 }
 
+// Games load their files from these hosts, which refuse some of them and are blocked on some networks:
+// Shadow's server fetches them instead (src/server/shelf.mjs, cdnRoute; the same list is there).
+const GAME_HOSTS = ["cdn.jsdelivr.net", "rawcdn.githack.com", "raw.githack.com", "bbcdn.githack.com", "raw.githubusercontent.com", "cdn.statically.io", "unpkg.com", "cdnjs.cloudflare.com", "code.jquery.com", "ajax.googleapis.com"];
+async function gameFile(request, url) {
+  const range = request.headers.get("range");
+  try {
+    const res = await fetch("/books/cdn/" + url.host + url.pathname + url.search, { method: request.method, headers: range ? { range } : {}, signal: request.signal });
+    if (res.ok || res.status === 404 || res.status === 416) return res;
+  } catch {}
+  return fetch(request); // the server couldn't: straight from the CDN
+}
+
 self.addEventListener("fetch", (event) => {
   if ($sapphireRouter.shouldRoute(event)) {
     event.respondWith($sapphireRouter.route(event));
@@ -469,6 +481,10 @@ self.addEventListener("fetch", (event) => {
   try {
     url = new URL(event.request.url);
   } catch {
+    return;
+  }
+  if (GAME_HOSTS.includes(url.host) && /^(GET|HEAD)$/.test(event.request.method) && event.request.mode !== "navigate") {
+    event.respondWith(gameFile(event.request, url));
     return;
   }
   // Site icons for the tab strip, new tab and history: cache first, refreshed after a week.

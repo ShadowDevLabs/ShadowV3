@@ -14,10 +14,7 @@ export const features = {
   aiBoost: "Shadow AI: Booster plan",
   aiPlus: "Shadow AI: Shadow Plus plan",
   aiPremium: "Shadow AI: Shadow Premium plan",
-  cloudPriority: "Cloud games: skip the line",
 };
-// Who skips the cloud-games line at first, besides the premium roles (add Supporter etc. in the admin panel).
-const CLOUD_PRIORITY_ROLES = ["boost", ...AI_PLAN_ROLES.aiPlus, ...AI_PLAN_ROLES.aiPremium];
 export function permissionStore(db, premiumRoles) {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -48,8 +45,6 @@ export function permissionStore(db, premiumRoles) {
       JSON.stringify(
         key === "noAds"
           ? ["boost", ...premiumRoles]
-          : key === "cloudPriority"
-            ? [...new Set([...CLOUD_PRIORITY_ROLES, ...premiumRoles])]
           : Object.hasOwn(AI_PLAN_ROLES, key)
             ? AI_PLAN_ROLES[key]
             : ["public"],
@@ -67,6 +62,7 @@ export function permissionStore(db, premiumRoles) {
     Object.fromEntries(
       all
         .all()
+        .filter((r) => Object.hasOwn(features, r.feature)) // rules of features since removed stay in the table
         .map((r) => [
           r.feature,
           { groups: JSON.parse(r.groups), revision: r.revision },

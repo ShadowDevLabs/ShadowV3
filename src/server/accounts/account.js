@@ -113,7 +113,6 @@ const perkNames = {
   aiPlus: "AI Plus plan",
   aiPremium: "AI Premium plan",
   video: "Invidious",
-  cloudPriority: "Cloud games: no line",
 };
 let lastPerks = "";
 let userName = "";
