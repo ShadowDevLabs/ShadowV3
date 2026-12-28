@@ -81,6 +81,8 @@ export class Refused {
     let refused = status === 429;
     try {
       const doc = tab.iframe.contentDocument;
+      // Shadow's own "Couldn't reach" page (sw.js): the site never answered, so it didn't refuse either.
+      if (Document.prototype.querySelector.call(doc, "[data-row] > [data-retry][data-primary]")) return;
       refused = isRefusal({ status, title: TITLE.call(doc), text: wordsOf(doc) });
     } catch {}
     if ((!known && !refused) || !this.allowed() || !this.current(tab, host)) return;

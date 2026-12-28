@@ -191,7 +191,8 @@ h1 {
   justify-content: space-between;
   gap: 14px;
   margin: 0 -16px -14px;
-  padding: 9px 10px 9px 16px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--line);
   font-size: 13.5px;
 }
 .account .premium b {
@@ -199,12 +200,13 @@ h1 {
 }
 .account .premium button {
   height: 32px;
-  border: 0;
-  background: rgba(0, 0, 0, 0.82);
-  color: #fff;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 .account .premium button:hover {
-  background: #000;
+  background: var(--accent);
+  filter: brightness(1.08);
 }
 
 @keyframes rise {

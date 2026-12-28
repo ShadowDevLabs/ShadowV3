@@ -1,14 +1,13 @@
-// Each perk's colour, and a picture of what it changes: free above or beside Premium, drawn to scale
-// where there's a number. A field of `color` with everything on it in `ink`, so it reads on any theme.
+// A picture of what each perk changes: free above or beside Premium, drawn to scale where there's a
+// number. Its colours come from the theme: the accent, turned a little for each perk, on a dark panel.
 // Used by the corner card, shadow://premium, Shadow AI and the home page.
-const LOOK = {
-  homeRelay: { color: "#3ddc97", ink: "#04291b" },
-  noAds: { color: "#ff8a70", ink: "#3a0d05" },
-  aiPremium: { color: "#b69cff", ink: "#1b0c45" },
-  cloudPriority: { color: "#ffc845", ink: "#322100" },
-  desktop: { color: "#5cd0f5", ink: "#04263a" },
-};
-export const lookOf = (key) => LOOK[key] ?? LOOK.aiPremium;
+const TURN = { homeRelay: -55, cloudPriority: -28, desktop: 0, aiPremium: 28, noAds: 55 }; // degrees from the accent
+const canTurn = CSS.supports("color", "oklch(from red l c calc(h + 10))");
+/** {color, field, ink} for a perk: its shade of the accent, the panel behind, and what's drawn on that. */
+export function lookOf(key) {
+  const color = canTurn ? `oklch(from var(--accent) 0.72 min(c, 0.15) calc(h + ${TURN[key] ?? 0}))` : "var(--accent)";
+  return { color, field: `color-mix(in srgb, ${color} 17%, var(--primary))`, ink: `color-mix(in srgb, ${color} 72%, var(--text))` };
+}
 
 const word = (x, y, text, more = "") => `<text x="${x}" y="${y}" font-size="13" font-weight="600" fill="currentColor" ${more}>${text}</text>`;
 const soft = 'fill="currentColor" opacity=".22"';
@@ -42,7 +41,7 @@ const ART = {
   cloudPriority: () => [HEIGHT,
     word(18, 45, "Free") + `<rect x="92" y="26" width="86" height="30" rx="6" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="5 5"/>` + word(135, 46, "Wait", 'text-anchor="middle"') +
     `<rect x="184" y="25" width="118" height="32" rx="6" ${soft}/>` + word(243, 46, "Play", 'text-anchor="middle"') +
-    word(18, 95, "Premium") + `<rect x="92" y="75" width="210" height="32" rx="6" fill="currentColor"/><path d="M190 83v16l14-8z" fill="var(--field)"/>`],
+    word(18, 95, "Premium") + `<rect x="92" y="75" width="210" height="32" rx="6" fill="currentColor"/><path d="M190 83v16l14-8z" style="fill:FIELD"/>`],
   desktop: () => [HEIGHT,
     `<rect x="60" y="14" width="200" height="104" rx="9" ${line}/><path ${line} d="M60 34h200"/><rect x="70" y="20" width="44" height="14" rx="4" fill="currentColor"/>` +
     `<rect x="72" y="44" width="176" height="64" rx="4" ${soft}/><rect x="72" y="98" width="176" height="10" rx="2" fill="currentColor"/>` +
@@ -51,19 +50,12 @@ const ART = {
 
 /** The picture for a perk of accounts/premium.mjs. Decoration: the words beside it say the same. */
 export function artOf(perk, { used = 0 } = {}) {
-  const { color, ink } = lookOf(perk.key);
+  const { field, ink } = lookOf(perk.key);
   const [height, inside] = (ART[perk.key] ?? ART.cloudPriority)({ amounts: perk.amounts, used });
   const el = document.createElement("div");
   el.setAttribute("aria-hidden", "true");
-  el.style.background = color;
+  el.style.background = field;
   el.style.color = ink;
-  el.innerHTML = `<svg viewBox="0 0 320 ${height}" width="100%" style="display:block;max-width:420px;margin:auto;font-family:inherit;stroke:none">${inside.replaceAll("var(--field)", color)}</svg>`;
+  el.innerHTML = `<svg viewBox="0 0 320 ${height}" width="100%" style="display:block;max-width:420px;margin:auto;font-family:inherit;stroke:none">${inside.replaceAll("FIELD", field)}</svg>`;
   return el;
-}
-
-/** Colours a button like its perk. */
-export function tint(button, key) {
-  const { color, ink } = lookOf(key);
-  Object.assign(button.style, { background: color, borderColor: color, color: ink });
-  return button;
 }

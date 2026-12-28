@@ -1,6 +1,6 @@
 // Shadow Premium around the shell: what it has (accounts/premium.mjs decides), opening its page, and an
 // occasional reminder. Someone who has all of it never sees any of this.
-import { artOf, tint } from "/assets/js/premium-art.js";
+import { artOf } from "/assets/js/premium-art.js";
 
 const REMINDER = "premium-reminder"; // {first, next, turn}
 const DAY = 86_400_000;
@@ -106,7 +106,7 @@ export function premiumCard({ perk, heading = perk.heading, text = perk.text, go
     close.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>';
     const actions = document.createElement("div");
     actions.className = "premium-card-actions";
-    const yes = tint(document.createElement("button"), perk.key);
+    const yes = document.createElement("button");
     yes.className = "premium-card-go";
     yes.textContent = go;
     const later = document.createElement("button");

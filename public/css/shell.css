@@ -621,9 +621,13 @@ body.vertical-tabs .tab.grouped {
 }
 .premium-card .premium-card-go {
   flex: 1;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
   font-weight: 600;
 }
 .premium-card .premium-card-go:hover {
+  background: var(--accent);
   filter: brightness(1.08);
 }
 .premium-card .premium-card-close {

@@ -1,7 +1,7 @@
 import { renderMarkdown } from "/dist/markdown.js";
 
 import { confirmRemoval } from "/assets/js/ui.js";
-import { artOf, tint } from "/assets/js/premium-art.js";
+import { artOf } from "/assets/js/premium-art.js";
 import { getPremium, measure, noteInterest, openPremium } from "/assets/js/premium.js";
 import { SettingsManager } from "/assets/js/settings_manager.js";
 
@@ -672,7 +672,7 @@ async function offerPremium(why, { heading, text }) {
   const more = document.createElement("p");
   more.textContent = typeof text === "function" ? text(perk.amounts.premium) : text;
   words.append(title, more);
-  const go = tint(document.createElement("button"), perk.key);
+  const go = document.createElement("button");
   go.type = "button";
   go.className = "upsell-go";
   go.textContent = "See Premium";

@@ -1422,9 +1422,9 @@ select:focus-visible {
   margin-bottom: 10px;
   padding: 10px 12px 10px 16px;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, #b69cff 55%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
   border-radius: 16px;
-  background: color-mix(in srgb, #b69cff 16%, var(--primary));
+  background: color-mix(in srgb, var(--accent) 11%, var(--primary));
   font-size: 13px;
   line-height: 1.45;
   animation: rise 0.28s var(--ease-out) both;
@@ -1450,6 +1450,8 @@ select:focus-visible {
   padding: 0 14px;
   border: 0;
   border-radius: var(--r-sm);
+  background: var(--accent);
+  color: var(--on-accent);
   font: 600 13px/1 var(--font);
   cursor: pointer;
 }

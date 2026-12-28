@@ -1,6 +1,6 @@
 // shadow://premium: what they came for, how to get it, and a picture of what each perk changes. A page
 // someone needs Premium for (body data-perk) only sends its tab here, with that perk first.
-import { artOf, tint } from "/assets/js/premium-art.js";
+import { artOf } from "/assets/js/premium-art.js";
 import { getPremium, measure, missingPerks } from "/assets/js/premium.js";
 
 const main = document.getElementById("premium");
@@ -67,7 +67,6 @@ async function render(fresh = false) {
   const discord = /(^|\.)discord\.(gg|com)$/.test(new URL(offer.url).hostname);
   const next = !offer.signedIn ? "Sign in" : !offer.linked ? "Link your Discord" : null;
   const buy = pay("button primary", discord ? "Get Premium on Discord" : "Get Premium", offer.url, lead?.key);
-  if (lead) tint(buy, lead.key);
   main.replaceChildren(
     make("h1", null, "Shadow Premium"),
     make("p", "lead", lead ? `${lead.title} comes with Premium${offer.price ? `, ${offer.price}` : ""}, along with everything else here.` : `Everything Shadow can do${offer.price ? `, for ${offer.price}` : ""}. It also pays for the servers.`),

@@ -46,7 +46,7 @@ const { perks, owned } = await getPremium();
 if (perks.length && !owned) {
   const [perk] = missingPerks(perks);
   const strip = el("div", null, "premium");
-  Object.assign(strip.style, { background: lookOf(perk.key).color, color: lookOf(perk.key).ink });
+  Object.assign(strip.style, { background: lookOf(perk.key).field, color: lookOf(perk.key).ink });
   const more = el("button", "See Premium");
   more.addEventListener("click", () => openPremium(perk.key));
   strip.append(el("b", perk.short), more);
