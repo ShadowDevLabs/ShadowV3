@@ -36,12 +36,10 @@ function here(url) {
 }
 
 /** One perk: its picture, what it is, and a way in for whoever has it. */
-function panel(perk, wide) {
+function panel(perk) {
   const words = make("div", "words", make("h2", null, perk.heading), make("p", null, perk.text));
   if (perk.have && perk.page) words.append(button("button", "Open", () => go("shadow://" + perk.page)));
-  const el = make("li", null, artOf(perk), words);
-  if (wide) el.className = "wide";
-  return el;
+  return make("li", null, artOf(perk), words);
 }
 
 let shown = "";
@@ -57,7 +55,7 @@ async function render(fresh = false) {
   shown = key;
 
   if (!offer.perks.length) return main.replaceChildren(make("h1", null, "Shadow Premium"), make("p", "lead", "Premium isn't available on this mirror right now. Try another one."));
-  const grid = (perks) => make("ul", "perks", ...perks.map((p, i) => panel(p, i === 0 && perks.length % 2 === 1)));
+  const grid = (perks) => make("ul", "perks", ...perks.map(panel));
   if (offer.owned)
     return main.replaceChildren(make("h1", null, "Shadow Premium"), make("p", "lead", "You have Premium. Thanks for keeping Shadow running."), grid(offer.perks));
 
@@ -68,16 +66,17 @@ async function render(fresh = false) {
   const next = !offer.signedIn ? "Sign in" : !offer.linked ? "Link your Discord" : null;
   const buy = pay("button primary", discord ? "Get Premium on Discord" : "Get Premium", offer.url, lead?.key);
   main.replaceChildren(
-    make("h1", null, "Shadow Premium"),
-    make("p", "lead", lead ? `${lead.title} comes with Premium${offer.price ? `, ${offer.price}` : ""}, along with everything else here.` : `Everything Shadow can do${offer.price ? `, for ${offer.price}` : ""}. It also pays for the servers.`),
-    make("div", "actions", buy, ...offer.others.map((w) => pay("button", w.name, w.url, lead?.key))),
+    make("header", null,
+      make("div", null, make("h1", null, "Shadow Premium"),
+        make("p", "lead", lead ? `${lead.title} comes with Premium${offer.price ? `, ${offer.price}` : ""}, along with everything else here.` : `Everything Shadow can do${offer.price ? `, for ${offer.price}` : ""}. It also pays for the servers.`)),
+      make("div", "actions", buy, ...offer.others.map((w) => pay("button", w.name, w.url, lead?.key)))),
     grid(perks),
-    make("section", null, make("h2", null, "Also yours in our Discord"), make("p", null, offer.discord)),
-    make("section", next ? "row" : null,
-      make("div", null, make("h2", null, "Turning it on"),
+    make("div", "more",
+      make("section", null, make("h2", null, "Turning it on"),
         make("p", null, next ? "Your perks follow your Discord account, so Shadow needs to know which one is yours." : "Your Discord is linked, so your perks turn on by themselves within a few minutes of subscribing."),
-        make("p", null, "Paid with Buy Me a Coffee or Cash App? Message us in the Discord and we'll add your role.")),
-      next ? button("button", next, () => go("shadow://login")) : null),
+        make("p", null, "Paid with Buy Me a Coffee or Cash App? Message us in the Discord and we'll add your role."),
+        next ? button("button", next, () => go("shadow://login")) : null),
+      make("section", null, make("h2", null, "Also yours in our Discord"), make("p", null, offer.discord))),
   );
 }
 

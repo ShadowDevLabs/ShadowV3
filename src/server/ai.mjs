@@ -47,16 +47,17 @@ const cleanFilename = (name) => name.replace(/^.*[\\/]/, "").replace(/[^\w .()+-
 // `vision`: takes screenshots. Checked against WaveAI with a coloured test image: GLM 5.4 can't see
 // it (it guesses), every other model here names the colour.
 // `files`: reads PDFs (WaveAI says GLM 5.3 Flash takes no file input). Both checked with test files.
-// `tier`: the lowest plan (AI_TIERS) that may use it; none means everyone.
+// `tier`: the lowest plan (AI_TIERS) that may use it; none means everyone. `name`, `logo`: for those,
+// as in ai.html, where shadow://premium shows them.
 export const AI_MODELS = {
   "deepseek/deepseek-v4.1-flash-1017": { vision: true, files: true },
   "zhipu/glm-5.3-flash": { vision: true, files: false },
   "qwen/qwen4-35b-a3b": { vision: true, files: true },
   "anthropic/claude-haiku-5.5": { vision: true, files: true },
-  "x-ai/grok-4.3": { vision: true, files: true, tier: "booster" },
-  "moonshotai/kimi-k3": { vision: true, files: true, tier: "booster" },
-  "zhipu/glm-5.4": { vision: false, files: true, tier: "plus" },
-  "openai/gpt-6.2-sol": { vision: true, files: true, tier: "premium" },
+  "x-ai/grok-4.3": { vision: true, files: true, tier: "booster", name: "Grok 4.3", logo: "grok" },
+  "moonshotai/kimi-k3": { vision: true, files: true, tier: "booster", name: "Kimi K3", logo: "kimi" },
+  "zhipu/glm-5.4": { vision: false, files: true, tier: "plus", name: "GLM 5.4", logo: "glm" },
+  "openai/gpt-6.2-sol": { vision: true, files: true, tier: "premium", name: "GPT 6.2 Sol", logo: "openai" },
 };
 
 // Shadow AI plans, lowest first. `feature`: the account perk that grants it (set per Discord role in

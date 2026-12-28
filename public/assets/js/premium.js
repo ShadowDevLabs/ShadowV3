@@ -86,8 +86,9 @@ const ranInto = (perk) => Date.now() - (interests()[perk.key] ?? 0) < 14 * DAY;
 /**
  * A card that slides in at the corner, in the perk's colour with its picture. Resolves to "go",
  * "later" or "closed" (also when `signal` aborts). `place`: where it was shown, for measure().
+ * `host`: the site it's about, for the picture only.
  */
-export function premiumCard({ perk, heading = perk.heading, text = perk.text, go, place, signal }) {
+export function premiumCard({ perk, heading = perk.heading, text = perk.text, go, place, host, signal }) {
   document.querySelector("aside[data-premium]")?.remove();
   measure("seen", perk.key, place);
   return new Promise((resolve) => {
@@ -95,7 +96,7 @@ export function premiumCard({ perk, heading = perk.heading, text = perk.text, go
     el.className = "premium-card";
     el.dataset.premium = "";
     el.setAttribute("aria-label", heading);
-    const art = artOf(perk);
+    const art = artOf(perk, { small: true, host });
     const title = document.createElement("strong");
     title.textContent = heading;
     const body = document.createElement("p");

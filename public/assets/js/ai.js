@@ -682,9 +682,8 @@ async function offerPremium(why, { heading, text }) {
   });
   const parts = [words, go];
   if (why === "out") {
-    // Their own day, dot by dot, over what Premium's would be.
-    const art = artOf({ ...perk, amounts: { free: usage.perDay, premium: perk.amounts.premium } }, { used: Math.min(usage.perDay, usage.messages) });
-    art.className = "upsell-art";
+    const art = artOf(perk, { small: true });
+    art.classList.add("upsell-art");
     parts.unshift(art);
   } else {
     const close = document.createElement("button");

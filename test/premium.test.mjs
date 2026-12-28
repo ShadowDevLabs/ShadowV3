@@ -16,3 +16,10 @@ test("the AI pitch starts from the plan someone already has", () => {
   assert.equal(ai({ aiBoost: true }).amounts.free, 20);
   assert.match(ai({ aiBoost: true, aiPlus: true }).text, /70 messages a day instead of 40 and/);
 });
+
+test("the models it shows are named as on the AI page", async () => {
+  const page = await (await import("node:fs/promises")).readFile(new URL("../public/ai.html", import.meta.url), "utf8");
+  const { models } = ai(null);
+  assert.equal(models.length, page.match(/<option [^>]*data-tier=/g).length);
+  for (const { name, logo } of models) assert.match(page, new RegExp(`data-logo="${logo}"[^>]*>${name.replaceAll(".", "\\.")}<`));
+});

@@ -94,6 +94,7 @@ export class Refused {
     const answer = await premiumCard({
       perk,
       place: "blocked-site",
+      host,
       heading: refused ? `${name} blocked Shadow's server` : `${name} often blocks Shadow's server`,
       text: perk.have ? `Load it through your computer at home instead. Set up or turn on ${perk.title} and reload the page.`
         : `${perk.title} loads it through your own computer at home, so it sees a normal home connection. It comes with Premium.`,
