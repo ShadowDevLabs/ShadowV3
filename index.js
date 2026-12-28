@@ -71,7 +71,11 @@ app.set("trust proxy", "loopback");
 // gzip/brotli for text responses.
 app.use(compression());
 const accountService = process.env.SHADOW_ACCOUNT_ORIGIN
-  ? (await import("./src/server/accounts/index.mjs")).accounts(process.env, fetch, fetch, await loadSignupGuard())
+  ? (await import("./src/server/accounts/index.mjs")).accounts(process.env, fetch, fetch, await loadSignupGuard(), {
+      // `obfuscation` is set further down, before any request arrives.
+      addonPath: (host) => obfuscation?.addonPath(host) ?? "/g4n8q2x/h7m3k9r/",
+      builtPage: (path, host) => obfuscation?.page(path, host),
+    })
   : null;
 // Older shells can still ask for access or submit a join after the player is paused.
 app.all(["/v1/api/account/access/roblox", "/v1/api/native-join"], (_req, res) =>
@@ -79,6 +83,7 @@ app.all(["/v1/api/account/access/roblox", "/v1/api/native-join"], (_req, res) =>
 );
 // CDN (Bunny) mirror hostnames for account approval, posted with SHADOW_CDN_KEY.
 if (accountService) app.use("/v1/api/cdn-hosts", accountService.cdnHosts);
+accountService?.addon?.mount(app);
 if (accountService) app.use(accountService.middleware);
 // app.get("/v1/api/account/access/roblox", async (req,res) => res.set("Cache-Control","no-store").sendStatus(!accountService || await accountService.allowed(req,"roblox") ? 204 : 403));
 app.get("/v1/api/account/ads", (_req,res) => res.set("Cache-Control","no-store").json({ showAds:true }));
@@ -972,6 +977,7 @@ async function openAdminLive(req, socket, head) {
 
 server.on("upgrade", (req, socket, head) => {
   try { watchRequest(req, true); } catch {}
+  if (accountService?.addon?.upgrade(req, socket, head, upgradeIp(req), accountService.isLoginHost(req.headers.host))) return;
   if (accountService?.isLoginHost(req.headers.host)) return socket.end();
   if (req.url.split("?")[0] === ADMIN_LIVE_PATH) return void openAdminLive(req, socket, head).catch(() => socket.destroy());
   // The Host header without its port (also for [ipv6]:port).

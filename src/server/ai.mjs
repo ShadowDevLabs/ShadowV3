@@ -48,11 +48,12 @@ const cleanFilename = (name) => name.replace(/^.*[\\/]/, "").replace(/[^\w .()+-
 // `vision`: takes screenshots. Checked with a coloured test image: GPT-5 Mini names the colour, Gemini 4
 // Neon says it can't see images. DeepSeek was down when checked, so it stays off until someone tries it.
 // `files`: reads PDFs. WaveAI refuses file input for all three.
-// `tier`: the lowest plan (AI_TIERS) that may use it; none means everyone.
+// `tier`: the lowest plan (AI_TIERS) that may use it; none means everyone. `name`, `logo`: for those,
+// as in ai.html, where shadow://premium shows them.
 export const AI_MODELS = {
   "openai/gpt-5-mini": { vision: true, files: false },
   "deepseek/deepseek-v4.1-flash-1214": { vision: false, files: false },
-  "google/gemini-4-neon": { vision: false, files: false, tier: "plus" }, // about 7x GPT-5 Mini's credits
+  "google/gemini-4-neon": { vision: false, files: false, tier: "plus", name: "Gemini 4 Neon", logo: "gemini" }, // about 7x GPT-5 Mini's credits
 };
 
 // Shadow AI plans, lowest first. `feature`: the account perk that grants it (set per Discord role in

@@ -5,7 +5,10 @@ const AI_PLAN_ROLES = {
   aiPlus: ["1192301226516299797"], // Shadow Plus
   aiPremium: ["1196194973125718066"], // Shadow Premium
 };
+import { addonFeatures } from "../member-addon.mjs";
+
 export const features = {
+  ...addonFeatures,
   noAds: "No ads",
   roblox: "Roblox player",
   ai: "Shadow AI",
@@ -14,7 +17,10 @@ export const features = {
   aiBoost: "Shadow AI: Booster plan",
   aiPlus: "Shadow AI: Shadow Plus plan",
   aiPremium: "Shadow AI: Shadow Premium plan",
+  desktop: "Desktops: your own PCs in Shadow",
 };
+/** The roles that are Shadow Premium: ours, and any set in DISCORD_PREMIUM_ROLE_IDS. */
+export const premiumRolesOf = (roles) => [...new Set([...AI_PLAN_ROLES.aiPremium, ...roles])];
 export function permissionStore(db, premiumRoles) {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -45,6 +51,8 @@ export function permissionStore(db, premiumRoles) {
       JSON.stringify(
         key === "noAds"
           ? ["boost", ...premiumRoles]
+          : key === "desktop" || Object.hasOwn(addonFeatures, key)
+            ? [...new Set([...AI_PLAN_ROLES.aiPremium, ...premiumRoles])]
           : Object.hasOwn(AI_PLAN_ROLES, key)
             ? AI_PLAN_ROLES[key]
             : ["public"],

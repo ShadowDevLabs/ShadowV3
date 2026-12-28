@@ -189,6 +189,7 @@ Open **Shadow Settings → Shadow account**, create or sign in to your account, 
 | Roblox player | Everyone | Shadow's Roblox launcher, player page, native join and Roblox relay sessions |
 | Shadow AI | Everyone | The AI page and the server endpoint that calls WaveAI |
 | Invidious video | Everyone | Shadow's built-in video service under `/in/` |
+| Desktops | Shadow Premium and imported premium roles | Linking and using your own PCs at `shadow://desktops` |
 
 To make AI premium-only, select **Shadow AI**, clear **Everyone (including guests)**, check your Premium role, and save. To also allow boosters, check **Active server boosters**. Any checked group grants access. Clearing every group disables the feature for everyone, including admins. An admin can always reopen the panel to change the rule. Roblox permissions apply to Shadow's integrated player and relay. General web browsing is a separate feature.
 
@@ -199,6 +200,29 @@ Rules apply to subsequent requests across mirrors immediately. Discord membershi
 Use a private window to check a guest against a restricted feature (for example `curl -i https://mirror-one.example.org/ai.html` should return 403 after restricting AI). Sign in as a member with the selected role, wait for the account page to confirm the mirror sign-in, then reopen the feature. Repeat on a second mirror. The account and permissions are shared, and each mirror gets its own host-only session. To test fallback, block the central login origin in browser DevTools and reopen Accounts. The tab automatically tries the mirror login port. The account entry is hidden when registration in the local domain registry cannot be confirmed. A regular linked user should see their benefits and no admin controls.
 
 Passwords use Argon2id with a random 128-bit salt per account, 64 MiB of memory and three passes. Account management runs on a separate browser origin. Discord user tokens are never persisted.
+
+### Selling Premium
+
+`shadow://premium` shows what Premium has, and every locked feature opens it with that feature first: `shadow://relay` goes straight there, as do the buttons in Desktops, Shadow AI and the ad blocker message. Each perk's picture is made of real things (the sites it opens, the AI models it adds) on a shade of the theme's accent: `public/assets/js/premium-art.js`. It lists only what the rules above give the Premium role and not everyone, and what this server has switched on, so if **No ads** isn't on it, that rule doesn't include Premium. Wording and payment links: `src/server/accounts/premium.mjs`.
+
+When a site turns Shadow's server away, a card slides in offering Home Relay (`public/assets/js/refused.js`). It shows for the add-on's list of sites known to do this, for a 429, and for pages that say they blocked you; a bare 403 or a failed connection doesn't count. At most once per site per visit and three a day, and not for three days after "Not now". Members who aren't browsing from home get a link to Home Relay instead of the pitch. The check runs in the browser and nothing about the sites is stored or sent.
+
+Shadow AI asks above the message box, once an answer is in: at 3 messages left, when they're used up (with the reset time), and when someone picks a model or attaches a file their plan doesn't have.
+
+Whoever doesn't have all of it also sees a line on the home page's account card, a pill on the new tab page, "Get Premium" in the menu, and a reminder on the new tab page at most every three days (never on their first day; two weeks after "Not now"). Both show the perk they last ran into, if that was in the last two weeks (kept on the device). Members see none of that.
+
+To see what works, `premium_seen`, `premium_go`, `premium_later`, `premium_closed`, `premium_page` and `premium_pay` events go to the site's Google Analytics, with the perk and where it was shown, never a site, game or message.
+
+| Variable | Default | |
+| --- | --- | --- |
+| `SHADOW_PREMIUM_URL` | `https://discord.gg/goshadow` | Where the main button goes, e.g. the Discord shop page |
+| `SHADOW_PREMIUM_PRICE` | none | Shown as written, e.g. `$4.99 a month` |
+
+## Desktops (`shadow://desktops`)
+
+Premium members link their own PCs and use them in a Shadow tab. This is an optional private add-on: its page, server part and PC installer come from the `shadowdesk` repo. Without that repo, Desktops is off and hidden.
+
+Clone `shadowdesk` next to this checkout (or to `/usr/local/lib/shadowdesk`, or set `SHADOWDESK_DIR`). `npm install` then installs it into `src/server/desk/`, and so does `npm run desk`. Pull it and run that again to update. Its `shadow/README.md` covers the server and the settings.
 
 ## Moving the games to a new server
 

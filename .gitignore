@@ -7,3 +7,6 @@ dist
 /public/books/files/
 # shadow-ops private files, installed by scripts/ops-install.mjs
 /src/server/ops/
+# ShadowDesk private files, installed by scripts/desk-install.mjs
+/src/server/desk/
+/src/server/.desk-*/
