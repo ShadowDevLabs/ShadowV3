@@ -7,7 +7,7 @@ import { features, permissionStore, premiumRolesOf } from "./permissions.mjs";
 import { premiumOffer } from "./premium.mjs";
 import { createDesktops } from "../desk.mjs";
 import { musicLibrary } from "./music.mjs";
-import { addonPitches, createAddon } from "../member-addon.mjs";
+import { createAddon } from "../member-addon.mjs";
 import cookieParser from "cookie-parser";
 import { createHash, randomBytes, timingSafeEqual, argon2 } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -248,14 +248,14 @@ export function accounts(
   }
   // A member's own PCs (../desk.mjs); null unless ShadowDesk is installed and SHADOW_DESK_ORIGIN is set.
   const desktops = createDesktops?.({ express, db, env, primary, limit, fail, member });
-  // A private extra for some members (../member-addon.mjs); null unless it's installed and configured.
-  const addon = createAddon?.({ express, db, env, primary, limit, fail, member, session: memberSession,
+  // Private extras for members (../member-addon.mjs); null unless one is installed and configured.
+  const addon = createAddon({ express, db, env, primary, limit, fail, member, session: memberSession,
     account: (req) => (req.accountOrigin === primary ? read(req.cookies?.[accountCookie], "account", primary) : undefined),
     approved, isCdn, pathFor: addonPath,
     // What a Premium page answers someone without it: sends the tab to shadow://premium, with `perk` first.
     locked: (perk, host) => String(builtPage("/premium.html", host) ?? readFileSync(asset("../../../public/premium.html"))).replace(/<body\b/, `<body data-perk="${perk}"`) });
   const premiumRoles = premiumRolesOf(roles);
-  const offer = premiumOffer({ env, desktops: !!desktops, extra: addon ? addonPitches : [], evaluate: rules.evaluate, premiumRoles });
+  const offer = premiumOffer({ env, desktops: !!desktops, extra: addon?.pitches ?? [], evaluate: rules.evaluate, premiumRoles });
   const auth = express.Router();
   auth.use(cookieParser());
   auth.use((_req, res, next) => {
