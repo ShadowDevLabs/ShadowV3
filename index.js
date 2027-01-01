@@ -68,7 +68,10 @@ app.disable("x-powered-by");
 app.set("trust proxy", "loopback");
 // gzip/brotli for text responses.
 app.use(compression());
-const accountService = process.env.SHADOW_ACCOUNT_ORIGIN
+// npm run dev signs in to dummy accounts on localhost, also when .env came from a server: the real ones need
+// HTTPS origins, so they'd answer 403 here. SHADOW_DEV_ACCOUNTS=off uses the real service instead.
+const useDevAccounts = process.env.SHADOW_DEV === "1" && process.env.SHADOW_DEV_ACCOUNTS !== "off";
+const accountService = process.env.SHADOW_ACCOUNT_ORIGIN && !useDevAccounts
   ? (await import("./src/server/accounts/index.mjs")).accounts(process.env, fetch, fetch, await loadSignupGuard(), {
       // `obfuscation` is set further down, before any request arrives.
       addonPath: (host) => obfuscation?.addonPath(host) ?? "/g4n8q2x/h7m3k9r/",
@@ -83,8 +86,7 @@ app.all(["/v1/api/account/access/roblox", "/v1/api/native-join", "/v1/api/relay-
 if (accountService) app.use("/v1/api/cdn-hosts", accountService.cdnHosts);
 accountService?.addon?.mount(app);
 if (accountService) app.use(accountService.middleware);
-// npm run dev without an account server: dummy accounts, so their pages can be seen.
-const devAccounts = process.env.SHADOW_DEV === "1" && !accountService ? (await import("./src/server/dev-accounts.mjs")).devAccounts() : null;
+const devAccounts = useDevAccounts ? (await import("./src/server/dev-accounts.mjs")).devAccounts() : null;
 if (devAccounts) app.use(devAccounts);
 app.get("/v1/api/account/ads", (_req,res) => res.set("Cache-Control","no-store").json({ showAds:true }));
 app.get("/v1/api/account/enabled", (_req,res) => res.set("Cache-Control","no-store").json({enabled:false}));
