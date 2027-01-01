@@ -225,6 +225,10 @@ To see what works, `premium_seen`, `premium_go`, `premium_later`, `premium_close
 | `SHADOW_PREMIUM_URL` | `https://discord.gg/goshadow` | Where the main button goes, e.g. the Discord shop page |
 | `SHADOW_PREMIUM_PRICE` | none | Shown as written, e.g. `$4.99 a month` |
 
+### Accounts in a GitHub Codespace
+
+`npm run codespace -- NAME PASSWORD` (Node 24.7+) runs Shadow in development mode with real accounts on two forwarded ports, and makes NAME an administrator without linking Discord. Port 9001 (the login site) must be public; 9002 is Shadow. It uses its own database, `data/codespace/`, and refuses to run anywhere but a codespace. Role perks can't load there, since that needs the real Discord bot.
+
 ## Desktops (`shadow://desktops`)
 
 Premium members link their own PCs and use them in a Shadow tab. This is an optional private add-on: its page, server part and PC installer come from the `shadowdesk` repo. Without that repo, Desktops is off and hidden.

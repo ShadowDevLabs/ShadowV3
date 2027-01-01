@@ -11,6 +11,7 @@
     "start": "node start.js",
     "dev": "node --watch dev.js 9090",
     "shadow": "node index.js",
+    "codespace": "node scripts/codespace.mjs",
     "build": "node scripts/build.mjs",
     "update-scramjet": "node scripts/update-scramjet.mjs",
     "test": "node --test",
