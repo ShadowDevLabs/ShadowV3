@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import express from "express";
 import { devAccounts } from "../src/server/dev-accounts.mjs";
 
@@ -41,4 +43,19 @@ test("dev accounts: the page loads, anyone can sign in, and linking Discord give
     assert.equal((await json("/me")).premium, premium);
     assert.equal((await (await ask("/dev/status", {})).json()).missing.length > 0, !premium, "what Premium would add");
   }
+});
+
+test("npm run dev uses dummy accounts even with a server's SHADOW_ACCOUNT_ORIGIN", async (t) => {
+  const port = 47611;
+  const child = spawn(process.execPath, ["dev.js", String(port)], {
+    cwd: fileURLToPath(new URL("..", import.meta.url)), stdio: "ignore",
+    env: { ...process.env, SHADOW_ACCOUNT_ORIGIN: "https://login.example.com", SHADOW_DEV_ACCOUNTS: "", SHADOW_INVIDIOUS: "off", SHADOW_WORKERS: "1" },
+  });
+  t.after(() => child.kill());
+  let config;
+  for (let n = 0; !config && n < 120; n++) {
+    config = await fetch(`http://localhost:${port}/v1/api/account/enabled`).then((r) => r.json()).catch(() => null);
+    if (!config) await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  assert.equal(config?.enabled, true);
 });

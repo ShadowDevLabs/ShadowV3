@@ -249,7 +249,7 @@ The WebTransport relay (games, desktop-joined Roblox) also listens for HTTP/3 on
 
 `scripts/build.mjs` applies one in-memory patch to Sapphire while bundling so it understands Shadow's XOR URL codec — the comment at the top of that file explains what and why. `node_modules` is never modified.
 
-`npm run dev` has dummy accounts (unless `SHADOW_ACCOUNT_ORIGIN` is set): any username and password signs in, and **Link** / **Unlink** Discord on the account page turns Premium on and off. `/?premium` and `/?free` do both in one step. See `src/server/dev-accounts.mjs`.
+`npm run dev` has dummy accounts on localhost, also when `.env` sets `SHADOW_ACCOUNT_ORIGIN` (`SHADOW_DEV_ACCOUNTS=off` uses the real account service instead): any username and password signs in, and **Link** / **Unlink** Discord on the account page turns Premium on and off. `/?premium` and `/?free` do both in one step. See `src/server/dev-accounts.mjs`.
 
 For local development against sites on your own machine or LAN, start with `WISP_ALLOW_PRIVATE=1 npm run dev`. Leave it unset in production.
 
