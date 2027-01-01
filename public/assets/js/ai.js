@@ -1,6 +1,8 @@
 import { renderMarkdown } from "/dist/markdown.js";
 
 import { confirmRemoval } from "/assets/js/ui.js";
+import { artOf } from "/assets/js/premium-art.js";
+import { getPremium, measure, noteInterest, openPremium } from "/assets/js/premium.js";
 import { SettingsManager } from "/assets/js/settings_manager.js";
 
 const textarea = document.querySelector(".input-container textarea");
@@ -16,6 +18,7 @@ const attachBtn = document.getElementById("attach-btn");
 const attachInput = document.getElementById("attach-input");
 const attachmentsBar = document.getElementById("attachments");
 const quota = document.getElementById("quota");
+const upsell = document.getElementById("upsell");
 const usageCard = document.getElementById("usage");
 const chatList = document.getElementById("chat-list");
 const newChatBtn = document.getElementById("new-chat-btn");
@@ -58,13 +61,21 @@ let csrfToken = null;
 // Shadow AI plans, for display: names, order and what to suggest next. The server (AI_TIERS in
 // src/server/ai.mjs) decides what each plan gets and enforces it.
 const PLANS = {
-  free: { rank: 0, name: "Free plan", next: "Boost the server or get Shadow Plus for more messages and models." },
-  booster: { rank: 1, name: "Booster", next: "Shadow Plus adds file uploads, GLM 5.4 and more messages." },
-  plus: { rank: 2, name: "Shadow Plus", next: "Shadow Premium adds GPT 6.2 Sol and more messages." },
+  free: { rank: 0, name: "Free plan", next: "Boost the server for more messages, or get Shadow Plus for more models too." },
+  booster: { rank: 1, name: "Booster", next: "Shadow Plus adds Gemini 4 Neon, image and text file uploads and more messages." },
+  plus: { rank: 2, name: "Shadow Plus", next: "Shadow Premium adds more messages and a bigger allowance." },
   premium: { rank: 3, name: "Shadow Premium", next: "Long chats and files use more allowance." },
 };
 let tier = "free"; // this visitor's plan, as the server reported it
 let canUpload = false; // shows the upload button
+function upgradeLink() {
+  const link = document.createElement("button");
+  link.type = "button";
+  link.className = "upgrade-link";
+  link.textContent = "See Premium";
+  link.addEventListener("click", () => openPremium("aiPremium"));
+  return link;
+}
 /** Whether this visitor's plan is below the one `option` (a model) needs. */
 const lockedFor = (option) => PLANS[option.dataset.tier ?? "free"].rank > PLANS[tier].rank;
 let pending = []; // uploads waiting for the next message: { name, part }
@@ -438,8 +449,8 @@ function setModel(value) {
   if (!option) return;
   // Clicked or picked with the keyboard: say which plan it needs instead of choosing it.
   if (lockedFor(option)) {
-    composerHint.classList.add("warn");
-    composerHint.textContent = `${option.text} needs the ${PLANS[option.dataset.tier].name} plan.`;
+    const plan = PLANS[option.dataset.tier].name;
+    void offerPremium("model", { heading: `${option.text} comes with ${plan}`, text: option.dataset.tier === "premium" ? "Your current model is still selected." : "Premium has it too, with every other model." });
     return;
   }
   modelSelector.value = value;
@@ -541,11 +552,14 @@ function autosize() {
 
 function updateComposer() {
   const problem = uploadProblem();
-  sendBtn.disabled = (!textarea.value.trim() && !pending.length) || pendingSessionId !== null || Boolean(problem);
+  const out = usedUp();
+  sendBtn.disabled = (!textarea.value.trim() && !pending.length) || pendingSessionId !== null || Boolean(problem) || out;
   const sharing = Boolean(screenStream);
   composerHint.classList.toggle("warn", Boolean(problem) || (sharing && !selectedIsVision()));
   composerHint.textContent = problem
     ? problem
+    : out
+    ? `You can keep writing. Sending works again in ${resetText(usage.resetsAt - Date.now())}.`
     : !sharing
     ? "AI can make mistakes. Check important info."
     : selectedIsVision()
@@ -603,6 +617,7 @@ function renderUsage() {
   note.textContent = out
     ? "You're out for now. Come back when it resets."
     : PLANS[tier].next;
+  if (tier !== "premium") note.append(" ", upgradeLink());
   usageCard.classList.toggle("out", out);
   usageCard.replaceChildren(head, ...rows, note);
   usageCard.hidden = false;
@@ -611,7 +626,9 @@ function renderUsage() {
   quota.hidden = false;
   const shownLeft = fresh ? perDay : left;
   quota.textContent = `${shownLeft} message${shownLeft === 1 ? "" : "s"} left today`;
-  quota.classList.toggle("low", !fresh && (left <= 3 || tokenShare >= 0.9));
+  quota.classList.toggle("low", !fresh && (left <= LOW || tokenShare >= 0.9));
+  checkLimits();
+  updateComposer();
 }
 
 function showUsage(report) {
@@ -620,6 +637,88 @@ function showUsage(report) {
   renderUsage();
   // Keeps "Resets in" counting down, and frees things up when the window ends.
   usageTimer ??= setInterval(renderUsage, 30_000);
+}
+
+/* ---- the Premium offer above the message box ---- */
+
+const LOW = 3; // messages left when it's worth saying, while there's still time to finish something
+let offered = null; // which one is up: "low", "out", "model" or "files"
+const closed = new Set(); // closed on this visit
+
+/** Whether today's messages or allowance are used up. */
+function usedUp() {
+  if (!usage?.resetsAt || usage.resetsAt <= Date.now()) return false;
+  return usage.messages >= usage.perDay || (!!usage.tokensPerDay && usage.tokens >= usage.tokensPerDay);
+}
+
+/** What they just ran into, and what Premium changes about it. Nothing for whoever has Premium. */
+async function offerPremium(why, { heading, text }) {
+  const perk = (await getPremium()).perks.find((p) => p.key === "aiPremium" && !p.have);
+  if (!perk) {
+    if (why === "model") {
+      composerHint.classList.add("warn");
+      composerHint.textContent = heading + ".";
+    }
+    return;
+  }
+  if (closed.has(why)) return;
+  noteInterest(perk.key);
+  if (offered !== why) measure("seen", perk.key, "ai-" + why);
+  offered = why;
+  const words = document.createElement("div");
+  words.className = "upsell-words";
+  const title = document.createElement("strong");
+  title.textContent = heading;
+  const more = document.createElement("p");
+  more.textContent = typeof text === "function" ? text(perk.amounts.premium) : text;
+  words.append(title, more);
+  const go = document.createElement("button");
+  go.type = "button";
+  go.className = "upsell-go";
+  go.textContent = "See Premium";
+  go.addEventListener("click", () => {
+    measure("go", perk.key, "ai-" + why);
+    openPremium(perk.key);
+  });
+  const parts = [words, go];
+  if (why === "out") {
+    const art = artOf(perk, { small: true });
+    art.classList.add("upsell-art");
+    parts.unshift(art);
+  } else {
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "upsell-close";
+    close.setAttribute("aria-label", "Close");
+    close.innerHTML = ICONS.close;
+    close.addEventListener("click", () => {
+      closed.add(why);
+      hideOffer();
+    });
+    parts.push(close);
+  }
+  upsell.classList.toggle("out", why === "out");
+  const atEnd = messagesContainer.scrollHeight - messagesContainer.scrollTop - messagesContainer.clientHeight < 40;
+  upsell.replaceChildren(...parts);
+  upsell.hidden = false;
+  if (atEnd) messagesContainer.scrollTop = messagesContainer.scrollHeight; // the answer's end stays in view
+}
+
+function hideOffer() {
+  offered = null;
+  upsell.hidden = true;
+}
+
+/** Once an answer is in, never while they're waiting for one. */
+function checkLimits() {
+  if (!usage || pendingSessionId || tier === "premium") return;
+  const left = usage.perDay - usage.messages;
+  if (usedUp()) {
+    const all = usage.messages >= usage.perDay ? `You've used all ${usage.perDay} messages for today` : "You've used today's allowance";
+    void offerPremium("out", { heading: all, text: (perDay) => `More in ${resetText(usage.resetsAt - Date.now())}. Premium gives you ${perDay} a day.` });
+  } else if (usage.messages && left <= LOW) {
+    void offerPremium("low", { heading: `${left} message${left === 1 ? "" : "s"} left today`, text: (perDay) => `Premium gives you ${perDay} a day.` });
+  } else if (offered === "low" || offered === "out") hideOffer();
 }
 
 /* ---- uploads (Shadow AI Pro) ---- */
@@ -706,6 +805,7 @@ async function readUpload(file) {
     }
   }
   if (file.type === "application/pdf" || /\.pdf$/i.test(name)) {
+    if (!modelSelector.querySelector("[data-files]")) throw new Error("None of the current models can read PDFs. Paste the text instead.");
     if (file.size > MAX_PDF_BYTES) throw new Error(`${name} is over 4 MB.`);
     const url = (await readDataUrl(file)).replace(/^data:[^;,]*;base64,/, "data:application/pdf;base64,");
     return { name, part: { type: "file", file: { filename: name, file_data: url } } };
@@ -744,7 +844,9 @@ async function getCsrfToken() {
     const data = await response.json();
     tier = Object.hasOwn(PLANS, data.tier) ? data.tier : "free";
     canUpload = data.uploads === true;
+    // Without uploads the button says which plans have them, if those are to be had here.
     attachBtn.hidden = !canUpload;
+    if (!canUpload) void getPremium().then((p) => (attachBtn.hidden = !canUpload && !p.perks.some((k) => k.key === "aiPremium" && !k.have)));
     if (!canUpload && pending.length) {
       pending = [];
       renderAttachments();
@@ -831,13 +933,14 @@ async function respond(sessionId) {
   } finally {
     pendingSessionId = null;
     updateComposer();
+    checkLimits();
   }
 }
 
 async function sendMsg() {
   const message = textarea.value.trim();
   const sessionId = activeSessionId;
-  if ((!message && !pending.length) || !sessionId || pendingSessionId || uploadProblem()) return;
+  if ((!message && !pending.length) || !sessionId || pendingSessionId || uploadProblem() || usedUp()) return;
   lastError = null;
   const files = pending;
   pending = [];
@@ -1216,7 +1319,23 @@ async function init() {
     if (screenStream) return stopScreenShare();
     if (await startScreenShare()) await openAssistantWindow();
   });
-  attachBtn.addEventListener("click", () => attachInput.click());
+  attachBtn.addEventListener("click", () => {
+    if (canUpload) attachInput.click();
+    else void offerPremium("files", { heading: "Attach files with Shadow Plus or Premium", text: "Images and text files, right in your message." });
+  });
+  // Back from getting a bigger plan, or a new day has started.
+  const again = async () => {
+    if (document.hidden || pendingSessionId || tier === "premium" || !offered) return;
+    const before = tier;
+    csrfToken = (await getCsrfToken()) ?? csrfToken;
+    if (tier !== before) {
+      hideOffer();
+      closed.clear();
+      checkLimits();
+    }
+  };
+  window.addEventListener("focus", again);
+  document.addEventListener("visibilitychange", again);
   attachInput.addEventListener("change", async () => {
     const files = [...attachInput.files];
     attachInput.value = ""; // picking the same file again still fires change

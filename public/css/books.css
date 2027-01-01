@@ -61,7 +61,7 @@ header {
 
 .search-wrap {
   position: relative;
-  flex: 1;
+  flex: 1 1 220px;
   max-width: 360px;
 }
 .search-wrap svg {
@@ -91,6 +91,54 @@ input[type="search"]:focus {
 input[type="search"]::placeholder { color: var(--text-muted); opacity: .4; }
 
 .filters { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* The provider dropdown: closed it matches the search box, open it matches the toolbar menus (shell.css). */
+.menu { position: relative; font-size: 14px; }
+.menu > summary {
+  list-style: none;
+  min-width: 170px;
+  padding: 9px 38px 9px 12px;
+  background: var(--secondary) url("data:image/svg+xml;charset=US-ASCII,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='none' stroke='%2394a3b8' viewBox='0 0 24 24'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M19 9l-7 7-7-7'/%3E%3C/svg%3E") no-repeat right 12px center;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  outline: none;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color .15s, box-shadow .15s;
+}
+.menu > summary::-webkit-details-marker { display: none; }
+.menu > summary:focus-visible, .menu[open] > summary {
+  border-color: var(--accent-light);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+.menu-list {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 10;
+  min-width: 100%;
+  padding: 6px;
+  background: color-mix(in srgb, var(--primary) 94%, transparent);
+  backdrop-filter: blur(18px) saturate(1.4);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+.menu-choice {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text);
+  font: 13px var(--font);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.menu-choice:hover, .menu-choice:focus-visible { background: var(--surface-hover); outline: none; }
+.menu-choice.active { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 
 .pill {
   background: var(--primary);

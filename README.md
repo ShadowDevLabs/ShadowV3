@@ -30,7 +30,7 @@
 - 🔊 **Tab sound indicator and mute**: a speaker appears on tabs that are playing audio; click it (or `Alt+M`) to mute the tab. Works on websites; games from the built-in library are best effort.
 - 🕘 **Recently closed tabs** under menu → History.
 - ⚡ Scramjet now **boots lazily** on the first proxied page, the address bar **prewarms** connections, and the service worker **precaches** the shell.
-- 🎵 **Music** (`shadow://music`): sign in with Spotify or Apple Music and play your own playlists, or use the free sources (YouTube via Invidious, Audius) with no account. Keeps playing across tabs; mini player in the toolbar.
+- 🎵 **Music** (`shadow://music`): search and play YouTube and SoundCloud with no account, keep playlists and Liked Songs in your Shadow account, and get suggestions from what you play, plus the charts. Spotify and Apple Music can be connected. Keeps playing across tabs; mini player in the toolbar.
 - 📲 **Installable PWA**: the shell and Shadow's own pages still open with no connection.
 
 ### Keyboard shortcuts
@@ -70,13 +70,20 @@ Settings → Sync creates a sync code on one device; entering it on another link
 Every site loaded through Shadow is fetched over a TLS connection the browser makes itself (epoxy-tls), tunneled through the wisp relay. Shadow ships a rebuilt epoxy (`vendor/epoxy/`) that prefers the hybrid post-quantum key exchange X25519MLKEM768, the same one Chrome, Firefox and Safari use, so traffic recorded today can't be decrypted later by a quantum computer. Sites without it fall back to X25519 in the same round trip. Two pieces stay classical: hosts that drop to the libcurl transport after an HTTP/2 failure (mbedTLS has no ML-KEM), and the outer browser-to-Caddy connection on Caddy older than 2.10 (2.10+ negotiates X25519MLKEM768 by default; check with `caddy version`). Details and build steps are in `vendor/epoxy/SOURCE.txt`.
 
 ## Music (`shadow://music`)
-A player that lives in the shell, so it keeps going while you switch tabs (toolbar note button = mini player; menu → Music for the full page). Sources:
+A player that lives in the shell, so it keeps going while you switch tabs (toolbar note button = mini player; menu → Music for the full page).
 
-- **Free, no account**: YouTube audio through Shadow's own Invidious (when `/in/` is healthy) and the open [Audius](https://audius.co) catalog, proxied through `/v1/api/music/audius/*` so filters that block audius.co don't matter. Nothing to configure.
-- **Spotify**: users sign in and play their playlists and Liked Songs. Set `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` and register exactly one redirect URI in the Spotify app: `<SHADOW_MUSIC_AUTH_ORIGIN>/v1/api/music/spotify/callback` (the auth origin defaults to `SHADOW_ACCOUNT_ORIGIN`). Every mirror sends its sign-in through that origin; the tokens come back to the mirror the user started on (only `SHADOW_DOMAINS` / approved account mirrors are accepted). Spotify's own limits apply: playing in a browser needs Premium, and an app in Development Mode only works for the handful of accounts on its allowlist until Spotify grants Extended Quota. Tracks that can't play (no Premium, Spotify blocked on the network, no DRM) are matched to the same song on the free source automatically.
+Search is one merged list: official releases from YouTube Music (and Spotify, once its keys are set) come first, with artists and albums; SoundCloud uploads are listed separately below. Artists, albums and playlists have their own pages.
+
+Playlists, Liked Songs and play history belong to the Shadow account (`src/server/accounts/music.mjs`), so they are the same on every mirror and device. Suggestions are radios of the songs a member plays most. Charts are Apple's public ones. Signed-out visitors can search, play and see the charts.
+
+Sources (`src/server/music-sources.mjs`):
+
+- **YouTube**: run `npm run ytdlp` once on the server. It installs [yt-dlp](https://github.com/yt-dlp/yt-dlp) in `data/bin` (or set `YTDLP_PATH`), then restart Shadow. Run it again when YouTube songs stop playing: YouTube changes often. Without it, YouTube songs play through Shadow's Invidious when `/in/` is healthy, and YouTube is hidden otherwise.
+- **SoundCloud**: nothing to configure. Label songs that SoundCloud encrypts, and tracks over 30 minutes, aren't listed.
+- **Spotify**: everyone can search its catalogue, and users who sign in get their playlists and Liked Songs. Set `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` and register exactly one redirect URI in the Spotify app: `<SHADOW_MUSIC_AUTH_ORIGIN>/v1/api/music/spotify/callback` (the auth origin defaults to `SHADOW_ACCOUNT_ORIGIN`). Every mirror sends its sign-in through that origin; the tokens come back to the mirror the user started on (only `SHADOW_DOMAINS` / approved account mirrors are accepted). Spotify's own limits apply: the app's owner needs Premium, playing in a browser needs Premium, and only the owner and five accounts added under User Management can sign in until Spotify approves the app for its Business tier (registered businesses only). Searching works for everyone. Tracks that can't play (no Premium, Spotify blocked on the network, no DRM) are matched to the same song on the free source automatically.
 - **Apple Music**: set `APPLE_MUSIC_TEAM_ID`, `APPLE_MUSIC_KEY_ID` and the MusicKit key as `APPLE_MUSIC_PRIVATE_KEY` (PEM, `\n` escapes fine) or `APPLE_MUSIC_PRIVATE_KEY_FILE`. No redirect URI: MusicKit runs its own sign-in window, so it works on every mirror. Non-subscribers get previews.
 
-Other knobs: `SHADOW_MUSIC_SECRET` (signs the sign-in state; derived from the Spotify secret otherwise, and must match across servers), `SHADOW_AUDIUS=off`, `AUDIUS_API_BASE`, `AUDIUS_APP_NAME`. Spotify's player and MusicKit load from Spotify's and Apple's own servers (sdk.scdn.co, js-cdn.music.apple.com), so a network that blocks those can still use the free sources.
+Other knobs: `SHADOW_MUSIC_SECRET` (signs the sign-in state; derived from the Spotify secret otherwise, and must match across servers). Spotify's player and MusicKit load from Spotify's and Apple's own servers (sdk.scdn.co, js-cdn.music.apple.com), so a network that blocks those can still use the free sources.
 
 ## Invidious at /in/
 
@@ -201,6 +208,23 @@ Use a private window to check a guest against a restricted feature (for example 
 
 Passwords use Argon2id with a random 128-bit salt per account, 64 MiB of memory and three passes. Account management runs on a separate browser origin. Discord user tokens are never persisted.
 
+### Selling Premium
+
+`shadow://premium` shows what Premium has, and every locked feature opens it with that feature first: `shadow://relay` goes straight there, as do the buttons in Desktops, Shadow AI and the ad blocker message. Each perk's picture is made of real things (the sites it opens, the AI models it adds) on a shade of the theme's accent: `public/assets/js/premium-art.js`. It lists only what the rules above give the Premium role and not everyone, and what this server has switched on, so if **No ads** isn't on it, that rule doesn't include Premium. Wording and payment links: `src/server/accounts/premium.mjs`.
+
+When a site turns Shadow's server away, a card slides in offering Home Relay (`public/assets/js/refused.js`). It shows for the add-on's list of sites known to do this, for a 429, and for pages that say they blocked you; a bare 403 or a failed connection doesn't count. At most once per site per visit and three a day, and not for three days after "Not now". Members who aren't browsing from home get a link to Home Relay instead of the pitch. The check runs in the browser and nothing about the sites is stored or sent.
+
+Shadow AI asks above the message box, once an answer is in: at 3 messages left, when they're used up (with the reset time), and when someone picks a model or attaches a file their plan doesn't have.
+
+Whoever doesn't have all of it also sees a line on the home page's account card, a pill on the new tab page, "Get Premium" in the menu, and a reminder on the new tab page at most every three days (never on their first day; two weeks after "Not now"). Both show the perk they last ran into, if that was in the last two weeks (kept on the device). Members see none of that.
+
+To see what works, `premium_seen`, `premium_go`, `premium_later`, `premium_closed`, `premium_page` and `premium_pay` events go to the site's Google Analytics, with the perk and where it was shown, never a site, game or message.
+
+| Variable | Default | |
+| --- | --- | --- |
+| `SHADOW_PREMIUM_URL` | `https://discord.gg/goshadow` | Where the main button goes, e.g. the Discord shop page |
+| `SHADOW_PREMIUM_PRICE` | none | Shown as written, e.g. `$4.99 a month` |
+
 ## Desktops (`shadow://desktops`)
 
 Premium members link their own PCs and use them in a Shadow tab. This is an optional private add-on: its page, server part and PC installer come from the `shadowdesk` repo. Without that repo, Desktops is off and hidden.
@@ -224,6 +248,8 @@ Roblox (roblox.com and its subdomains) goes through STomp instead of Scramjet: s
 `npm install` builds `public/dist/` automatically (and `npm start` rebuilds it if it's missing). To rebuild by hand: `npm run build`.
 
 `scripts/build.mjs` applies one in-memory patch to Sapphire while bundling so it understands Shadow's XOR URL codec — the comment at the top of that file explains what and why. `node_modules` is never modified.
+
+`npm run dev` has dummy accounts (unless `SHADOW_ACCOUNT_ORIGIN` is set): any username and password signs in, and **Link** / **Unlink** Discord on the account page turns Premium on and off. `/?premium` and `/?free` do both in one step. See `src/server/dev-accounts.mjs`.
 
 For local development against sites on your own machine or LAN, start with `WISP_ALLOW_PRIVATE=1 npm run dev`. Leave it unset in production.
 

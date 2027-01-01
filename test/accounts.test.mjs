@@ -250,6 +250,14 @@ test(
     assert.equal((await hit(mirror, survey, { ...answer, accountId: accountId + 1 }, cookie)).status, 409);
     assert.equal((await hit(mirror, survey, answer, { ...cookie, "sec-fetch-site": "cross-site" })).status, 403);
     const play = (game, seconds) => hit(mirror, api + "/games/played", { game, label: game, seconds }, cookie);
+    // Playlists (accounts/music.mjs): the member's own, and only from this mirror's own pages.
+    const song = { provider: "youtube", id: "PvM79DJ2PmM", title: "Song", artist: "Artist" };
+    assert.equal((await hit(mirror, api + "/music/playlists", { name: "Mix", add: [song] })).status, 401);
+    assert.equal((await hit(mirror, api + "/music/playlists", { name: "Mix" }, { ...cookie, "sec-fetch-site": "cross-site" })).status, 403);
+    assert.equal((await hit(mirror, api + "/music/playlists", { name: "Mix", add: [song] }, cookie)).status, 200);
+    const { playlists } = (await hit(mirror, api + "/music/", undefined, cookie)).body;
+    assert.deepEqual(playlists.map((p) => [p.name, p.count]), [["Liked Songs", 0], ["Mix", 1]]);
+    assert.equal((await hit(mirror, api + "/music/playlists/999", undefined, cookie)).status, 404);
     for (const game of ["One", "Two"]) {
       assert.equal((await play(game, 0)).status, 204);
       assert.equal((await play(game, 90)).status, 204);

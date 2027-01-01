@@ -7,8 +7,11 @@ import { Shield, installShield } from "/assets/js/fingerprint-shield.js";
 import { HistoryHelper } from "/assets/js/history_helper.js";
 import { SettingsManager } from "/assets/js/settings_manager.js";
 import { ExtensionUI } from "/assets/js/extension_ui.js";
+import { Refused } from "/assets/js/refused.js";
+import { getPremium, openPremium, premiumNow, startReminders } from "/assets/js/premium.js";
 import { byId, headOf, qs, titleOf } from "/assets/js/native-dom.js";
 import { cipherText } from "/assets/js/cipher-text.js";
+import { Routes } from "/assets/js/routes.js";
 import { showMenu, hideMenu, menuOpenFor, hidePopover, toast, svgIcon, faviconFor } from "/assets/js/ui.js";
 import { TabGroups } from "/assets/js/tabgroups.js";
 import { watchAudio, setTabMuted, forgetAudio, sameOriginFrames, ICON_SOUND, ICON_MUTED } from "/assets/js/tabaudio.js";
@@ -103,7 +106,7 @@ const googleFavicon = (host) => `/v1/api/favicon?host=${encodeURIComponent(host)
 // Tab-strip names of Shadow's pages (which have no <title>). The games library is titled Books, so a tab list doesn't say "Games".
 const PAGE_TITLES = {
   home: "Home", new: "New Tab", login: "My Account", desktops: "Desktops", admin: "Admin", games: "Books", books: "Books", ai: "AI", credits: "Credits", downloads: "Downloads", music: "Music",
-  extensions: "Extensions", history: "History", privacy: "Privacy", roblox: "Roblox", settings: "Settings", store: "Store",
+  extensions: "Extensions", history: "History", premium: "Premium", privacy: "Privacy", roblox: "Roblox", settings: "Settings", store: "Store",
 };
 const MAX_CLOSED_TABS = 25;
 // Recently closed tabs survive a reload of the shell (but not the browser tab closing).
@@ -156,13 +159,14 @@ function keyedCodec(key) {
 /** Takes this deployment's proxy prefix and codec from the server; keeps the built-in ones if it has none. */
 async function loadProxyConfig() {
   try {
-    const { prefix, codecKey, stomp } = await fetch("/v1/api/config", { cache: "no-store" }).then((r) => r.json());
+    const { prefix, codecKey, relays, stomp } = await fetch("/v1/api/config", { cache: "no-store" }).then((r) => r.json());
     stompConfig = stomp ?? null;
     applyStompConfig(stomp);
     // Validated: the key is pasted into function source above.
     // A single-file build in a subfolder puts its folder in front: /folder/prefix/.
     if (/^(?:\/[\w.~@-]+)*\/[a-z0-9]+\/$/.test(prefix ?? "")) proxyConfig.prefix = prefix;
     if (/^[0-7]{4,64}$/.test(codecKey ?? "")) proxyConfig.codec = keyedCodec(codecKey);
+    proxyConfig.relays = relays;
   } catch {
     // offline or an older server: the defaults work everywhere
   }
@@ -196,33 +200,40 @@ const ICON = {
   more: "M240-400q-33 0-56.500-23.500T160-480q0-33 23.500-56.500T240-560q33 0 56.500 23.500T320-480q0 33-23.500 56.500T240-400Zm240 0q-33 0-56.500-23.500T400-480q0-33 23.500-56.500T480-560q33 0 56.500 23.500T560-480q0 33-23.500 56.500T480-400Zm240 0q-33 0-56.500-23.500T640-480q0-33 23.500-56.500T720-560q33 0 56.500 23.500T800-480q0 33-23.500 56.500T720-400Z",
   bookmark: "m354-287 126-76 126 77-33-144 111-96-146-13-58-136-58 135-146 13 111 97-33 143ZM233-120l65-281L80-590l288-25 112-265 112 265 288 25-218 189 65 281-247-149-247 149Z",
   zoom: "M784-120 532-372q-30 24-69 38t-83 14q-109 0-184.5-75.5T120-580q0-109 75.5-184.5T380-840q109 0 184.5 75.5T640-580q0 44-14 83t-38 69l252 252-56 56ZM380-400q75 0 127.5-52.5T560-580q0-75-52.5-127.5T380-760q-75 0-127.5 52.5T200-580q0 75 52.5 127.5T380-400Zm-40-60v-80h-80v-80h80v-80h80v80h80v80h-80v80h-80Z",
+  premium: "m354-247 126-76 126 77-33-144 111-96-146-13-58-136-58 135-146 13 111 97-33 143ZM233-80l65-281L80-550l288-25 112-265 112 265 288 25-218 189 65 281-247-149L233-80Zm247-350Z",
   desktops: "M320-120v-80h80v-80H160q-33 0-56.500-23.500T80-360v-400q0-33 23.500-56.500T160-840h640q33 0 56.500 23.500T880-760v400q0 33-23.500 56.500T800-280H560v80h80v80H320ZM160-360h640v-400H160v400Z",
   fullscreen: "M120-120v-200h80v120h120v80H120Zm520 0v-80h120v-120h80v200H640ZM120-640v-200h200v80H200v120h-80Zm640 0v-120H640v-80h200v200h-80Z",
 };
 
 // Whether this mirror offers Shadow accounts (decides if the menu shows My Account).
 let accountsEnabled = false;
-// ...and members' own PCs (shadow://desktops).
-let desktopsEnabled = false;
-fetch("/v1/api/account/enabled", { cache: "no-store" })
-  .then((r) => (r.ok ? r.json() : {}))
-  .then((c) => {
-    accountsEnabled = !!c.enabled;
-    desktopsEnabled = accountsEnabled && !!c.desktops;
-  })
-  .catch(() => {});
+const accountsOffer = () =>
+  fetch("/v1/api/account/enabled", { cache: "no-store" })
+    .then((r) => (r.ok ? r.json() : {}))
+    .then((c) => {
+      accountsEnabled = !!c.enabled;
+      return c;
+    });
+const firstOffer = accountsOffer();
+firstOffer.catch(() => {});
+// Pages only this member's account has (loadExtras): name -> {name, title, path, aliases}.
+const extraPages = new Map();
+
+/** The word beside a menu entry this visitor would need Premium for. */
+const lockTag = (perk) => (premiumNow().perks?.some((p) => p.key === perk && !p.have) ? "Premium" : undefined);
 
 const isInternal = (url) => url.startsWith("shadow://");
 // Address-bar autocomplete for shadow:// (most useful first; the bar shows five).
 const SHADOW_PAGES = [
   { name: "books", aliases: ["games", "arcade"] },
   { name: "ai", aliases: ["chat"] },
-  { name: "music", aliases: ["spotify", "songs", "applemusic", "audius"] },
+  { name: "music", aliases: ["spotify", "songs", "applemusic", "soundcloud"] },
   { name: "settings" },
   { name: "invidious", aliases: ["in", "youtube", "yt", "video"] },
   { name: "login", aliases: ["account", "accounts"] },
   { name: "desktops", aliases: ["desktop", "pc", "remote"] },
   { name: "store", aliases: ["extensions", "webstore"] },
+  { name: "premium", aliases: ["upgrade", "plus", "vip"] },
   { name: "history" },
   { name: "downloads" },
   { name: "home" },
@@ -264,6 +275,7 @@ const seededPages = SEEDED instanceof String ? {} : SEEDED;
 const pageAtPath = new Map(Object.entries(seededPages).map(([name, [path]]) => [path, name]));
 const internalPath = (url) => {
   const name = url.slice("shadow://".length);
+  if (extraPages.has(name)) return extraPages.get(name).path;
   return Object.hasOwn(seededPages, name) ? seededPages[name][0] : `/pages/${name}.html`;
 };
 // The address bar holds a Shadow page's address in the cipher, which the font draws as the real one.
@@ -324,6 +336,11 @@ class Tab {
     // Music player (music.js); lives in the shell so it keeps playing across tabs. UI at shadow://music.
     this.music = new Music(this);
     this.workspaces = new Workspaces(this);
+    /** Which relay the tabs go through (routes.js). */
+    this.routes = new Routes(() => this.setTransport());
+    this.routes.ready = this.loadExtras(firstOffer).catch((e) => console.warn("[extras]", e?.message ?? e));
+    /** Offers a way around when a site turns Shadow's server away (refused.js). */
+    this.refused = new Refused(this);
     /** Split view: {left, right} tab objects while two tabs share the window, else null. */
     this.split = null;
     this.forceDark = false;
@@ -572,6 +589,8 @@ class Tab {
     }
     // Only now can proxied pages load: every tab opened so far gets its frame.
     this.controller = controller;
+    controller.setTransport(this.transport); // it may have moved while the rest started
+    this.routes.findDirect(proxyConfig.relays);
     for (const tab of this.tabsArr) {
       this.ensureFrame(tab);
       this.sapphire.notifyTabCreated(tab.id);
@@ -704,6 +723,37 @@ class Tab {
     };
   }
 
+  // ---------------------------------------------------------------- what the account adds
+
+  /** Pages and a route of this member's own, if their account has any. Run again when it changes. */
+  async loadExtras(offer = accountsOffer()) {
+    const { member, pages } = await offer;
+    let extras = { pages };
+    if (member) {
+      const r = await fetch("/v1/api/account/extras", { cache: "no-store" });
+      if (!r.ok) throw new Error("extras: " + r.status);
+      extras = { pages, ...(await r.json()) };
+    }
+    for (const page of extraPages.values()) {
+      SHADOW_PAGES.splice(SHADOW_PAGES.indexOf(page), 1);
+      SHADOW_PAGE_FILES.delete(page.name);
+    }
+    extraPages.clear();
+    for (const page of extras.pages ?? []) {
+      extraPages.set(page.name, page);
+      SHADOW_PAGES.push(page);
+      SHADOW_PAGE_FILES.add(page.name);
+      PAGE_TITLES[page.name] = page.title;
+    }
+    const had = this.routes.member;
+    if (!extras.route) this.routes.member = null;
+    else if (!had) this.routes.member = await (await import(extras.route)).default({ routes: this.routes, toast, state: extras.state });
+    if (!extras.route) localStorage.removeItem("shadow-route-required");
+    // On the first run nothing is connected yet: the transport waits for this.
+    if (had && !this.routes.member) await this.routes.check();
+    else if (had) await had.refresh();
+  }
+
   // ---------------------------------------------------------------- transport
 
   async setTransport(url, transport) {
@@ -720,13 +770,16 @@ class Tab {
       url = defaultWisp;
     }
 
-    this.wispUrl = url; // STomp's transport rides the same relay (stomp-engine.js)
-    const key = `${transport}|${url}`;
+    // `url` stays the saved choice; a route in its place is never saved over it.
+    const route = await this.routes.url(url === defaultWisp);
+    const wisp = route ?? url;
+    this.wispUrl = wisp; // STomp's transport rides the same relay (stomp-engine.js)
+    const key = `${transport}|${wisp}`;
     if (key !== this.transportKey) {
       let instance;
       if (transport === transports[0]) {
         try {
-          instance = threadedTransport(url);
+          instance = threadedTransport(wisp);
           await instance.init();
         } catch {
           instance = null;
@@ -734,8 +787,16 @@ class Tab {
       }
       if (!instance) {
         const { default: Transport } = await import(transport);
-        instance = new Transport({ wisp: url });
+        instance = new Transport({ wisp });
         await instance.init?.();
+      }
+      if (route) {
+        const send = instance.request.bind(instance);
+        instance.request = (url, method, ...rest) => this.routes.request(() => send(url, method, ...rest)).catch((err) => {
+          // The route went away before this was answered: ask again over whatever is in use now.
+          if (this.transport === instance || !/^(GET|HEAD)$/i.test(method ?? "GET") || rest[2]?.aborted) throw err;
+          return this.transport.request(url, method, ...rest);
+        });
       }
       this.transport = instance;
       this.transportKey = key;
@@ -1740,6 +1801,7 @@ class Tab {
   /** iframe "load": fires for internal pages and proxied pages alike. */
   onFrameLoad(tab) {
     this.setLoading(tab, false);
+    if (this.isProxied(tab)) this.refused.loaded(tab);
     try {
       const win = tab.iframe.contentWindow;
       // Internal pages aren't run through Scramjet (or STomp: onStompRealm), so wire their shortcuts here.
@@ -1819,8 +1881,9 @@ class Tab {
   }
 
   /** Every proxied response, after rewriting: the place for per-site response rules. */
-  onProxyResponse(tab, { url, destination, headers }) {
+  onProxyResponse(tab, { url, destination, status, headers }) {
     if (destination !== "document" && destination !== "iframe") return;
+    this.refused.response(tab, url, status);
     // The top document decides by its own host; frames follow the tab they're in.
     let host = this.hostFor(tab);
     if (destination === "document") {
@@ -2042,6 +2105,7 @@ class Tab {
     if (path === "/in" || path.startsWith("/in/")) return "shadow://in" + path.slice(3) + loc.search + loc.hash;
     // Local pages that aren't shadow:// pages (the arcade, embeds) keep their path.
     if (isLocalPath(tab.url ?? "") && !tab.url.startsWith("blob:") && loc.pathname.startsWith(tab.url.split(/[?#]/)[0].replace(/[^/]*$/, ""))) return tab.url;
+    for (const page of extraPages.values()) if (page.path === loc.pathname) return "shadow://" + page.name;
     if (path === "/v1/api/account/start") return /[?&]page=desktops\b/.test(loc.search) ? "shadow://desktops" : "shadow://login";
     // Before its redirect, a page sits at its seeded path (internalPath).
     const pathname = pageAtPath.has(loc.pathname) ? `/pages/${pageAtPath.get(loc.pathname)}.html` : path;
@@ -2061,6 +2125,8 @@ class Tab {
     // Fixed names: the cloak rewrites these pages' <title>.
     const start = (tab.pendingUrl ?? tab.url ?? "").match(/^shadow:\/\/(home|new|login|desktops|games|books)\/?$/)?.[1];
     if (start) return PAGE_TITLES[start];
+    const extra = extraPages.get(/^shadow:\/\/([\w-]+)\/?$/.exec(tab.pendingUrl ?? tab.url ?? "")?.[1]);
+    if (extra) return extra.title;
     let title = "";
     if (!tab.pendingUrl) {
       try {
@@ -2621,7 +2687,7 @@ class Tab {
         { label: "Page tools", icon: ICON.tools, submenu: () => toolsMenuItems(this) },
         { separator: true },
         ...(accountsEnabled ? [{ label: "My Account", icon: ICON.account, onclick: () => this.createTab("shadow://login") }] : []),
-        ...(desktopsEnabled ? [{ label: "Desktops", icon: ICON.desktops, onclick: () => this.createTab("shadow://desktops") }] : []),
+        ...(accountsEnabled && !premiumNow().owned ? [{ label: "Get Premium", icon: ICON.premium, accent: true, onclick: () => openPremium() }] : []),
         { label: "Settings", icon: ICON.settings, onclick: () => this.createTab("shadow://settings") },
         { label: "Games", icon: ICON.games, onclick: () => this.createTab("shadow://books") },
         { label: "AI", icon: ICON.ai, onclick: () => this.createTab("shadow://ai") },
@@ -2667,6 +2733,7 @@ class Tab {
     return [
       { label: "Roblox", onclick: () => this.createTab(ROBLOX_HOME) }, // STomp (stomp-engine.js)
       { label: "Store", onclick: () => this.createTab("shadow://store") },
+      ...[...extraPages.values()].map((page) => ({ label: page.title, shortcut: lockTag(page.perk), onclick: () => this.createTab("shadow://" + page.name) })),
       { label: "Chat", onclick: () => toast("Coming in Shadow 3.1.1", { timeout: 2500 }) },
       { label: "Discord", onclick: () => this.createTab("discord.gg/goshadow") },
       { separator: true },
@@ -2836,6 +2903,8 @@ class Tab {
 
 const tabs = new Tab();
 window.tabs = tabs;
+// After the page is up: nobody is waiting for this.
+setTimeout(() => accountsEnabled && getPremium().then((p) => !p.owned && startReminders(tabs)), 5000);
 
 document.addEventListener("keydown", (e) => tabs.handleKey(e));
 

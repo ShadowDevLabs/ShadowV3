@@ -3,15 +3,17 @@
 // Sources
 //   spotify  your Spotify library (Web Playback SDK; needs Premium to play in the browser)
 //   apple    your Apple Music library (MusicKit on the web; non-subscribers get previews)
-//   youtube  free: YouTube audio through Shadow's own Invidious (/in/)
-//   audius   free: the open Audius catalog, proxied by Shadow (src/server/music.mjs)
-// A Spotify or Apple track that can't play in the browser (no Premium, SDK blocked, DRM missing)
-// is matched to the same song on a free source and played from there.
+//   youtube     free: YouTube Music songs, streamed by Shadow (src/server/music-sources.mjs)
+//   soundcloud  free: SoundCloud songs, the same way
+//   top         a chart entry: only a name and picture
+// A chart entry, or a Spotify or Apple track that can't play in the browser (not signed in, no Premium,
+// SDK blocked, DRM missing), is matched to the same song on a free source and played from there.
 //
 // The queue is ours, one track at a time on whichever backend fits it, so a queue can mix sources.
 // shadow://music (public/music.html) is the full UI; the toolbar button has a mini player.
 import { toast, showPopover, popoverOpenFor, hidePopover, h } from "/assets/js/ui.js";
 import { cipherText } from "/assets/js/cipher-text.js";
+import { reportSong } from "/assets/js/shadow-account.js";
 
 const API = "/v1/api/music";
 const STORE_KEY = "shadow-music";
@@ -19,9 +21,27 @@ const AUTH_KEY = "shadow-music-auth";
 const SPOTIFY_API = "https://api.spotify.com/v1";
 const SPOTIFY_SDK = "https://sdk.scdn.co/spotify-player.js";
 const MUSICKIT = "https://js-cdn.music.apple.com/musickit/v3/musickit.js";
-const FREE_SOURCES = ["youtube", "audius"];
+const FREE_SOURCES = ["youtube", "soundcloud"];
 
-export const SOURCE_NAMES = { spotify: "Spotify", apple: "Apple Music", youtube: "YouTube", audius: "Audius" };
+export const SOURCE_NAMES = { spotify: "Spotify", apple: "Apple Music", youtube: "YouTube", soundcloud: "SoundCloud", top: "Top songs" };
+/** The same song is the same key everywhere, including on the server (accounts/music.mjs). */
+export const songKey = (t) => `${t.provider}:${t.id}`;
+/** Song pictures load through Shadow, whatever host they are on. */
+export const artSrc = (url) => (url?.startsWith("https://") ? `${API}/art?u=${encodeURIComponent(url)}` : url || "");
+/** Puts a .music-range slider at `value`, with the part before it filled in. */
+export function setRange(el, value, max = 1) {
+  el.max = max;
+  el.value = value;
+  el.style.setProperty("--fill", `${max ? Math.min(100, (value / max) * 100) : 0}%`);
+}
+export function shuffled(list) {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
 
 const loadScript = (src) =>
   new Promise((resolve, reject) => {
@@ -75,15 +95,6 @@ const apTrack = (s) => {
     art: appleArt(a.artwork),
   };
 };
-const ytTrack = (v) => ({
-  provider: "youtube",
-  id: v.videoId,
-  title: v.title,
-  artist: (v.author ?? "").replace(/ - Topic$/, ""),
-  duration: v.lengthSeconds ?? 0,
-  art: `/in/vi/${v.videoId}/mqdefault.jpg`,
-});
-
 export class Music extends EventTarget {
   constructor(tabs) {
     super();
@@ -132,7 +143,7 @@ export class Music extends EventTarget {
       account: s.account ?? null, // "spotify" | "apple" | null: whose library the page shows
       spotify: s.spotify ?? null, // { access_token, refresh_token, expires_at }
       apple: !!s.apple,
-      source: FREE_SOURCES.includes(s.source) ? s.source : null, // free search source
+      shuffle: !!s.shuffle,
       matchFree: !!s.matchFree, // always play account tracks through a free source
       volume: typeof s.volume === "number" ? Math.min(1, Math.max(0, s.volume)) : 0.8,
     };
@@ -148,14 +159,15 @@ export class Music extends EventTarget {
       .then((r) => (r.ok ? r.json() : {}))
       .catch(() => ({}))
       .then(async (c) => {
-        // YouTube only while Shadow's Invidious can actually play things.
-        if (c.youtube) {
-          c.youtube = await fetch("/v1/api/invidious/health", { cache: "no-store" })
+        // Without yt-dlp on the server, YouTube only while Shadow's Invidious can actually play things.
+        if (c.youtube === "invidious") {
+          const ok = await fetch("/v1/api/invidious/health", { cache: "no-store" })
             .then((r) => (r.ok ? r.json() : {}))
             .then((d) => d.ok === true)
             .catch(() => false);
+          if (!ok) c.youtube = null;
         }
-        return { spotify: c.spotify ?? null, apple: !!c.apple, youtube: !!c.youtube, audius: c.audius !== false };
+        return { spotify: c.spotify ?? null, apple: !!c.apple, youtube: c.youtube ?? null, soundcloud: !!c.soundcloud };
       });
     return this._config;
   }
@@ -164,15 +176,6 @@ export class Music extends EventTarget {
   async freeSources() {
     const c = await this.config();
     return FREE_SOURCES.filter((s) => c[s]);
-  }
-  async freeSource() {
-    const list = await this.freeSources();
-    return list.includes(this.state.source) ? this.state.source : list[0] ?? null;
-  }
-  setFreeSource(source) {
-    this.state.source = source;
-    this.save();
-    this.changed();
   }
   setMatchFree(on) {
     this.state.matchFree = !!on;
@@ -199,7 +202,8 @@ export class Music extends EventTarget {
       }
     }
     this.renderButton();
-    if (popoverOpenFor(this.button)) this.renderPanel();
+    // Not while a slider in it is held: redrawing would drop it.
+    if (popoverOpenFor(this.button) && !document.querySelector(".music-mini input:active")) this.renderPanel();
     this.updateMediaSession();
   }
   snapshot() {
@@ -215,7 +219,8 @@ export class Music extends EventTarget {
       account: this.state.account,
       connected: { spotify: !!this.state.spotify, apple: this.state.apple },
       matchFree: this.state.matchFree,
-      source: this.state.source,
+      shuffle: this.state.shuffle,
+      repeat: this.repeat ?? "off",
       backend: this.backend,
       error: this.error,
     };
@@ -498,31 +503,51 @@ export class Music extends EventTarget {
   }
 
   // ---- free sources -------------------------------------------------------------------------------
+  async fetchSongs(path) {
+    const r = await fetch(API + path).catch(() => null);
+    const data = await r?.json().catch(() => null);
+    if (!r?.ok) throw new MusicError(data?.error ?? "Music isn't reachable right now. Try again in a moment.", "source");
+    return data;
+  }
   async searchFree(q, source) {
-    source ??= await this.freeSource();
-    if (source === "youtube") {
-      const r = await fetch(`/in/api/v1/search?${new URLSearchParams({ q, type: "video" })}`);
-      if (!r.ok) throw new MusicError("YouTube search isn't working right now. Try Audius.", "youtube");
-      const list = await r.json();
-      return list.filter((v) => v.type === "video" && v.videoId && !v.liveNow && v.lengthSeconds > 0).map(ytTrack);
-    }
-    if (source === "audius") {
-      const r = await fetch(`${API}/audius/search?${new URLSearchParams({ q })}`);
-      if (!r.ok) throw new MusicError("Audius search isn't working right now.", "audius");
-      return (await r.json()).tracks.map((t) => ({ ...t, provider: "audius" }));
-    }
-    throw new MusicError("No free music source is available on this server.", "no_source");
+    return (await this.fetchSongs(`/search?${new URLSearchParams({ q, source })}`)).tracks;
+  }
+  /** What's popular: everything, or one of Apple's genre ids. */
+  async top(genre = "") {
+    return (await this.fetchSongs(`/top?${new URLSearchParams({ genre })}`)).tracks;
+  }
+  /** An artist's, album's or YouTube Music playlist's page: {kind, title, note, art, banner, songs, shelves}. */
+  page(id) {
+    return this.fetchSongs(`/page/${encodeURIComponent(id)}`);
+  }
+  /** The home page's shelves, the same for everyone. */
+  async discover() {
+    return (await this.fetchSongs("/discover")).shelves;
+  }
+  /** One song, then songs that go with it. */
+  async playRadio(track) {
+    this.play([track], 0);
+    const songs = await this.related(track).catch(() => []); // the song itself still plays
+    if (this.queue.length !== 1 || songKey(this.queue[0]) !== songKey(track)) return; // something else was started
+    this.queue.push(...songs);
+    this.order?.push(...songs);
+    this.changed();
+  }
+  /** Songs that go with this one. */
+  async related(track) {
+    const seed = FREE_SOURCES.includes(track.provider) ? track : await this.matchFree(track);
+    return (await this.fetchSongs(`/related/${seed.provider}/${encodeURIComponent(seed.id)}`)).tracks;
   }
 
   /** The same song on a free source, for an account track that can't play here. */
   async matchFree(track) {
-    const key = `${track.provider}:${track.id}`;
+    const key = songKey(track);
     if (this.matchCache.has(key)) return this.matchCache.get(key);
     const title = track.title.replace(/\s*[([](?:feat|ft|with)\.?[^)\]]*[)\]]/i, "").replace(/\s+-\s+(remaster|remastered).*/i, "");
     const q = `${track.artist.split(",")[0]} ${title}`;
     for (const source of await this.freeSources()) {
       try {
-        const hits = await this.searchFree(source === "youtube" ? `${q} audio` : q, source);
+        const hits = await this.searchFree(q, source);
         if (!hits.length) continue;
         // Closest length wins among the first few (skips hour-long loops and covers of a different cut).
         const best =
@@ -538,9 +563,20 @@ export class Music extends EventTarget {
   }
 
   streamUrl(track, alt = false) {
-    if (track.provider === "youtube") return `/in/latest_version?id=${encodeURIComponent(track.id)}&itag=${alt ? 251 : 140}&local=true`;
-    if (track.provider === "audius") return `${API}/audius/stream/${encodeURIComponent(track.id)}`;
-    return null;
+    if (track.provider === "youtube" && this.youtube === "invidious")
+      return `/in/latest_version?id=${encodeURIComponent(track.id)}&itag=${alt ? 251 : 140}&local=true`;
+    return `${API}/stream/${track.provider}/${encodeURIComponent(track.id)}`;
+  }
+
+  /** Has the server get the next song ready, so it starts right after this one. */
+  async prepareNext() {
+    const next = this.queue[this.index + 1];
+    if (!next || this.playsInAccount(next)) return;
+    try {
+      const track = FREE_SOURCES.includes(next.provider) ? next : await this.matchFree(next);
+      const r = await fetch(this.streamUrl(track), { headers: { Range: "bytes=0-1" } });
+      await r.body?.cancel();
+    } catch {}
   }
 
   bindAudio() {
@@ -559,8 +595,8 @@ export class Music extends EventTarget {
     a.addEventListener("error", () => {
       if (this.backend !== "audio" || !a.src) return;
       const t = this.audioTrack;
-      // YouTube: the other audio format once before giving up.
-      if (t?.provider === "youtube" && !this.audioAlt) {
+      // Invidious: the other audio format once before giving up.
+      if (t?.provider === "youtube" && this.youtube === "invidious" && !this.audioAlt) {
         this.audioAlt = true;
         a.src = this.streamUrl(t, true);
         a.play().catch(() => {});
@@ -571,22 +607,13 @@ export class Music extends EventTarget {
   }
 
   // ---- data for the page --------------------------------------------------------------------------
-  async search(q, where = "free") {
-    q = String(q ?? "").trim();
-    if (where === "spotify") {
-      if (!q) return [];
-      const data = await this.spotify(`/search?${new URLSearchParams({ q, type: "track", limit: "10" })}`);
-      return (data?.tracks?.items ?? []).map(spTrack).filter(Boolean);
-    }
-    if (where === "apple") {
-      if (!q) return [];
-      const mk = await this.musicKit();
-      const data = await this.apple(`/v1/catalog/${mk.storefrontId || "us"}/search`, { term: q, types: "songs", limit: 25 });
-      return (data?.results?.songs?.data ?? []).map(apTrack).filter(Boolean);
-    }
-    const source = await this.freeSource();
-    if (!q && source !== "audius") return [];
-    return this.searchFree(q, source);
+  /** {songs, artists, albums, uploads}: every source in one answer. */
+  async search(q) {
+    const found = await this.fetchSongs(`/search?${new URLSearchParams({ q })}`);
+    // With Spotify connected, a song Spotify also has plays there.
+    if (this.playsInAccount({ provider: "spotify" }))
+      found.songs = found.songs.map((t) => (t.uri ? { ...t, provider: "spotify", id: t.uri.split(":")[2] } : t));
+    return found;
   }
 
   /** The signed-in account's playlists, with its saved songs first. */
@@ -622,7 +649,8 @@ export class Music extends EventTarget {
   /** Replaces the queue and starts at `index`. Call from a click, so browsers allow sound. */
   async play(tracks, index = 0) {
     this.queue = [...tracks];
-    this.shuffleOrder = null;
+    this.order = null;
+    if (this.state.shuffle) index = this.shuffleRest(index);
     // Unlocks audio for later automatic track changes (autoplay rules want a gesture).
     this.audio.play().catch(() => {});
     this.spPlayer?.activateElement?.();
@@ -631,8 +659,22 @@ export class Music extends EventTarget {
 
   addToQueue(track) {
     this.queue.push(track);
+    this.order?.push(track);
     if (this.index < 0) return this.playIndex(this.queue.length - 1);
     this.changed();
+  }
+
+  removeFromQueue(index) {
+    if (index === this.index) return;
+    const [track] = this.queue.splice(index, 1);
+    if (this.order) this.order.splice(this.order.indexOf(track), 1);
+    if (index < this.index) this.index--;
+    this.changed();
+  }
+
+  /** Whether the song plays in the member's own Spotify or Apple Music, not as a match on a free source. */
+  playsInAccount(track) {
+    return (track.provider === "spotify" || track.provider === "apple") && !!this.state[track.provider] && !this.state.matchFree;
   }
 
   async playIndex(index) {
@@ -640,6 +682,8 @@ export class Music extends EventTarget {
     if (!track) return this.stop();
     const run = (this.run = (this.run ?? 0) + 1);
     this.index = index;
+    this.counted = false;
+    this.prepared = false;
     this.error = null;
     this.position = 0;
     this.duration = track.duration || 0;
@@ -648,8 +692,8 @@ export class Music extends EventTarget {
     this.changed();
     this.pauseOthers(null);
     try {
-      const account = track.provider === "spotify" || track.provider === "apple";
-      if (account && !this.state.matchFree) {
+      this.youtube ??= (await this.config()).youtube;
+      if (this.playsInAccount(track)) {
         try {
           if (track.provider === "spotify") await this.playSpotify(track);
           else await this.playApple(track);
@@ -666,11 +710,16 @@ export class Music extends EventTarget {
           } else throw e;
         }
       }
-      const playable = account ? await this.matchFree(track) : track;
+      const playable = FREE_SOURCES.includes(track.provider) ? track : await this.matchFree(track);
       if (run !== this.run) return;
       await this.playAudio(playable);
     } catch (e) {
       if (run !== this.run) return;
+      if (e.name === "NotAllowedError") {
+        // The browser wants a click first: stay paused on this song.
+        this.loading = this.playing = false;
+        return this.changed();
+      }
       this.backendFailed(e);
     }
   }
@@ -719,6 +768,17 @@ export class Music extends EventTarget {
     this.failures = (this.failures ?? 0) + 1;
     if (this.failures < 3 && this.index + 1 < this.queue.length) setTimeout(() => this.next(true), 1200);
     else toast(this.error);
+  }
+
+  /** While playing: counts a listen once (30 seconds, or half of a short song), then readies the next song. */
+  progress() {
+    if (!this.prepared && this.position > 5) {
+      this.prepared = true;
+      this.prepareNext();
+    }
+    if (this.counted || this.position < Math.min(30, (this.duration || 60) / 2)) return;
+    this.counted = true;
+    reportSong(this.queue[this.index]);
   }
 
   toggle() {
@@ -776,16 +836,24 @@ export class Music extends EventTarget {
     this.repeat = mode; // "off" | "all" | "one"
     this.changed();
   }
-  shuffleQueue() {
-    if (this.queue.length < 2) return;
-    const cur = this.queue[this.index];
-    const rest = this.queue.filter((_, i) => i !== this.index);
-    for (let i = rest.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [rest[i], rest[j]] = [rest[j], rest[i]];
+  /** Shuffles what isn't playing behind the song at `index`, and returns that song's new place. */
+  shuffleRest(index) {
+    this.order = [...this.queue];
+    const current = this.queue[index];
+    this.queue = [...(current ? [current] : []), ...shuffled(this.queue.filter((_, i) => i !== index))];
+    return current ? 0 : -1;
+  }
+  setShuffle(on) {
+    this.state.shuffle = on;
+    this.save();
+    if (on) this.index = this.shuffleRest(this.index);
+    else if (this.order) {
+      const current = this.queue[this.index];
+      this.queue = this.order;
+      this.order = null;
+      this.index = this.queue.indexOf(current);
     }
-    this.queue = cur ? [cur, ...rest] : rest;
-    this.index = cur ? 0 : -1;
+    this.prepared = false;
     this.changed();
   }
   stop() {
@@ -797,6 +865,7 @@ export class Music extends EventTarget {
     this.loading = false;
     this.index = -1;
     this.queue = [];
+    this.order = null;
     this.position = 0;
     this.error = null;
     if (this.button) this.button.hidden = true;
@@ -820,6 +889,7 @@ export class Music extends EventTarget {
       else if (this.backend === "spotify") this.position = Math.min(this.duration, this.position + (now - last) / 1000);
       else if (this.backend === "apple" && this.mk) this.position = this.mk.currentPlaybackTime || this.position;
       last = now;
+      this.progress();
       this.changed();
     }, 500);
   }
@@ -846,7 +916,7 @@ export class Music extends EventTarget {
     if (t?.id !== this.msTrack) {
       this.msTrack = t?.id;
       try {
-        ms.metadata = t ? new MediaMetadata({ title: t.title, artist: t.artist, album: t.album || "", artwork: t.art ? [{ src: t.art, sizes: "300x300" }] : [] }) : null;
+        ms.metadata = t ? new MediaMetadata({ title: t.title, artist: t.artist, album: t.album || "", artwork: t.art ? [{ src: artSrc(t.art), sizes: "300x300" }] : [] }) : null;
       } catch {}
     }
     try {
@@ -889,10 +959,16 @@ export class Music extends EventTarget {
       svg.append(p);
       return svg;
     };
-    const seek = h("input", { type: "range", class: "music-mini-seek", min: 0, max: Math.max(1, Math.round(s.duration)), step: 1, value: Math.round(s.position) });
+    const seek = h("input", { type: "range", class: "music-range music-mini-seek", min: 0, step: 1, "aria-label": "Seek" });
+    setRange(seek, Math.round(s.position), Math.max(1, Math.round(s.duration)));
+    seek.addEventListener("input", () => setRange(seek, Number(seek.value), Number(seek.max)));
     seek.addEventListener("change", () => this.seek(Number(seek.value)));
-    const vol = h("input", { type: "range", class: "music-mini-volume", min: 0, max: 1, step: 0.01, value: s.volume, title: "Volume" });
-    vol.addEventListener("input", () => this.setVolume(Number(vol.value)));
+    const vol = h("input", { type: "range", class: "music-range music-mini-volume", min: 0, step: 0.01, title: "Volume", "aria-label": "Volume" });
+    setRange(vol, s.volume);
+    vol.addEventListener("input", () => {
+      setRange(vol, Number(vol.value));
+      this.setVolume(Number(vol.value));
+    });
     panel.replaceChildren(
       h(
         "div",
@@ -900,12 +976,12 @@ export class Music extends EventTarget {
         h(
           "div",
           { class: "music-mini-head" },
-          t?.art ? h("img", { class: "music-mini-art", src: t.art, alt: "", onerror: (e) => (e.target.style.visibility = "hidden") }) : h("div", { class: "music-mini-art" }),
+          t?.art ? h("img", { class: "music-mini-art", src: artSrc(t.art), alt: "", onerror: (e) => (e.target.style.visibility = "hidden") }) : h("div", { class: "music-mini-art" }),
           h(
             "div",
             { class: "music-mini-text" },
             h("div", { class: "music-mini-title", title: t?.title ?? "" }, cipherText(t?.title ?? "Nothing playing")),
-            h("div", { class: "music-mini-artist" }, cipherText(t ? `${t.artist}${s.backend && t.provider !== "youtube" && t.provider !== "audius" && s.backend === "audio" ? " · via free source" : ""}` : "")),
+            h("div", { class: "music-mini-artist" }, cipherText(t ? `${t.artist}${s.backend === "audio" && !FREE_SOURCES.includes(t.provider) ? ` · via ${SOURCE_NAMES[this.audioTrack?.provider] ?? "a free source"}` : ""}` : "")),
             s.error ? h("div", { class: "music-mini-error" }, cipherText(s.error)) : null,
           ),
         ),

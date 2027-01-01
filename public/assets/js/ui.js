@@ -188,6 +188,7 @@ function buildMenu(items, depth) {
     else if (item.image) lead.append(h("img", { src: item.image, alt: "", onerror: (e) => e.target.remove() }));
     else if (item.dot) lead.append(h("span", { class: "shadow-menu-dot", style: { background: item.dot } }));
     const row = h("div", { class: "shadow-menu-item", role: "menuitem", title: item.title }, lead, h("span", { class: "shadow-menu-label" }, item.badge && h("img", { class: "shadow-menu-badge", src: item.badge, alt: "", onerror: (e) => e.target.remove() }), item.label ?? ""));
+    if (item.accent) row.classList.add("accent");
     if (item.indent) row.style.paddingLeft = `${10 + item.indent * 14}px`;
 
     if (item.controls) {
@@ -370,6 +371,8 @@ export function toast(text, options = {}) {
   const message = document.createElement("span");
   message.textContent = text;
   body.appendChild(message);
+  const buttons = document.createElement("div");
+  buttons.className = "shadow-toast-buttons";
   for (const button of options.buttons ?? []) {
     const b = document.createElement("button");
     b.textContent = button.label;
@@ -378,8 +381,9 @@ export function toast(text, options = {}) {
       button.onclick();
       dismiss(true);
     });
-    body.appendChild(b);
+    buttons.appendChild(b);
   }
+  if (buttons.childElementCount) body.appendChild(buttons);
   el.appendChild(body);
 
   let gone = false;
@@ -669,4 +673,4 @@ const hostedShell = () => {
     return false; // a cross-origin parent
   }
 };
-if (window.top === window || hostedShell()) window.shadowUI = { dialog, confirmDialog, promptDialog, toast };
+if (window.top === window || hostedShell()) window.shadowUI = { dialog, confirmDialog, promptDialog, toast, showMenu, hideMenu };

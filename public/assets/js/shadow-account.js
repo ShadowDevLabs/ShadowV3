@@ -59,6 +59,17 @@ export async function mergeAccountFavorites(list) {
   return r?.ok ? (await r.json()).favorites : null;
 }
 
+/** The member's playlists, Liked Songs and suggestions' seeds (accounts/music.mjs). Throws with a message to show. */
+export async function musicAccount(path, body) {
+  const r = await (body ? post("/music" + path, body) : fetch(API + "/music" + path, { cache: "no-store", credentials: "same-origin" })).catch(() => null);
+  const data = await r?.json().catch(() => null);
+  if (!r?.ok) throw new Error(r?.status === 401 ? "Sign in to your Shadow account first." : data?.error ?? "Couldn't reach your playlists. Try again in a moment.");
+  return data;
+}
+
+/** A song was listened to. Silent when signed out. */
+export const reportSong = (song) => post("/music/played", { song }).catch(() => {});
+
 export const playtime = (seconds = 0) => {
   const m = Math.round(seconds / 60);
   if (m < 1) return "under a minute";

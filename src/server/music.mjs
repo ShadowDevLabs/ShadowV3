@@ -1,5 +1,5 @@
-// Music (shadow://music): sign in with Spotify or Apple Music and play from your own library, or use
-// the free sources (YouTube through Shadow's Invidious, and Audius) with no account at all.
+// Music (shadow://music): YouTube and SoundCloud songs with no account at all (music-sources.mjs), and
+// Spotify or Apple Music with their own sign-in. Playlists are the Shadow account's (accounts/music.mjs).
 //
 // Spotify only accepts redirect URIs registered ahead of time, and Shadow answers on thousands of
 // mirror domains. So every Spotify sign-in goes through ONE auth origin (SHADOW_MUSIC_AUTH_ORIGIN,
@@ -23,12 +23,14 @@
 //   APPLE_MUSIC_TEAM_ID / APPLE_MUSIC_KEY_ID    enables Apple Music, with the MusicKit private key in
 //   APPLE_MUSIC_PRIVATE_KEY (PEM, \n allowed) or APPLE_MUSIC_PRIVATE_KEY_FILE
 //   SHADOW_MUSIC_SECRET                         signs the state (defaults to one derived from the Spotify secret)
-//   AUDIUS_API_BASE / AUDIUS_APP_NAME           https://api.audius.co/v1 / "shadow"; SHADOW_AUDIUS=off hides it
+//   YTDLP_PATH                                  yt-dlp, which plays the YouTube songs (npm run ytdlp installs one
+//                                               in data/bin; without it they play through Invidious)
 import express from "express";
 import { createHash, createHmac, createPrivateKey, randomBytes, sign, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Readable } from "node:stream";
 import { rateLimit } from "./ratelimit.js";
+import { findYtdlp, memo, mergeSongs, musicSources, PAGE_ID, popular } from "./music-sources.mjs";
 
 export const SPOTIFY_SCOPES = [
   "streaming",
@@ -83,6 +85,30 @@ export function appleDeveloperToken({ teamId, keyId, privateKey, ttlSeconds = 7 
   return `${head}.${body}.${b64url(sig)}`;
 }
 
+const validSong = (source, id) => (source === "youtube" ? /^[\w-]{11}$/ : source === "soundcloud" ? /^\d{1,20}$/ : /^$/).test(id);
+
+const ART_HOSTS = /^(yt3\.(googleusercontent|ggpht)\.com|lh3\.googleusercontent\.com|i\.ytimg\.com|[\w-]+\.sndcdn\.com|[\w-]+\.mzstatic\.com|[\w-]+\.scdn\.co|[\w-]+\.spotifycdn\.com)$/;
+/** A song picture's address if it's on a host songs' pictures come from, else null. */
+export function artUrl(value) {
+  try {
+    const u = new URL(String(value ?? ""));
+    return u.protocol === "https:" && !u.port && ART_HOSTS.test(u.hostname) ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Answers with `data`, or the one byte range asked for (what seeking uses). */
+export function sendRange(req, res, type, data) {
+  res.set({ "Content-Type": type, "Accept-Ranges": "bytes", "Cache-Control": "private, max-age=3600" });
+  const range = req.range(data.length);
+  if (range === -1) return res.status(416).set("Content-Range", `bytes */${data.length}`).end();
+  if (!Array.isArray(range) || range.length !== 1) return res.end(data);
+  const { start, end } = range[0];
+  res.status(206).set({ "Content-Range": `bytes ${start}-${end}/${data.length}`, "Content-Length": end - start + 1 });
+  res.end(data.subarray(start, end + 1));
+}
+
 /** The page the auth origin sends the pop-up back to, on the mirror. Hands over the result and closes. */
 const DONE_PAGE = `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>Music</title>
 <body style="font:15px system-ui;background:#111;color:#ddd;display:grid;place-items:center;height:100vh;margin:0">
@@ -105,7 +131,7 @@ const DONE_PAGE = `<!doctype html><meta charset="utf-8"><meta name="robots" cont
  * @param {object} opts
  * @param {NodeJS.ProcessEnv} [opts.env]
  * @param {(origin: string) => boolean | Promise<boolean>} opts.allowReturn  whether a mirror origin is Shadow's
- * @param {boolean} [opts.invidious]  whether Shadow's own Invidious is running (the YouTube source)
+ * @param {boolean} [opts.invidious]  whether Shadow's own Invidious is running (plays YouTube songs when yt-dlp isn't installed)
  * @param {typeof fetch} [opts.fetchImpl]
  */
 export function musicRouter({ env = process.env, allowReturn, invidious = false, fetchImpl = fetch } = {}) {
@@ -132,9 +158,8 @@ export function musicRouter({ env = process.env, allowReturn, invidious = false,
   }
   let appleCached = null; // { token, until }
 
-  const audiusOn = env.SHADOW_AUDIUS !== "off";
-  const audiusBase = (env.AUDIUS_API_BASE || "https://api.audius.co/v1").replace(/\/$/, "");
-  const audiusApp = env.AUDIUS_APP_NAME || "shadow";
+  const ytdlp = findYtdlp(env);
+  const sources = musicSources({ fetchImpl, ytdlp });
 
   const host = (req) => String(req.headers.host || "").toLowerCase();
   const hereOrigin = (req) => cleanOrigin(`${req.protocol === "http" && /^(localhost|127\.)/.test(host(req)) ? "http" : "https"}://${host(req)}`);
@@ -147,8 +172,9 @@ export function musicRouter({ env = process.env, allowReturn, invidious = false,
     res.set("Cache-Control", "no-store").json({
       spotify: spotify ? { clientId: spotify.id, scopes: SPOTIFY_SCOPES } : null,
       apple: !!apple,
-      audius: audiusOn,
-      youtube: !!invidious,
+      soundcloud: true,
+      // Which way YouTube songs play: yt-dlp here, else Invidious at /in/ when it's healthy.
+      youtube: ytdlp ? "direct" : invidious ? "invidious" : null,
     });
   });
 
@@ -232,49 +258,116 @@ export function musicRouter({ env = process.env, allowReturn, invidious = false,
     res.set("Cache-Control", "private, max-age=3600").json({ token: appleCached.token });
   });
 
-  // ---- Audius (free, open catalog), proxied so filters that block audius.co don't matter ----------
-  const audiusTrack = (t) => ({
-    id: String(t.id),
-    title: t.title,
-    artist: t.user?.name || t.user?.handle || "",
-    duration: t.duration ?? 0,
-    art: t.artwork?.["480x480"] || t.artwork?.["150x150"] || null,
-  });
-  const audiusJson = async (path, params) => {
-    const r = await fetchImpl(`${audiusBase}${path}?${new URLSearchParams({ ...params, app_name: audiusApp })}`, {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(12_000),
-    });
-    if (!r.ok) throw new Error(`Audius HTTP ${r.status}`);
-    return (await r.json()).data ?? [];
+  // ---- songs: search, radio, charts, audio and pictures (music-sources.mjs) -----------------------
+  const upstream = (res, e) => {
+    console.warn("[music]", e.message);
+    if (!res.headersSent) res.status(e.status === 404 || e.status === 503 ? e.status : 502).json({ error: "That music source isn't answering right now." });
   };
-  router.get("/audius/search", rateLimit(120), async (req, res) => {
-    if (!audiusOn) return res.status(404).json({ error: "audius_off" });
+  // Spotify's catalogue with the app's own token, so searching it needs no sign-in.
+  const appToken = memo(50 * 60_000, 1, async () => (await spotifyToken({ grant_type: "client_credentials" })).access_token);
+  const spotifySearch = memo(3600_000, 500, async (q) => {
+    const r = await fetchImpl(`https://api.spotify.com/v1/search?${new URLSearchParams({ q, type: "track", limit: "10" })}`, {
+      headers: { Authorization: `Bearer ${await appToken("")}` },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!r.ok) throw new Error(`Spotify search HTTP ${r.status}`);
+    return ((await r.json()).tracks?.items ?? []).map((t) => ({
+      provider: "spotify", id: t.id, uri: t.uri, title: t.name, artist: t.artists.map((a) => a.name).join(", "), album: t.album?.name ?? "",
+      duration: t.duration_ms / 1000, art: t.album?.images?.[0]?.url ?? null,
+    }));
+  });
+
+  // Everything at once: official songs (Spotify's and YouTube Music's as one list), artists, albums, and
+  // SoundCloud's uploads apart. ?source= asks one source for its songs, for matching.
+  router.get("/search", rateLimit(120), async (req, res) => {
     const q = String(req.query.q ?? "").trim().slice(0, 120);
+    const { source } = req.query;
+    if (!q || (source !== undefined && source !== "youtube" && source !== "soundcloud")) return res.status(400).json({ error: "Bad search." });
     try {
-      const data = q ? await audiusJson("/tracks/search", { query: q, limit: "30" }) : await audiusJson("/tracks/trending", { limit: "30" });
-      res.set("Cache-Control", "public, max-age=300").json({ tracks: data.filter((t) => t.is_streamable !== false).map(audiusTrack) });
+      if (source) return res.set("Cache-Control", "public, max-age=300").json({ tracks: await sources.search(source, q) });
+      const results = await Promise.allSettled([sources.search("youtube", q), spotify ? spotifySearch(q) : [], sources.artists(q), sources.albums(q), sources.search("soundcloud", q)]);
+      for (const r of results) if (r.status === "rejected") console.warn("[music]", r.reason.message);
+      if (results.every((r) => r.status === "rejected")) throw results[0].reason;
+      const [youtube, official, artists, albums, uploads] = results.map((r) => r.value ?? []);
+      res.set("Cache-Control", "public, max-age=300").json({ songs: mergeSongs(official, popular(youtube, (song) => song.plays, 4)), artists, albums, uploads });
     } catch (e) {
-      res.status(502).json({ error: e.message });
+      upstream(res, e);
     }
   });
-  router.get("/audius/stream/:id", rateLimit(240), async (req, res) => {
-    if (!audiusOn || !/^[\w-]{1,32}$/.test(req.params.id)) return res.sendStatus(404);
-    const ctrl = new AbortController();
-    req.on("close", () => ctrl.abort());
+  router.get("/page/:id", rateLimit(120), async (req, res) => {
+    if (!PAGE_ID.test(req.params.id)) return res.sendStatus(404);
     try {
-      const headers = {};
-      if (req.headers.range) headers.Range = req.headers.range;
-      const r = await fetchImpl(`${audiusBase}/tracks/${req.params.id}/stream?app_name=${encodeURIComponent(audiusApp)}`, { headers, signal: ctrl.signal, redirect: "follow" });
-      if (!r.ok && r.status !== 206) return res.sendStatus(r.status === 404 ? 404 : 502);
-      res.status(r.status);
-      for (const h of ["content-type", "content-length", "content-range", "accept-ranges"]) {
+      res.set("Cache-Control", "public, max-age=3600").json(await sources.page(req.params.id));
+    } catch (e) {
+      upstream(res, e);
+    }
+  });
+  router.get("/discover", rateLimit(120), async (_req, res) => {
+    try {
+      res.set("Cache-Control", "public, max-age=3600").json({ shelves: await sources.discover("") });
+    } catch (e) {
+      upstream(res, e);
+    }
+  });
+  router.get("/related/:source/:id", rateLimit(120), async (req, res) => {
+    const { source, id } = req.params;
+    if (!validSong(source, id)) return res.sendStatus(404);
+    try {
+      res.set("Cache-Control", "public, max-age=3600").json({ tracks: await sources.related(source, id) });
+    } catch (e) {
+      upstream(res, e);
+    }
+  });
+  router.get("/top", rateLimit(120), async (req, res) => {
+    const genre = String(req.query.genre ?? "");
+    if (!/^\d{0,4}$/.test(genre)) return res.sendStatus(400);
+    try {
+      res.set("Cache-Control", "public, max-age=3600").json({ tracks: await sources.top(genre) });
+    } catch (e) {
+      upstream(res, e);
+    }
+  });
+
+  router.get("/stream/:source/:id", rateLimit(240), async (req, res) => {
+    const { source, id } = req.params;
+    if (!validSong(source, id) || (source === "youtube" && !ytdlp)) return res.sendStatus(404);
+    try {
+      if (source === "soundcloud") {
+        const { type, data } = await sources.soundcloudAudio(id);
+        return sendRange(req, res, type, data);
+      }
+      const ctrl = new AbortController();
+      res.on("close", () => ctrl.abort());
+      const open = async () => fetchImpl(await sources.youtubeUrl(id), { headers: { Range: req.headers.range || "bytes=0-" }, signal: ctrl.signal });
+      let r = await open();
+      if (r.status === 403) {
+        sources.youtubeUrl.forget(id); // the address expired early
+        r = await open();
+      }
+      if (!r.ok) throw new Error(`YouTube audio HTTP ${r.status}`);
+      res.status(req.headers.range ? r.status : 200);
+      for (const h of ["content-type", "content-length", "accept-ranges", ...(req.headers.range ? ["content-range"] : [])]) {
         const v = r.headers.get(h);
         if (v) res.set(h, v);
       }
       res.set("Cache-Control", "private, max-age=3600");
       Readable.fromWeb(r.body).on("error", () => res.destroy()).pipe(res);
     } catch (e) {
+      if (!res.destroyed) upstream(res, e);
+    }
+  });
+
+  // Song pictures, through Shadow so filters that block their hosts don't matter.
+  router.get("/art", rateLimit(1200), async (req, res) => {
+    const url = artUrl(req.query.u);
+    if (!url) return res.sendStatus(400);
+    try {
+      const r = await fetchImpl(url, { redirect: "error", signal: AbortSignal.timeout(10_000) });
+      const type = r.headers.get("content-type") ?? "";
+      if (!r.ok || !/^image\/(jpeg|png|webp|avif|gif)\b/.test(type)) return res.sendStatus(404);
+      res.set({ "Content-Type": type, "Cache-Control": "public, max-age=604800, immutable", "X-Content-Type-Options": "nosniff" });
+      Readable.fromWeb(r.body).on("error", () => res.destroy()).pipe(res);
+    } catch {
       if (!res.headersSent) res.sendStatus(502);
     }
   });

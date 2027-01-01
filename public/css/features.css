@@ -229,9 +229,74 @@ body > .desc {
   font-variant-numeric: tabular-nums;
 }
 
+/* Music sliders (mini player and shadow://music). --fill is set by setRange() in music.js. */
+.music-range {
+  appearance: none;
+  -webkit-appearance: none;
+  min-width: 0;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  --track: linear-gradient(to right, var(--range-color, var(--text)) var(--fill, 0%), var(--line-strong) var(--fill, 0%));
+}
+
+.music-range:hover,
+.music-range:focus-visible {
+  --range-color: var(--accent);
+}
+
+.music-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 4px;
+  background: var(--track);
+}
+
+.music-range::-moz-range-track {
+  height: 4px;
+  border-radius: 4px;
+  background: var(--track);
+}
+
+.music-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--text);
+  opacity: 0;
+}
+
+.music-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+  opacity: 0;
+}
+
+.music-range:hover::-webkit-slider-thumb,
+.music-range:focus-visible::-webkit-slider-thumb {
+  opacity: 1;
+}
+
+.music-range:hover::-moz-range-thumb,
+.music-range:focus-visible::-moz-range-thumb {
+  opacity: 1;
+}
+
+.music-range:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
 .music-mini-seek {
   flex: 1;
-  accent-color: var(--accent);
 }
 
 .music-mini-controls {
@@ -262,7 +327,6 @@ body > .desc {
 .music-mini-volume {
   flex: 1;
   margin-left: 8px;
-  accent-color: var(--accent);
 }
 
 .music-mini-foot {

@@ -1,0 +1,128 @@
+/* The pictures of Shadow Premium's perks (assets/js/premium-art.js). */
+.art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  height: 164px;
+  padding: 18px;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--accent) 14%, var(--primary));
+  color: var(--accent-light);
+  font: 500 13px/1.3 var(--font);
+}
+.art.small {
+  height: 104px;
+  padding: 14px 18px;
+}
+.art img {
+  display: block;
+}
+
+/* Home Relay */
+.art-sites {
+  display: grid;
+  grid-template-columns: repeat(5, 44px);
+  gap: 12px;
+}
+.art-sites img {
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  padding: 8px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text) 12%, var(--primary));
+  object-fit: contain;
+}
+.art-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: color-mix(in srgb, var(--primary) 70%, transparent);
+  color: var(--text);
+  white-space: nowrap;
+}
+.art-switch {
+  position: relative;
+  width: 40px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+.art-switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.art-sites img:nth-child(n + 11),
+.small .art-sites img:nth-child(n + 6) {
+  display: none;
+}
+
+/* Shadow AI */
+.art-count b {
+  display: block;
+  font-size: 68px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.04em;
+}
+.art-count span {
+  white-space: nowrap;
+}
+.art-models {
+  display: grid;
+  gap: 5px;
+  color: var(--text);
+}
+.art-models span {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  white-space: nowrap;
+}
+.art-models img {
+  box-sizing: border-box;
+  width: 28px;
+  height: 28px;
+  padding: 5px;
+  border-radius: 8px;
+  background: #fff;
+}
+.small .art-count b {
+  font-size: 46px;
+}
+.small .art-models {
+  grid-template-columns: repeat(4, auto);
+}
+
+/* Shadow itself: the picture fills the panel, from the top. */
+.art:has(.art-shot) {
+  padding: 0;
+}
+.art-shot {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+/* Windows, down to its taskbar. */
+.art-shot[src*="desktops"] {
+  object-position: bottom;
+}
+
+@media (max-width: 560px) {
+  .art:not(.small) .art-bar {
+    display: none;
+  }
+}

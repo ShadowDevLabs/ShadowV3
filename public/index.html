@@ -21,6 +21,7 @@
   <link rel="stylesheet" href="/css/loading.css" />
   <link rel="stylesheet" href="/css/themes.css" />
   <link rel="stylesheet" href="/css/shell.css" />
+  <link rel="stylesheet" href="/css/premium-art.css" />
   <link rel="stylesheet" href="/css/features.css" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <!-- tabs.js and everything it imports, fetched in parallel instead of one import level at a time -->
@@ -490,12 +491,21 @@ is “mapped the trail before lunch.”</pre>
             if (Date.now() - last < 86_400_000) return;
             localStorage.setItem(NUDGE_KEY, String(Date.now()));
           } catch {}
+          const { getPremium, noteInterest, openPremium, premiumCard, quietFor } = await import("/assets/js/premium.js");
+          const perk = (await getPremium()).perks.find((p) => p.key === "noAds" && !p.have);
+          if (perk) {
+            noteInterest("noAds");
+            quietFor(3);
+            const answer = await premiumCard({ perk, heading: "Using an ad blocker?", text: "Ads keep Shadow free. Allow them on this site, or get Premium and never see one.", go: "Go ad-free", place: "ad-blocker" });
+            if (answer === "go") openPremium("noAds");
+            return;
+          }
           const { toast } = await import("/assets/js/ui.js");
           toast("Ads keep Shadow free. Allow ads on this site in your ad blocker, or go ad-free with your account.", {
             title: "Using an ad blocker?",
             timeout: 30_000,
             buttons: [
-              { label: "Go ad-free", onclick: () => window.tabs?.createTab("shadow://login") },
+              { label: "Go ad-free", onclick: () => import("/assets/js/premium.js").then((m) => m.openPremium("noAds")) },
               { label: "Not now", onclick: () => {} },
             ],
           });
@@ -521,7 +531,7 @@ is “mapped the trail before lunch.”</pre>
         } catch {}
       }
       // Also tells sync to start or stop following the account (sign in/out, Discord link, etc).
-      window.shadowAccount = { refresh: () => (check(), window.shadowSync?.checkAccount?.().catch(() => {})) };
+      window.shadowAccount = { refresh: () => (check(), import("/assets/js/premium.js").then((m) => m.getPremium({ fresh: true })), window.tabs?.loadExtras?.().catch(() => {}), window.shadowSync?.checkAccount?.().catch(() => {})) };
       check();
       setInterval(() => member && !document.hidden && check(), 60_000);
       document.addEventListener("visibilitychange", () => member && !document.hidden && check());

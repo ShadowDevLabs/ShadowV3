@@ -26,6 +26,7 @@ import { loadSignupGuard } from "./src/server/accounts/signup-guard.mjs";
 import { dusqRouter } from "./src/server/dusq.mjs";
 import { faviconRoute } from "./src/server/favicons.mjs";
 import { installEgress } from "./src/server/egress.mjs";
+import { cdnRoute, shelfRoute } from "./src/server/shelf.mjs";
 import { AI_MODELS, AI_TIERS, aiClient, aiKeyPool, aiLimiter, aiTierOf, checkAiMessages, hasFiles, hasImages, tierAllows } from "./src/server/ai.mjs";
 import { patchRuntime, PATCHES as RUNTIME_PATCHES } from "./src/server/runtime-patches.mjs";
 import { installStomp, stompLayout } from "./src/server/stomp.mjs";
@@ -34,7 +35,6 @@ import { deflateRawSync } from "node:zlib";
 import { installDev } from "./src/server/dev.mjs";
 import { storeListing, storeIcon } from "./src/server/webstore.mjs";
 import { invidiousHealth, invidiousProxy, startInvidious } from "./src/server/invidious.mjs";
-import { ASTRA_ROUTES, createAstra } from "./src/server/astra.mjs";
 import { musicRouter } from "./src/server/music.mjs";
 import cluster from "node:cluster";
 import { subresourceFallback } from "./src/server/subresource-fallback.mjs";
@@ -69,7 +69,11 @@ app.set("trust proxy", "loopback");
 // gzip/brotli for text responses.
 app.use(compression());
 const accountService = process.env.SHADOW_ACCOUNT_ORIGIN
-  ? (await import("./src/server/accounts/index.mjs")).accounts(process.env, fetch, fetch, await loadSignupGuard())
+  ? (await import("./src/server/accounts/index.mjs")).accounts(process.env, fetch, fetch, await loadSignupGuard(), {
+      // `obfuscation` is set further down, before any request arrives.
+      addonPath: (host) => obfuscation?.addonPath(host) ?? "/g4n8q2x/h7m3k9r/",
+      builtPage: (path, host) => obfuscation?.page(path, host),
+    })
   : null;
 // Older shells' Roblox player asks these; Roblox is roblox.com through STomp now (stomp.mjs).
 app.all(["/v1/api/account/access/roblox", "/v1/api/native-join", "/v1/api/relay-h3"], (_req, res) =>
@@ -77,7 +81,11 @@ app.all(["/v1/api/account/access/roblox", "/v1/api/native-join", "/v1/api/relay-
 );
 // CDN (Bunny) mirror hostnames for account approval, posted with SHADOW_CDN_KEY.
 if (accountService) app.use("/v1/api/cdn-hosts", accountService.cdnHosts);
+accountService?.addon?.mount(app);
 if (accountService) app.use(accountService.middleware);
+// npm run dev without an account server: dummy accounts, so their pages can be seen.
+const devAccounts = process.env.SHADOW_DEV === "1" && !accountService ? (await import("./src/server/dev-accounts.mjs")).devAccounts() : null;
+if (devAccounts) app.use(devAccounts);
 app.get("/v1/api/account/ads", (_req,res) => res.set("Cache-Control","no-store").json({ showAds:true }));
 app.get("/v1/api/account/enabled", (_req,res) => res.set("Cache-Control","no-store").json({enabled:false}));
 app.get("/v1/api/account/start", (_req,res) => res.status(503).type("text").send("Accounts are not configured on this mirror."));
@@ -137,21 +145,6 @@ const invidious = startInvidious({
 });
 if (invidious.enabled) app.use("/in", invidiousProxy(invidious));
 app.get("/v1/api/invidious/health", invidious.enabled ? invidiousHealth(invidious) : (req, res) => res.json({ ok: false }));
-// Astra cloud games (src/server/astra.mjs): their player under one seeded path per domain, sessions
-// started here with the server's key. `obfuscation` is set further down, before any request arrives.
-const astra = createAstra({
-  pathFor: (host) => obfuscation?.cloudPath(host, ASTRA_ROUTES) ?? "/astra",
-  ipOf: (req) => req.ip ?? upgradeIp(req),
-  // The "cloudPriority" perk (Discord roles, set in the admin panel) and admins skip the line.
-  priority: async (req) =>
-    !!accountService && ((await accountService.allowed(req, "cloudPriority")) || (await accountService.isAdmin(req))),
-  isAdmin: (req) => accountService?.isAdmin(req) ?? false,
-  worker: cluster.worker?.id ?? 0,
-});
-if (astra.enabled) {
-  app.use(astra.middleware);
-  app.use("/v1/api/play", astra.router);
-}
 
 app.use((req, res, next) => {
   if (req.method === 'POST') {
@@ -210,7 +203,6 @@ if (obfuscation && adLoaderUpstream !== "off") {
 // STomp, the engine for Roblox's sites (src/server/stomp.mjs): seeded paths with obfuscation on.
 const plainStomp = obfuscation ? null : stompLayout();
 installStomp(app, (host) => obfuscation?.stomp(host) ?? plainStomp);
-astra.begin();
 if (!obfuscation) {
   const runtimeStatic = { maxAge: 3600000 }; // 1 hour: these change whenever the packages are bumped
   // Runtime files with speed fixes (src/server/runtime-patches.mjs), patched once here.
@@ -315,6 +307,9 @@ app.use("/books/files/", (req, res) => {
   res.on("close", () => upstream.destroy());
 });
 
+app.use("/books/shelf", shelfRoute({ notFound: (req, res) => notFound(req, res) }));
+app.use("/books/cdn", cdnRoute());
+
 // shadow-ops routes (see src/server/ops.mjs).
 opsSinglefile?.mountSinglefile(app, dirname(fileURLToPath(import.meta.url)));
 
@@ -385,12 +380,6 @@ app.get("/v1/api/admin/members", async (req, res) => {
   if (!accountService?.stats) return res.status(404).json({ error: "Accounts aren't enabled on this server." });
   res.json({ ...accountService.stats({ days: 30 }), online: metrics.current().signedIn });
 });
-// Astra cloud games: demand, also when Astra is off here now (what it logged before).
-app.get("/v1/api/admin/cloud", async (req, res) => {
-  if (!(await adminOnly(req, res))) return;
-  const days = Math.min(Math.max(Math.floor(Number(req.query.days)) || 7, 1), 90);
-  res.json({ enabled: !!astra.enabled, ...(await astra.demandSummary(days)) });
-});
 app.get("/v1/api/admin/metrics", async (req, res) => {
   res.set("Cache-Control", "private, no-store");
   if (!(await Promise.resolve(accountService?.isAdmin(req)).catch(() => false))) return res.status(403).json({ error: "admin" });
@@ -411,7 +400,6 @@ app.get("/v1/api/admin/overview", async (req, res) => {
     uptime: up < 3600 ? `${Math.round(up / 60)} min` : up < 86400 ? `${Math.round(up / 3600)} h` : `${Math.round(up / 86400)} d`,
     ops: opsInfo && { commit: opsInfo.commit, installedAt: opsInfo.installedAt },
     pass: !!pagePass,
-    astra: !!astra.enabled || (await astra.demandSummary(30).then((d) => d.days.some((x) => x.joins || x.starts), () => false)),
     accounts: !!accountService,
   });
 });
@@ -446,7 +434,7 @@ app.use("/v1/api/sync", syncRouter());
 // Site icons for Shadow's own UI, fetched and cached here instead of by each browser (favicons.mjs).
 app.get("/v1/api/favicon", faviconRoute({ dir: join(dirname(fileURLToPath(import.meta.url)), "data", "favicons") }));
 // Music (src/server/music.mjs): Spotify sign-in through one auth origin, Apple Music developer tokens,
-// and the free Audius catalog. Sign-ins may return to any of Shadow's own domains.
+// and YouTube and SoundCloud songs. Sign-ins may return to any of Shadow's own domains.
 const musicDomain = process.env.SHADOW_DOMAINS ? domainMatcher(process.env.SHADOW_DOMAINS) : null;
 app.use("/v1/api/music", musicRouter({
   invidious: invidious.enabled,
@@ -682,7 +670,7 @@ const aiFlood = rateLimit(300, "Too many requests from your network; wait a minu
 /** The visitor's Shadow AI plan (a key of AI_TIERS), from their account's perks. Shadow
  * administrators get Premium's. */
 const aiTier = async (req) => {
-  if (!accountService) return "free";
+  if (!accountService) return devAccounts ? aiTierOf((feature) => devAccounts.allowed(req, feature)) : "free";
   if (await accountService.isAdmin(req).catch(() => false)) return "premium";
   return aiTierOf((feature) => accountService.allowed(req, feature));
 };
@@ -923,12 +911,12 @@ async function openAdminLive(req, socket, head) {
 
 server.on("upgrade", (req, socket, head) => {
   try { watchRequest(req, true); } catch {}
+  if (accountService?.addon?.upgrade(req, socket, head, upgradeIp(req), accountService.isLoginHost(req.headers.host))) return;
   if (accountService?.isLoginHost(req.headers.host)) return socket.end();
   if (req.url.split("?")[0] === ADMIN_LIVE_PATH) return void openAdminLive(req, socket, head).catch(() => socket.destroy());
   // The Host header without its port (also for [ipv6]:port).
   const wispPath = obfuscation?.wispPath(req.headers.host?.replace(/:\d+$/, "")) ?? "/g4n8q2x/";
   const path = req.url.split("?")[0];
-  if (astra.enabled && astra.upgrade(req, socket, head, req.headers.host?.replace(/:\d+$/, "") ?? "")) return;
   if (req.url.endsWith(wispPath)) {
     if (!admitWisp(socket, req)) return socket.destroy();
     wisp.routeRequest(req, socket, head);

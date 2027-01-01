@@ -44,19 +44,16 @@ function pdfOk(url) {
 const cleanFilename = (name) => name.replace(/^.*[\\/]/, "").replace(/[^\w .()+-]/g, "_").slice(0, 120) || "file";
 
 // What the AI page offers. Anything else would let a script pick a pricier model on our keys.
-// `vision`: takes screenshots. Checked against WaveAI with a coloured test image: GLM 5.4 can't see
-// it (it guesses), every other model here names the colour.
-// `files`: reads PDFs (WaveAI says GLM 5.3 Flash takes no file input). Both checked with test files.
-// `tier`: the lowest plan (AI_TIERS) that may use it; none means everyone.
+// These are the models WaveAI's free plan allows; our keys get a 403 for any other.
+// `vision`: takes screenshots. Checked with a coloured test image: GPT-5 Mini names the colour, Gemini 4
+// Neon says it can't see images. DeepSeek was down when checked, so it stays off until someone tries it.
+// `files`: reads PDFs. WaveAI refuses file input for all three.
+// `tier`: the lowest plan (AI_TIERS) that may use it; none means everyone. `name`, `logo`: for those,
+// as in ai.html, where shadow://premium shows them.
 export const AI_MODELS = {
-  "deepseek/deepseek-v4.1-flash-1017": { vision: true, files: true },
-  "zhipu/glm-5.3-flash": { vision: true, files: false },
-  "qwen/qwen4-35b-a3b": { vision: true, files: true },
-  "anthropic/claude-haiku-5.5": { vision: true, files: true },
-  "x-ai/grok-4.3": { vision: true, files: true, tier: "booster" },
-  "moonshotai/kimi-k3": { vision: true, files: true, tier: "booster" },
-  "zhipu/glm-5.4": { vision: false, files: true, tier: "plus" },
-  "openai/gpt-6.2-sol": { vision: true, files: true, tier: "premium" },
+  "openai/gpt-5-mini": { vision: true, files: false },
+  "deepseek/deepseek-v4.1-flash-1214": { vision: false, files: false },
+  "google/gemini-4-neon": { vision: false, files: false, tier: "plus", name: "Gemini 4 Neon", logo: "gemini" }, // about 7x GPT-5 Mini's credits
 };
 
 // Shadow AI plans, lowest first. `feature`: the account perk that grants it (set per Discord role in
@@ -65,9 +62,9 @@ export const AI_MODELS = {
 // `maxTokens` caps one answer. `uploads`: images and PDFs, and the bigger text budget for files.
 export const AI_TIERS = {
   free: { rank: 0, name: "Free", perMinute: 3, perDay: 10, tokensPerDay: null, maxTokens: 1536, uploads: false },
-  booster: { rank: 1, name: "Booster", feature: "aiBoost", perMinute: 6, perDay: 20, tokensPerDay: 30_000, maxTokens: 2048, uploads: false },
-  plus: { rank: 2, name: "Shadow Plus", feature: "aiPlus", perMinute: 10, perDay: 40, tokensPerDay: 80_000, maxTokens: 4096, uploads: true },
-  premium: { rank: 3, name: "Shadow Premium", feature: "aiPremium", perMinute: 15, perDay: 70, tokensPerDay: 175_000, maxTokens: 4096, uploads: true },
+  booster: { rank: 1, name: "Booster", feature: "aiBoost", perMinute: 5, perDay: 20, tokensPerDay: 20_000, maxTokens: 2048, uploads: false },
+  plus: { rank: 2, name: "Shadow Plus", feature: "aiPlus", perMinute: 8, perDay: 40, tokensPerDay: 40_000, maxTokens: 4096, uploads: true },
+  premium: { rank: 3, name: "Shadow Premium", feature: "aiPremium", perMinute: 10, perDay: 70, tokensPerDay: 80_000, maxTokens: 4096, uploads: true },
 };
 
 /** Whether `tier` (a key of AI_TIERS) may use `model` (a key of AI_MODELS). */

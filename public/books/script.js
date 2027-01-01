@@ -1,6 +1,6 @@
 import { SettingsManager } from "../assets/js/settings_manager.js";
 import { cipherText } from "../assets/js/cipher-text.js";
-import { cloudGames, gameEmbedUrl, gameSlug, pathKey } from "../assets/js/game-urls.js";
+import { gameEmbedUrl, gameSlug, pathKey, SHELF } from "../assets/js/game-urls.js";
 import { accountFavorites, getAccount, mergeAccountFavorites, setAccountFavorite } from "../assets/js/shadow-account.js";
 
 const BASE_PATH = '/books/files/k12learning/';
@@ -11,6 +11,7 @@ const settings = new SettingsManager();
 let allGames     = [];
 let visible      = [];
 let activeFilter = 'all';
+let activeProvider = 'all';
 let searchQuery  = '';
 let favorites    = new Set();
 
@@ -175,7 +176,7 @@ function buildCard(game) {
   overlay.className = 'card-overlay';
   overlay.innerHTML =
     '<div class="card-play"><svg width="13" height="13" fill="currentColor" viewBox="0 0 24 24"><path d="M5 3l14 9-14 9V3z"/></svg></div>';
-  // Names come from data (the cloud catalog too), so text, not markup; ciphered like the page's own text.
+  // Names come from data, so text, not markup; ciphered like the page's own text.
   const name = document.createElement('div');
   name.className = 'card-name';
   name.textContent = cipherText(game.label);
@@ -253,6 +254,10 @@ function renderVisible() {
   }
 }
 
+// Where a game comes from, read off its address: gn/33.html, /books/shelf/seraph/…
+const PROVIDERS = { arsenic: 'Arsenic', echo: 'Echo', gn: 'GN Math', gnmath: 'GN Math', seraph: 'Seraph', truffled: 'Truffled', ugs: 'UGS', ckv: 'CKV' };
+const providerOf = (game) => PROVIDERS[pathKey(game.url).replace(/^shelf\//, '').split('/')[0]];
+
 function applyFilters() {
   const q = searchQuery.toLowerCase();
 
@@ -261,6 +266,7 @@ function applyFilters() {
   if (notice) notice.hidden = navigator.onLine;
 
   let filtered = allGames.filter(g => {
+    if (activeProvider !== 'all' && providerOf(g) !== activeProvider) return false;
     const searchOk = !q || g.label.toLowerCase().includes(q);
     if (activeFilter === 'favorites') return favorites.has(g.label) && searchOk;
     const catOk = activeFilter === 'all' ||
@@ -282,29 +288,43 @@ function applyFilters() {
   renderVisible();
 }
 
-function buildFilters(games) {
-  const set = new Set();
-  games.forEach(g => (g.categories || []).forEach(c => {
-    if (c.toLowerCase() !== 'hot') set.add(c.toLowerCase());
-  }));
-  const cats = ['all', 'favorites', ...Array.from(set).sort()];
-  const container = document.getElementById('filters');
-  cats.forEach(cat => {
+function buildChoices(id, className, all, names, onPick) {
+  const container = document.getElementById(id);
+  ['all', ...names].forEach(name => {
     const btn = document.createElement('button');
-    btn.className   = 'pill' + (cat === 'all' ? ' active' : '');
-    if (cat === 'favorites') {
+    btn.className   = className + (name === 'all' ? ' active' : '');
+    btn.setAttribute('aria-pressed', name === 'all');
+    if (name === 'favorites') {
       btn.innerHTML = `<span class="pill-heart">${HEART_FILLED}</span> Favorites`;
     } else {
-      btn.textContent = cat === 'all' ? 'All' : cipherText(cat);
+      btn.textContent = name === 'all' ? all : cipherText(name);
     }
     btn.addEventListener('click', () => {
-      activeFilter = cat;
-      container.querySelectorAll('.pill').forEach(p =>
-        p.classList.toggle('active', p === btn));
+      onPick(name, btn);
+      [...container.children].forEach(p => {
+        p.classList.toggle('active', p === btn);
+        p.setAttribute('aria-pressed', p === btn);
+      });
       applyFilters();
     });
     container.appendChild(btn);
   });
+}
+
+function buildFilters(games) {
+  const cats = new Set(games.flatMap(g => g.categories || []).map(c => c.toLowerCase()));
+  cats.delete('hot');
+  buildChoices('filters', 'pill', 'All', ['favorites', ...[...cats].sort()], name => { activeFilter = name; });
+  // Not a <select>: its popup can't be relied on to draw the ciphered names in the page's font.
+  const menu = document.getElementById('providerMenu'), label = menu.querySelector('summary');
+  buildChoices('providers', 'menu-choice', 'All providers', [...new Set(Object.values(PROVIDERS))], (name, btn) => {
+    activeProvider = name;
+    menu.open = false;
+    label.textContent = btn.textContent;
+    label.focus();
+  });
+  document.addEventListener('click', e => { if (!menu.contains(e.target)) menu.open = false; });
+  menu.addEventListener('keydown', e => { if (e.key === 'Escape') { menu.open = false; label.focus(); } });
 }
 
 function debounce(fn, ms) {
@@ -315,7 +335,7 @@ function debounce(fn, ms) {
 // Favorites are kept locally by name (arcade_favorites) and, when signed in to a Shadow account,
 // on the account by game path, so they follow the player to other mirrors.
 let account = null;
-const gameKeyOf = (game) => (/^[a-z]+:|^\//i.test(game.url) ? '' : game.url);
+const gameKeyOf = (game) => (game.url.startsWith(SHELF) ? game.url.slice('/books/'.length) : /^[a-z]+:|^\//i.test(game.url) ? '' : game.url);
 
 function syncFavorite(game, on) {
   const key = gameKeyOf(game);
@@ -344,15 +364,11 @@ async function syncAccountFavorites() {
 }
 
 async function init() {
-  const cloud = cloudGames(); // in parallel with the library; [] when the server has none
   await loadFavorites();
   try {
     // Served deflated (index.js: /books/data) so the names don't cross the network as text.
     const data = await fetch('data').then(r => new Response(r.body.pipeThrough(new DecompressionStream('deflate-raw'))).json());
     allGames = data.games.filter(g => g.label !== 'Request Games');
-    // Cloud games after the library's own; a title the library already has keeps the library's.
-    const have = new Set(allGames.map(g => g.label.toLowerCase()));
-    allGames.push(...(await cloud).filter(g => !have.has(g.label.toLowerCase())));
     document.getElementById('loading').hidden = true;
     document.getElementById('shelf').hidden = false;
     fitColumns();

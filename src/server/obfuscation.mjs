@@ -852,7 +852,7 @@ export function installObfuscation(app, { publicPath, runtime = new Map(), pass 
     const domain = listedDomain(host) ?? "";
     const prefix = built.config.prefix.slice(1, -1);
     let dir;
-    for (let n = 0; !dir || reserved.has(dir) || dir === prefix || `/${dir}` === built.cloudPath; n++) dir = word(derive(seedOf(domain), `lib${n}`), 6);
+    for (let n = 0; !dir || reserved.has(dir) || dir === prefix; n++) dir = word(derive(seedOf(domain), `lib${n}`), 6);
     return (built.libPath = `/${dir}/${word(derive(seedOf(domain), "libfile"), 8)}.js`);
   };
   const site = (host) => {
@@ -865,13 +865,17 @@ export function installObfuscation(app, { publicPath, runtime = new Map(), pass 
     return built;
   };
 
+  // Relays with their own hostname and TLS, for browsers that can reach them (public/assets/js/routes.js).
+  const directRelays = (process.env.SHADOW_DIRECT_RELAYS ?? "").split(",").map((s) => s.trim()).filter((s) => /^wss:\/\/[^?#\s]+\/$/.test(s));
   app.get("/v1/api/config", (req, res) => {
     res.set("Cache-Control", "no-store");
     // lib: where this domain serves the ad network's loader (ad-loader.mjs), when index.js mounts it.
+    // relays: only for browsers with a page pass, so asking for the config doesn't list them.
+    const relays = directRelays.length && (!pass || pass.check(req)) ? { relays: directRelays } : {};
     // stomp: STomp's seeded layout for Roblox's sites (stomp.mjs).
-    if (!enabled) return res.json({ stomp: stompLayout().client });
+    if (!enabled) return res.json({ stomp: stompLayout().client, ...relays });
     const built = site(req.hostname);
-    res.json({ ...built.config, ...(libMounted ? { lib: libPath(req.hostname) } : {}), stomp: built.stomp.client });
+    res.json({ ...built.config, ...(libMounted ? { lib: libPath(req.hostname) } : {}), ...relays, stomp: built.stomp.client });
   });
   if (!enabled) return;
   site(); // build the default site at startup, so a broken source fails now and not on a request
@@ -956,6 +960,8 @@ export function installObfuscation(app, { publicPath, runtime = new Map(), pass 
       res.sendFile(join(publicPath, "404.html"));
     },
     wispPath: (host) => site(host).wispPath,
+    /** For a member add-on's own tunnel: the Wisp path and one more seeded folder, which Caddy can tell by its shape. */
+    addonPath: (host) => (site(host).addonPath ??= site(host).wispPath + word(derive(seedOf(listedDomain(host) ?? ""), "addon"), 7) + "/"),
     /** Serve `handle` at each domain's seeded ad-loader path, and announce it in /v1/api/config. */
     mountLib(handle) {
       libMounted = true;
@@ -963,17 +969,5 @@ export function installObfuscation(app, { publicPath, runtime = new Map(), pass 
     },
     proxyConfig: (host) => site(host).config,
     stomp: (host) => site(host).stomp,
-    // One seeded path segment per domain for a service mounted under it (astra.mjs), e.g. "/kfqzpa".
-    // Six letters, so it can't be the five-letter asset or runtime folders or the seven-letter Wisp path;
-    // `avoid` lists names the mounted service treats as its own routes.
-    cloudPath: (host, avoid = new Set()) => {
-      const built = site(host);
-      if (built.cloudPath) return built.cloudPath;
-      const domain = listedDomain(host) ?? "";
-      const prefix = built.config.prefix.slice(1, -1);
-      let name;
-      for (let n = 0; !name || reserved.has(name) || avoid.has(name) || name === prefix; n++) name = word(derive(seedOf(domain), `cloud${n}`), 6);
-      return (built.cloudPath = `/${name}`);
-    },
   };
 }

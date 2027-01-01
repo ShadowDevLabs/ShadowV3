@@ -550,6 +550,116 @@ body.vertical-tabs .tab.grouped {
   }
 }
 
+/* The one entry that's drawn to be noticed (Get Premium). */
+.shadow-menu-item.accent {
+  color: var(--accent-light);
+}
+
+/* ---- the Premium reminder (premium.js) ---- */
+
+.premium-card {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 10001;
+  box-sizing: border-box;
+  width: min(340px, calc(100vw - 32px));
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--primary) 96%, var(--text));
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font: 13px/1.55 var(--font);
+  animation: premium-card-in 0.42s var(--ease-out) both;
+}
+.premium-card-body {
+  position: relative;
+  padding: 16px 18px 18px;
+}
+.premium-card.leaving {
+  animation: premium-card-out 0.24s var(--ease-in) both;
+}
+@keyframes premium-card-in {
+  from {
+    transform: translateX(calc(100% + 24px));
+  }
+}
+@keyframes premium-card-out {
+  to {
+    transform: translateX(calc(100% + 24px));
+  }
+}
+.premium-card strong {
+  display: block;
+  padding-right: 28px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.premium-card p {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+.premium-card-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+.premium-card button {
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text);
+  font: 500 13px/1 var(--font);
+  cursor: pointer;
+}
+.premium-card button:hover {
+  background: var(--surface-hover);
+}
+.premium-card .premium-card-go {
+  flex: 1;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.premium-card .premium-card-go:hover {
+  background: var(--accent);
+  filter: brightness(1.08);
+}
+.premium-card .premium-card-close {
+  position: absolute;
+  top: 14px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  color: var(--muted);
+}
+.premium-card-close svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+.premium-card button:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+@media (prefers-reduced-motion: reduce) {
+  .premium-card {
+    animation: none;
+  }
+}
+
 /* ---- toasts ------------------------------------------------------------------ */
 
 #shadow-toasts {
@@ -622,6 +732,12 @@ body.vertical-tabs .tab.grouped {
   border-radius: 6px;
   cursor: pointer;
   font-size: 12px;
+}
+
+.shadow-toast-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .shadow-toast-body button:hover {

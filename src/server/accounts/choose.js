@@ -168,6 +168,8 @@ import { probe } from "./probe.js";
       }
       // Desktops needs a sign-in, or Discord linked for the perk.
       if (e.data?.type === "open-account") window.parent.tabs?.createTab("shadow://login");
+      // "Get Premium" there: the page that says what it is.
+      if (e.data?.type === "open-premium") (await import("/assets/js/premium.js")).openPremium(e.data.perk);
       // The account page changed something that can affect perks (roles, Discord link, sign-out).
       if (e.data?.type === "account-changed")
         window.parent.shadowAccount?.refresh();
