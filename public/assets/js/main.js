@@ -6,17 +6,15 @@ const addShortcutButton = document.querySelector(".shortcut.add");
 const contextMenu = document.getElementById("shortcut-context-menu");
 const $ = (id) => document.getElementById(id);
 
-// Shadow's own destinations: a row of pills under the search box, apart from the speed dial.
+// Shadow's own destinations: a row of pills under the search box, apart from the speed dial. The same
+// for everyone, with Premium or without.
 const builtinShortcuts = [
   { name: "Games", url: "shadow://books", icon: "/assets/imgs/icons/shortcuts/games.svg" },
   { name: "AI", url: "shadow://ai", icon: "/assets/imgs/icons/shortcuts/ai.svg" },
+  { name: "Roblox", url: "shadow://roblox", icon: "/assets/imgs/icons/pages/roblox.png" },
+  { name: "Settings", url: "shadow://settings", icon: "/assets/imgs/icons/shortcuts/settings.svg" },
   { name: "My Account", url: "shadow://account", icon: "/assets/imgs/icons/shortcuts/account.svg" },
-  { name: "Premium", url: "shadow://premium", icon: "/assets/imgs/icons/shortcuts/premium.svg", toBuy: true },
-  { name: "Settings", url: "shadow://settings", icon: "/assets/imgs/icons/shortcuts/settings.svg", toBuy: false },
-  { name: "Roblox", url: "https://www.roblox.com/home", icon: "/v1/api/favicon?host=roblox.com&sz=64" }, // STomp
 ];
-// Whether there's Premium to get here: its pill shows then, and Settings takes its place otherwise.
-let offersPremium; // neither until it's known, so the pill doesn't change under the pointer
 const builtinUrls = new Set(builtinShortcuts.map((s) => s.url));
 // Out of the box: these sites and the Add button.
 const defaultShortcuts = [
@@ -135,7 +133,7 @@ function renderQuickLinks() {
   const row = document.querySelector(".quick-links");
   if (!row) return;
   row.replaceChildren(
-    ...builtinShortcuts.filter((s) => s.toBuy === undefined || s.toBuy === offersPremium).map((shortcut) => {
+    ...builtinShortcuts.map((shortcut) => {
       const el = document.createElement("a");
       el.className = "quick-link";
       el.href = "#";
@@ -168,13 +166,6 @@ function renderQuickLinks() {
 
 async function loadShortcuts() {
   renderQuickLinks();
-  import("/assets/js/premium.js")
-    .then((m) => m.getPremium())
-    .then((p) => {
-      offersPremium = p.perks.length > 0 && !p.owned;
-      renderQuickLinks();
-    })
-    .catch(() => {});
   const stored = await settings.get("shortcuts");
   const valid = Array.isArray(stored) ? stored.filter((s) => s && s.url) : [];
   if (valid.length && !valid.every((s) => retiredDefaults.has(s.url))) {

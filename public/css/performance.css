@@ -1,0 +1,88 @@
+/* The performance stats panel (assets/js/perf.js) and its test scene (bench-scene.js). */
+
+.perf-panel {
+  --perf-line: color-mix(in srgb, var(--text) 18%, transparent);
+  --perf-second: color-mix(in srgb, var(--text) 42%, transparent);
+  --perf-state: var(--accent);
+  position: fixed;
+  top: 104px;
+  right: 20px;
+  z-index: 9990;
+  width: 316px;
+  max-height: calc(100vh - 120px);
+  overflow: hidden auto;
+  scrollbar-width: none;
+  background: color-mix(in srgb, var(--secondary) 90%, transparent);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 38%);
+  color: var(--text);
+  font: 12px/1.4 var(--font);
+  animation: perf-in var(--dur) var(--ease-out);
+}
+.perf-panel[data-state="warn"] { --perf-state: #f5b341; }
+.perf-panel[data-state="bad"] { --perf-state: #f2665f; }
+.perf-panel[data-state="wait"] { --perf-state: var(--muted); }
+.perf-panel [hidden] { display: none; }
+
+@keyframes perf-in {
+  from { opacity: 0; transform: translateY(-6px); }
+}
+
+.perf-head { display: flex; align-items: center; gap: 8px; padding: 9px 8px 9px 14px; cursor: move; touch-action: none; user-select: none; }
+.perf-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--perf-state); transition: background var(--dur-slow); }
+.perf-title { font-weight: 600; white-space: nowrap; }
+.perf-small { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: pre; font-variant-numeric: tabular-nums; }
+.perf-button { padding: 4px 8px; background: none; border: 0; border-radius: 6px; color: var(--muted); font: inherit; cursor: pointer; transition: background var(--dur-fast), color var(--dur-fast); }
+.perf-button:hover { background: var(--surface-hover); color: var(--text); }
+.perf-button:focus-visible, .perf-modes button:focus-visible, .perf-more summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.perf-body { padding: 2px 14px 14px; }
+.perf-main { display: grid; grid-template-columns: 1.5fr 1fr 1fr 1.25fr; align-items: end; gap: 8px; }
+.perf-now { display: flex; align-items: baseline; gap: 5px; }
+.perf-fps { font-size: 38px; font-weight: 600; line-height: 1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.perf-unit { color: var(--muted); }
+
+.perf-cell { min-width: 0; }
+.perf-label { display: block; color: var(--muted); font-size: 11px; white-space: nowrap; }
+.perf-value { display: block; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+.perf-graph { display: block; width: 100%; height: 54px; margin: 12px 0 8px; }
+.perf-status { display: block; padding-bottom: 12px; color: var(--perf-state); font-weight: 500; transition: color var(--dur-slow); }
+
+.perf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; padding: 12px 0; border-top: 1px solid var(--line); }
+.perf-modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; margin-bottom: 12px; padding: 2px; background: var(--surface); border-radius: 8px; }
+.perf-modes button { padding: 6px 0; background: none; border: 0; border-radius: 6px; color: var(--muted); font: inherit; cursor: pointer; transition: background var(--dur), color var(--dur); }
+.perf-modes button:hover { color: var(--text); }
+.perf-modes button[aria-pressed="true"] { background: var(--surface-strong); color: var(--text); font-weight: 500; }
+
+.perf-more { border-top: 1px solid var(--line); }
+.perf-more summary { padding: 10px 0 0; color: var(--muted); border-radius: 4px; cursor: pointer; }
+.perf-more summary:hover { color: var(--text); }
+.perf-rows { padding-top: 6px; }
+.perf-rows .perf-cell { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; padding: 3px 0; }
+.perf-rows .perf-label { font-size: inherit; }
+.perf-rows .perf-value { text-align: right; }
+.perf-options { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.perf-option { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 30px; color: var(--muted); }
+.perf-option select { max-width: 150px; padding: 4px 6px; background: var(--secondary); border: 1px solid var(--line-strong); border-radius: 6px; color: var(--text); font: inherit; }
+.perf-option input { margin: 0; accent-color: var(--accent); }
+.perf-actions { display: flex; gap: 6px; margin: 8px 0 0 -8px; }
+.perf-note { margin: 10px 0 0; color: var(--muted); }
+.perf-note:empty { display: none; }
+
+.perf-panel.compact { width: auto; }
+.perf-panel.compact .perf-body, .perf-panel.compact .perf-title { display: none; }
+.perf-panel.compact .perf-head { padding-block: 5px; }
+.perf-panel.compact .perf-small { flex: none; color: var(--text); font-weight: 500; }
+
+/* ---- the test scene ------------------------------------------------------------ */
+
+.bench { position: fixed; inset: 0; z-index: 9980; background: #000; }
+.bench-canvas { display: block; width: 100%; height: 100%; }
+.bench-bar { position: absolute; left: 50%; bottom: 24px; display: flex; align-items: center; gap: 16px; padding: 8px 8px 8px 16px; transform: translateX(-50%); background: color-mix(in srgb, var(--secondary) 92%, transparent); border: 1px solid var(--line-strong); border-radius: 12px; color: var(--text); font: 13px var(--font); white-space: nowrap; }
+.bench-bar button { padding: 7px 14px; background: var(--accent); border: 0; border-radius: 8px; color: var(--on-accent); font: inherit; cursor: pointer; }
+
+@media (prefers-reduced-motion: reduce) {
+  .perf-panel { animation: none; }
+}

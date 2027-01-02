@@ -16,6 +16,7 @@ import { transformSync } from "esbuild";
 import { cipherTable, createFontCipher } from "./fontcipher.mjs";
 import { patchRuntime } from "./runtime-patches.mjs";
 import { stompLayout } from "./stomp.mjs";
+import { nativeBridgeReady } from "./native-bridge.mjs";
 import { markHtmlScripts, markUiStrings, marked } from "./uistrings.mjs";
 import { ops } from "./ops.mjs";
 
@@ -872,10 +873,12 @@ export function installObfuscation(app, { publicPath, runtime = new Map(), pass 
     // lib: where this domain serves the ad network's loader (ad-loader.mjs), when index.js mounts it.
     // relays: only for browsers with a page pass, so asking for the config doesn't list them.
     const relays = directRelays.length && (!pass || pass.check(req)) ? { relays: directRelays } : {};
-    // stomp: STomp's seeded layout for Roblox's sites (stomp.mjs).
-    if (!enabled) return res.json({ stomp: stompLayout().client, ...relays });
+    // stomp: STomp's seeded layout for Roblox's sites (stomp.mjs). joinBridge: whether this server has
+    // the fallback for Roblox games that aren't enabled for web (native-relay.mjs).
+    const joinBridge = nativeBridgeReady();
+    if (!enabled) return res.json({ stomp: { ...stompLayout().client, joinBridge }, ...relays });
     const built = site(req.hostname);
-    res.json({ ...built.config, ...(libMounted ? { lib: libPath(req.hostname) } : {}), ...relays, stomp: built.stomp.client });
+    res.json({ ...built.config, ...(libMounted ? { lib: libPath(req.hostname) } : {}), ...relays, stomp: { ...built.stomp.client, joinBridge } });
   });
   if (!enabled) return;
   site(); // build the default site at startup, so a broken source fails now and not on a request

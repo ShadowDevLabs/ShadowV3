@@ -534,7 +534,7 @@ self.addEventListener("fetch", (event) => {
   }
   // Account-gated content must reach the server on every visit, including offline reloads.
   if (url.origin === self.location.origin &&
-      (/^\/(?:pages\/)?ai\.html$/i.test(url.pathname) || /^\/in(?:\/|$)/i.test(url.pathname))) return;
+      (/^\/(?:pages\/)?(?:ai|roblox)\.html$/i.test(url.pathname) || /^\/in(?:\/|$)/i.test(url.pathname))) return;
   if (isCacheableStatic(url, event.request)) {
     event.respondWith(staleWhileRevalidate(event.request));
     return;

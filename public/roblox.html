@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en" translate="no">
+
+<head>
+  <meta name="google" content="notranslate" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Roblox</title>
+  <link rel="stylesheet" href="/css/themes.css" />
+  <script src="/assets/js/themes.js" type="module"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="icon" href="/assets/imgs/icons/pages/roblox.png" type="image/png" />
+  <link href="/css/roblox.css" rel="stylesheet">
+</head>
+
+<body class="rb-page">
+  <!-- Icons: Lucide (lucide.dev, ISC) -->
+  <header class="rb-top">
+    <div class="rb-brand">
+      <svg class="rb-mark" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M5.3 0 24 5 18.700 24 0 19zM10 8.600 8.600 14l5.400 1.400L15.400 10z" /></svg>
+      <h1>Roblox</h1>
+    </div>
+    <form class="rb-search" id="searchForm" role="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg>
+      <input type="search" id="search" placeholder="Search games, or paste a game link or ID" autocomplete="off" spellcheck="false" aria-label="Search games, or paste a game link or ID" aria-keyshortcuts="/">
+      <kbd class="rb-key" aria-hidden="true">/</kbd>
+    </form>
+    <div class="rb-account">
+      <button type="button" class="rb-btn rb-btn-primary" id="signinButton" title="Opens Roblox's own sign-in page. Your login stays in this browser." hidden>Log in</button>
+      <div id="account" aria-live="polite"></div>
+    </div>
+  </header>
+
+  <main class="rb">
+    <p class="rb-error" id="error" role="alert" hidden></p>
+
+    <section class="rb-hero" id="hero" aria-label="Featured games">
+      <div id="heroArt"></div>
+      <div class="rb-hero-text">
+        <p class="rb-kicker">Featured</p>
+        <h2 id="heroName"></h2>
+        <p class="rb-facts" id="heroFacts"></p>
+        <div class="rb-hero-buttons">
+          <button type="button" class="rb-btn rb-btn-primary rb-btn-big" id="heroPlay" hidden>
+            <svg class="rb-solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" /></svg>
+            <span>Play Now</span>
+          </button>
+          <button type="button" class="rb-btn rb-save" id="heroSave" aria-label="Save this game" title="Save this game" aria-pressed="false" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v17l-6-4.5-6 4.5z" /></svg>
+          </button>
+        </div>
+      </div>
+      <div class="rb-dots" id="heroDots" role="group" aria-label="Choose a featured game"></div>
+    </section>
+
+    <div id="rows" class="rb-rows"></div>
+
+    <footer class="rb-foot">
+      <label class="rb-panel rb-toggle" id="desktopJoinRow" hidden>
+        <span class="rb-toggle-text">
+          <strong>Play games that aren't made for web</strong>
+          <small>At your own risk. Joins them the way Roblox's desktop app does.</small>
+        </span>
+        <input type="checkbox" class="rb-switch" id="desktopJoin" role="switch" />
+      </label>
+      <p>Uses Roblox's official web player. Some games can't be played in a browser yet.</p>
+    </footer>
+  </main>
+
+  <template id="cardTemplate">
+    <button type="button" class="rb-card">
+      <span class="rb-art">
+        <img alt="" loading="lazy" decoding="async">
+        <span class="rb-play" aria-hidden="true"><svg class="rb-solid" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z" /></svg>Play</span>
+      </span>
+      <span class="rb-name"></span>
+      <span class="rb-facts"></span>
+    </button>
+  </template>
+
+  <template id="factsTemplate">
+    <span class="rb-fact rb-likes" title="Liked"><svg class="rb-solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5h3.5v10H3zM9.5 10.200 13 3a2.5 2.5 0 0 1 2.3 3.200L14.5 9.5h4.3a2 2 0 0 1 2 2.5l-1.700 7a2 2 0 0 1-2 1.5H9.5z" /></svg><span></span></span>
+    <span class="rb-fact rb-players" title="Playing now"><svg class="rb-solid" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5" /><path d="M2.5 19.5c0-3.600 2.900-5.5 6.5-5.5s6.5 1.900 6.5 5.5z" /><circle cx="17.3" cy="8.800" r="2.3" /><path d="M18.5 19.5h3c0-3-1.600-4.900-4.600-5" /></svg><span></span></span>
+  </template>
+
+  <template id="rowTemplate">
+    <section class="rb-row">
+      <header class="rb-row-head">
+        <button type="button" class="rb-arrow rb-back" aria-label="All games" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" /></svg></button>
+        <h2><button type="button" class="rb-more" title="See all"><span></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></button></h2>
+        <button type="button" class="rb-arrow rb-prev" aria-label="Scroll back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg></button>
+        <button type="button" class="rb-arrow rb-next" aria-label="Scroll forward"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></button>
+      </header>
+      <div class="rb-strip"></div>
+    </section>
+  </template>
+
+  <template id="accountTemplate">
+    <details class="rb-menu">
+      <summary class="rb-chip">
+        <span class="rb-face"><img class="rb-avatar" alt="" referrerpolicy="no-referrer"></span>
+        <strong></strong>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+      </summary>
+      <div class="rb-menu-list">
+        <small></small>
+        <button type="button" class="rb-profile">Profile</button>
+        <button type="button" class="rb-manage">Account settings</button>
+      </div>
+    </details>
+  </template>
+
+  <script src="/assets/js/roblox-page.js" type="module"></script>
+</body>
+
+</html>

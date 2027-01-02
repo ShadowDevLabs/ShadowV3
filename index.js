@@ -30,6 +30,9 @@ import { cdnRoute, shelfRoute } from "./src/server/shelf.mjs";
 import { AI_MODELS, AI_TIERS, aiClient, aiKeyPool, aiLimiter, aiTierOf, checkAiMessages, hasFiles, hasImages, tierAllows } from "./src/server/ai.mjs";
 import { patchRuntime, PATCHES as RUNTIME_PATCHES } from "./src/server/runtime-patches.mjs";
 import { installStomp, stompLayout } from "./src/server/stomp.mjs";
+import { engineRoute, engineWorkerRoute } from "./src/server/roblox-engine.mjs";
+import { createNativeRelay } from "./src/server/native-relay.mjs";
+import { nativeBridgeAvailable } from "./src/server/native-bridge.mjs";
 import { readFileSync, statSync } from "node:fs";
 import { deflateRawSync } from "node:zlib";
 import { installDev } from "./src/server/dev.mjs";
@@ -78,8 +81,8 @@ const accountService = process.env.SHADOW_ACCOUNT_ORIGIN && !useDevAccounts
       builtPage: (path, host) => obfuscation?.page(path, host),
     })
   : null;
-// Older shells' Roblox player asks these; Roblox is roblox.com through STomp now (stomp.mjs).
-app.all(["/v1/api/account/access/roblox", "/v1/api/native-join", "/v1/api/relay-h3"], (_req, res) =>
+// Older shells' Roblox player asks these; its connections are STomp's now (stomp.mjs).
+app.all(["/v1/api/native-join", "/v1/api/relay-h3"], (_req, res) =>
   res.set("Cache-Control", "no-store").status(404).json({}),
 );
 // CDN (Bunny) mirror hostnames for account approval, posted with SHADOW_CDN_KEY.
@@ -88,6 +91,8 @@ accountService?.addon?.mount(app);
 if (accountService) app.use(accountService.middleware);
 const devAccounts = useDevAccounts ? (await import("./src/server/dev-accounts.mjs")).devAccounts() : null;
 if (devAccounts) app.use(devAccounts);
+// Whether this visitor may use the Roblox page (roblox.js); with accounts on, their role decides (accounts/index.mjs).
+app.get("/v1/api/account/access/roblox", (_req, res) => res.set("Cache-Control", "no-store").sendStatus(204));
 app.get("/v1/api/account/ads", (_req,res) => res.set("Cache-Control","no-store").json({ showAds:true }));
 app.get("/v1/api/account/enabled", (_req,res) => res.set("Cache-Control","no-store").json({enabled:false}));
 app.get("/v1/api/account/start", (_req,res) => res.status(503).type("text").send("Accounts are not configured on this mirror."));
@@ -157,7 +162,7 @@ app.use((req, res, next) => {
   }
   next();
 });
-// Links to the old Roblox player window: the shell sends shadow://roblox on to roblox.com (STomp).
+// Links to the old Roblox player window.
 app.use((req, res, next) => {
   if (req.path === "/" && req.query.player === "roblox") return res.set("Cache-Control", "no-store").redirect("/?url=shadow%3A%2F%2Froblox");
   next();
@@ -311,6 +316,8 @@ app.use("/books/files/", (req, res) => {
 
 app.use("/books/shelf", shelfRoute({ notFound: (req, res) => notFound(req, res) }));
 app.use("/books/cdn", cdnRoute());
+app.get("/v1/api/roblox-engine.js", engineWorkerRoute);
+app.get("/v1/api/roblox-engine/:version", rateLimit(30), engineRoute());
 
 // shadow-ops routes (see src/server/ops.mjs).
 opsSinglefile?.mountSinglefile(app, dirname(fileURLToPath(import.meta.url)));
@@ -911,6 +918,13 @@ async function openAdminLive(req, socket, head) {
   });
 }
 
+// Roblox games that aren't enabled for web play (src/server/native-relay.mjs): beside the wisp path.
+const nativeRelay = createNativeRelay({
+  ipOf: upgradeIp,
+  allowed: async (req) => !accountService || accountService.publicRoblox() || accountService.allowed(req, "roblox"),
+});
+nativeBridgeAvailable(); // checked now, so /v1/api/config can say
+
 server.on("upgrade", (req, socket, head) => {
   try { watchRequest(req, true); } catch {}
   if (accountService?.addon?.upgrade(req, socket, head, upgradeIp(req), accountService.isLoginHost(req.headers.host))) return;
@@ -918,7 +932,7 @@ server.on("upgrade", (req, socket, head) => {
   if (req.url.split("?")[0] === ADMIN_LIVE_PATH) return void openAdminLive(req, socket, head).catch(() => socket.destroy());
   // The Host header without its port (also for [ipv6]:port).
   const wispPath = obfuscation?.wispPath(req.headers.host?.replace(/:\d+$/, "")) ?? "/g4n8q2x/";
-  const path = req.url.split("?")[0];
+  if (req.url.endsWith(wispPath + "wt")) return void nativeRelay(req, socket, head);
   if (req.url.endsWith(wispPath)) {
     if (!admitWisp(socket, req)) return socket.destroy();
     wisp.routeRequest(req, socket, head);

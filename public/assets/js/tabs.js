@@ -1,6 +1,12 @@
 import { threadedTransport } from "/assets/js/transport-thread.js";
 import { StompEngine, isStompUrl, applyStompConfig } from "/assets/js/stomp-engine.js";
+import { RobloxBridge } from "/assets/js/roblox.js";
+import { hookRobloxSite } from "/assets/js/roblox-site.js";
+import { confirmDesktopJoin, DESKTOP_JOIN_KEY, REFUSED_TITLE } from "/assets/js/roblox-risk.js";
 import { directFetch } from "/assets/js/direct-cdn.js";
+import { weakHere, qualityOr, ADAPT_KEY, QUALITY_KEY, RENDERER_KEY } from "/assets/js/roblox-player.js";
+import { PerfLab } from "/assets/js/perf-lab.js";
+import { PerfPanel } from "/assets/js/perf.js";
 import { gameDisplayUrl, resolveGameUrl, GAMES_PREFIX } from "/assets/js/game-urls.js";
 import { guardWebRtc, watchResources, noteLeak, leaks, watchHuman, humanLog, scrubBotReports, noteHuman, isBotUrl } from "/assets/js/privacy-guard.js";
 import { Shield, installShield } from "/assets/js/fingerprint-shield.js";
@@ -16,7 +22,7 @@ import { showMenu, hideMenu, menuOpenFor, hidePopover, toast, svgIcon, faviconFo
 import { TabGroups } from "/assets/js/tabgroups.js";
 import { watchAudio, setTabMuted, forgetAudio, sameOriginFrames, ICON_SOUND, ICON_MUTED } from "/assets/js/tabaudio.js";
 import { applySitePatches } from "/assets/js/site-patches.js";
-import { openCommandPalette, openFind, closeFind, resetFind } from "/assets/js/features.js";
+import { openCommandPalette, openFind, closeFind, resetFind, showFound } from "/assets/js/features.js";
 import { Downloads, isInlineType, filenameFromDisposition } from "/assets/js/downloads.js";
 import { Music } from "/assets/js/music.js";
 import { SiteSettings, showSitePanel } from "/assets/js/sitesettings.js";
@@ -157,7 +163,9 @@ function keyedCodec(key) {
 }
 
 /** Takes this deployment's proxy prefix and codec from the server; keeps the built-in ones if it has none. */
-async function loadProxyConfig() {
+let configLoad;
+const loadProxyConfig = () => (configLoad ??= fetchProxyConfig());
+async function fetchProxyConfig() {
   try {
     const { prefix, codecKey, relays, stomp } = await fetch("/v1/api/config", { cache: "no-store" }).then((r) => r.json());
     stompConfig = stomp ?? null;
@@ -168,6 +176,7 @@ async function loadProxyConfig() {
     if (/^[0-7]{4,64}$/.test(codecKey ?? "")) proxyConfig.codec = keyedCodec(codecKey);
     proxyConfig.relays = relays;
   } catch {
+    configLoad = null; // asked again next time
     // offline or an older server: the defaults work everywhere
   }
 }
@@ -227,6 +236,7 @@ const isInternal = (url) => url.startsWith("shadow://");
 const SHADOW_PAGES = [
   { name: "books", aliases: ["games", "arcade"] },
   { name: "ai", aliases: ["chat"] },
+  { name: "roblox" },
   { name: "music", aliases: ["spotify", "songs", "applemusic", "soundcloud"] },
   { name: "settings" },
   { name: "invidious", aliases: ["in", "youtube", "yt", "video"] },
@@ -243,8 +253,6 @@ const SHADOW_PAGES = [
 ];
 // shadow:// names that are real pages (public/pages) or handled in load().
 const SHADOW_PAGE_FILES = new Set([...SHADOW_PAGES.map((p) => p.name), "games", "extensions", "in", "youtube", "account", "accounts", "admin"]);
-// Roblox is roblox.com itself, through STomp (stomp-engine.js); shadow://roblox (the old launcher) goes there.
-const ROBLOX_HOME = "https://www.roblox.com/home";
 // Shadow's own Invidious (/in/) when it can play videos right now, else a public instance.
 const PUBLIC_INVIDIOUS = "https://invidious.tiekoetter.com";
 let invidiousHealth = null;
@@ -333,6 +341,12 @@ class Tab {
     this.settings = new SettingsManager();
     this.siteSettings = new SiteSettings(this.settings);
     this.downloads = new Downloads(this);
+    this.roblox = new RobloxBridge(this);
+    this.lab = new PerfLab(this);
+    this.graphics = { mode: "balanced", adapt: true, scale: 0, pacing: "shadow" };
+    this.perf = new PerfPanel(this); // shadow://roblox (roblox.js)
+    this.wispChosen = {}; // settled by setTransport()
+    this.wispChosen.promise = new Promise((resolve) => (this.wispChosen.resolve = resolve));
     // Music player (music.js); lives in the shell so it keeps playing across tabs. UI at shadow://music.
     this.music = new Music(this);
     this.workspaces = new Workspaces(this);
@@ -425,6 +439,10 @@ class Tab {
       this.settings.get("vertical-tabs"),
       this.siteSettings.ready,
     ]);
+    this.robloxDesktopJoin = (await this.settings.get(DESKTOP_JOIN_KEY)) === true;
+    await this.loadGraphics();
+    this.robloxRenderer = (await this.settings.get(RENDERER_KEY)) || "auto";
+    void this.perf.restore();
     this.webRtcGuard = (await this.settings.get("webrtc-guard")) !== false;
     this.debugLeaks = (await this.settings.get("debug-leaks")) === true;
     // slop-test: on unless switched off (setting "debug-human" = false).
@@ -492,6 +510,26 @@ class Tab {
     );
   }
 
+  /** Shadow's worker, in charge of this page. */
+  serviceWorkerReady() {
+    this.workerReady ??= (async () => {
+      const registration = await this.registerServiceWorker();
+      await navigator.serviceWorker.ready;
+      // After a first visit, hard reload or deploy the new worker takes over right away.
+      // Wait for it, or the controller binds to the worker being replaced.
+      if (!navigator.serviceWorker.controller || registration.installing || registration.waiting) {
+        await new Promise((resolve) => {
+          navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true });
+          setTimeout(resolve, 3000);
+        });
+      }
+      const worker = navigator.serviceWorker.controller ?? registration.active;
+      if (!worker) throw new Error("The service worker never became active.");
+      return worker;
+    })();
+    this.workerReady.catch(() => (this.workerReady = null));
+    return this.workerReady;
+  }
   registerServiceWorker() {
     if (!("serviceWorker" in navigator)) {
       return Promise.reject(new Error("This browser doesn't support service workers."));
@@ -556,18 +594,7 @@ class Tab {
       bundlePreload.remove();
     }
 
-    const registration = await this.registerServiceWorker();
-    await navigator.serviceWorker.ready;
-    // After a first visit, hard reload or deploy the new worker takes over right away.
-    // Wait for it, or the controller binds to the worker being replaced.
-    if (!navigator.serviceWorker.controller || registration.installing || registration.waiting) {
-      await new Promise((resolve) => {
-        navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true });
-        setTimeout(resolve, 3000);
-      });
-    }
-    const serviceworker = navigator.serviceWorker.controller ?? registration.active;
-    if (!serviceworker) throw new Error("The service worker never became active.");
+    const serviceworker = await this.serviceWorkerReady();
 
     await Promise.all([transportReady, configReady]);
 
@@ -774,6 +801,7 @@ class Tab {
     const route = await this.routes.url(url === defaultWisp);
     const wisp = route ?? url;
     this.wispUrl = wisp; // STomp's transport rides the same relay (stomp-engine.js)
+    this.wispChosen.resolve();
     const key = `${transport}|${wisp}`;
     if (key !== this.transportKey) {
       let instance;
@@ -820,7 +848,6 @@ class Tab {
     this.hideSuggestions();
     const tab = this.tabsArr[i];
     if (!tab || typeof src !== "string" || !src.trim()) return false;
-    if (/^shadow:\/\/roblox\/?$/i.test(src.trim())) src = ROBLOX_HOME;
     if (history) {
       // Typed, clicked in the shell, or opened by it: a navigation the user asked for.
       tab.shellNav = true;
@@ -916,8 +943,12 @@ class Tab {
 
   // ---------------------------------------------------------------- STomp (Roblox)
 
-  /** Boots STomp once, on the first Roblox page. */
-  ensureStomp() {
+  /** Boots STomp once, on the first Roblox page. Alongside Scramjet, not after it: it needs only the relay's address. */
+  async ensureStomp() {
+    if (!this.stomp) {
+      const failed = this.ensureProxy().then(() => new Promise(() => {}), (e) => (this.wispUrl ? new Promise(() => {}) : Promise.reject(e)));
+      await Promise.race([Promise.all([loadProxyConfig(), this.serviceWorkerReady(), this.wispChosen.promise]), failed]);
+    }
     this.stomp ??= new StompEngine({
       config: stompConfig,
       wisp: () => this.wispUrl ?? defaultWisp,
@@ -928,6 +959,17 @@ class Tab {
         void this.createTab(url, undefined, from ? { index: this.tabsArr.indexOf(from) + 1, private: from.private } : {});
       },
       onRealm: (phase, ctx) => this.onStompRealm(phase, ctx),
+      onGuest: (url, port, source) => this.onStompGuest(url, port, source),
+      // Extensions and forced dark mode work inside the page, so those need it in this process.
+      isolate: () => !this.extensionsInstalled && !this.forceDark,
+      // Roblox game joins (src/client/roblox-join.js): desktop join's setting, the games Roblox is known
+      // to refuse on web, and the relay beside the wisp path on this server.
+      join: () => ({ desktop: this.robloxDesktopJoin && this.desktopJoinAvailable, places: this.roblox.refusedPlaces(), relay: stompConfig?.joinBridge ? defaultWisp + "wt" : null }),
+      onJoinReport: (message) => {
+        if (!message?.refused) return;
+        this.roblox.rememberRefused(message.refused);
+        void this.offerDesktopJoin(message.refused);
+      },
       // Debug only (settings "debug-human"): what bot checks were sent, from STomp's own request
       // reports instead of wrapped fetch/XHR (no bodies).
       ...((this.debugHuman || this.debugLeaks) && {
@@ -943,8 +985,50 @@ class Tab {
       },
     });
     return this.stomp.ready().then(() => {
+      if (this.lab.simulating) this.lab.network();
       this.stompDirectory = this.stomp.controller.directory ? new URL(this.stomp.controller.directory, location.href).pathname : null;
     });
+  }
+
+  /** Shadow's part in an isolated Roblox page (stomp-guest.js) called: the port to it. */
+  onStompGuest(url, port, source) {
+    const tab = this.tabsArr.find((t) => t.engine === "stomp" && t.iframe.contentWindow === source);
+    if (!tab) return port.close();
+    tab.guest?.close();
+    tab.guest = port;
+    port.player = url.startsWith("https://play.roblox.com/");
+    port.onmessage = ({ data }) => {
+      if (tab.guest !== port || !this.tabsArr.includes(tab)) return;
+      if (data.stats) this.perf.report(tab, data.stats);
+      if (data.key) this.handleKey({ ...data.key, target: null, preventDefault() {}, stopPropagation() {} });
+      if (data.pressed) {
+        tab.userActed = true;
+        this.dismissOverlays();
+        this.focusPane(tab);
+      }
+      if (data.leaving) this.setLoading(tab, true);
+      if (data.found) showFound(data.found);
+      if (/^\d+$/.test(data.play ?? "")) void this.roblox.play(data.play);
+      if (/^https?:/i.test(data.open ?? "")) this.createTab(data.open, undefined, { active: false, index: this.tabsArr.indexOf(tab) + 1, private: tab.private });
+    };
+    port.postMessage({ panicKey: this.panicKey, zoom: tab.zoom ?? 1, ...(port.player && { graphics: { ...this.graphics, weak: weakHere() } }) });
+    this.lab.tell(tab);
+    this.perf.follow();
+  }
+
+  /** How Roblox games draw (roblox-player.js), running ones included. `change`: mode, adapt. */
+  setGraphics(change, save = true) {
+    this.graphics = { ...this.graphics, ...change };
+    if (save) {
+      const keys = { mode: QUALITY_KEY, adapt: ADAPT_KEY };
+      for (const [what, value] of Object.entries(change)) this.settings.set(keys[what], value);
+    }
+    for (const tab of this.tabsArr) if (tab.guest?.player) tab.guest.postMessage({ graphics: { ...this.graphics, weak: weakHere() } });
+  }
+
+  async loadGraphics() {
+    const [mode, adapt] = await Promise.all([QUALITY_KEY, ADAPT_KEY].map((key) => this.settings.get(key)));
+    this.setGraphics({ mode: qualityOr(mode), adapt: adapt !== false }, false);
   }
 
   /** The tab a STomp realm belongs to: its window, or the nearest ancestor that is a tab's. */
@@ -1082,6 +1166,12 @@ class Tab {
 
     if (isTopLevel) {
       win.addEventListener("beforeunload", () => this.setLoading(tab, true));
+      // roblox.com: Play starts the game here instead of asking for the desktop app.
+      try {
+        hookRobloxSite(win, { pageUrl: urlNow, play: (placeId) => this.roblox.play(placeId) });
+      } catch (e) {
+        console.warn("[shadow] roblox.com hook failed", e);
+      }
       try {
         applySitePatches(win, ctx.url);
       } catch (e) {
@@ -1102,6 +1192,8 @@ class Tab {
   async loadStomp(tab, url, token) {
     try {
       await this.ensureStomp();
+      this.extensionsInstalled = await this.hasExtensions();
+      await this.stomp.updateIsolation();
     } catch (e) {
       console.error("[PROXY] STomp failed to start; Roblox goes through Scramjet:", e);
       this.stompFailed = true;
@@ -1110,6 +1202,10 @@ class Tab {
       return false;
     }
     if (!this.tabsArr.includes(tab) || tab.navToken !== token) return true;
+    // The player isn't dialed and the rest of Roblox is (stomp-engine.js): each in a frame of its own.
+    const dialed = this.stomp.dials(url);
+    if (tab.engine === "stomp" && tab.stompDialed !== dialed) this.leaveStomp(tab);
+    tab.stompDialed = dialed;
     if (tab.engine !== "stomp") {
       // A fresh iframe: the Scramjet frame (if any) keeps the old one, and goes with it.
       this.swapIframe(tab);
@@ -1140,6 +1236,8 @@ class Tab {
   leaveStomp(tab) {
     if (tab.engine !== "stomp") return;
     this.stomp?.dropFrame(tab.sframe);
+    tab.guest?.close();
+    tab.guest = null;
     tab.engine = null;
     tab.sframe = null;
     tab.stompUrl = tab.stompTitle = null;
@@ -1164,8 +1262,16 @@ class Tab {
   onStompNavigate(info, frame) {
     const tab = this.stompTabs?.get(frame);
     if (!tab || tab.sframe !== frame || !this.tabsArr.includes(tab)) return;
+    // A link or redirect into the player or out of it (signing in on the way): the other kind of frame.
+    if (info.url && isStompUrl(info.url) && this.stomp.dials(info.url) !== tab.stompDialed)
+      return void this.load(info.url, this.tabsArr.indexOf(tab), { history: false });
     tab.stompUrl = info.url || tab.stompUrl;
     tab.stompTitle = info.title || null;
+    // Roblox's player needs SharedArrayBuffer, which this browser doesn't give a framed page.
+    if (info.isolation === "wanted" && !tab.isolationTold && /^https:\/\/play\.roblox\.com\//.test(info.url ?? "")) {
+      tab.isolationTold = true;
+      toast(/\bCrOS\b/.test(navigator.userAgent) ? "This Chromebook's system is too old for Roblox's web player. Update ChromeOS, then try again." : "This browser can't run Roblox's web player in a tab. Use an up-to-date Chrome or Edge.", { timeout: 8000 });
+    }
     this.noteNavigation(tab);
   }
 
@@ -2348,6 +2454,52 @@ class Tab {
     });
   }
 
+  /** Whether Roblox games that aren't made for web can be joined: wherever STomp runs (src/client/roblox-join.js). */
+  get desktopJoinAvailable() {
+    return !!stompConfig && stompConfig.off !== true;
+  }
+
+  /** Turns desktop join on or off for joins from now on. */
+  async setDesktopJoin(on) {
+    if (on === this.robloxDesktopJoin) return;
+    this.robloxDesktopJoin = on;
+    await this.stomp?.updateJoin().catch((e) => console.error("[desktop join] the setting didn't reach STomp", e));
+  }
+
+  /**
+   * Asks (with desktop join's own at-your-own-risk notice) whether to turn desktop join on, for a
+   * game Roblox won't run on web. Accepted, the setting goes on and the game's tab, if it's open, reloads
+   * so the join is retried the desktop way. Declined, it doesn't ask again for that game this session.
+   * Resolves true when desktop join is on afterwards.
+   */
+  async offerDesktopJoin(place) {
+    if (this.robloxDesktopJoin) return true;
+    if (!this.desktopJoinAvailable) return false;
+    this.declinedDesktopJoin ??= new Set();
+    if (this.offeringDesktopJoin || this.declinedDesktopJoin.has(place)) return false;
+    this.offeringDesktopJoin = true;
+    try {
+      if (!(await confirmDesktopJoin(window.shadowUI, REFUSED_TITLE))) {
+        this.declinedDesktopJoin.add(place);
+        return false;
+      }
+      await this.setDesktopJoin(true);
+      await this.settings.set(DESKTOP_JOIN_KEY, true);
+      const player = this.tabsArr.findIndex((tab) => {
+        try {
+          const url = new URL(this.currentUrl(tab));
+          return url.hostname === "play.roblox.com" && url.searchParams.get("placeId") === place;
+        } catch {
+          return false;
+        }
+      });
+      if (player !== -1) this.refresh(player);
+      return true;
+    } finally {
+      this.offeringDesktopJoin = false;
+    }
+  }
+
   refresh(i = this.activeTabIndex) {
     const tab = this.tabsArr[i];
     if (!tab) return;
@@ -2594,6 +2746,16 @@ class Tab {
       case "webrtc-guard":
         this.webRtcGuard = (await this.settings.get(key)) !== false;
         break;
+      case "roblox-desktop-join":
+        await this.setDesktopJoin((await this.settings.get(key)) === true);
+        break;
+      case QUALITY_KEY:
+      case ADAPT_KEY:
+        if (!this.lab.running) await this.loadGraphics(); // a test has its own, and puts these back
+        break;
+      case RENDERER_KEY: // games started from now on
+        this.robloxRenderer = (await this.settings.get(key)) || "auto";
+        break;
       case "debug-leaks":
         this.debugLeaks = (await this.settings.get(key)) === true;
         if (this.shield) this.shield.debug = this.debugLeaks;
@@ -2722,6 +2884,7 @@ class Tab {
       { label: "Vertical tabs", shortcut: "Alt+V", checked: this.verticalTabs, onclick: () => this.setVerticalTabs(!this.verticalTabs) },
       { label: "Bookmarks bar", shortcut: "Alt+B", checked: !!bookmarks?.visible, onclick: () => bookmarks?.setVisible(!bookmarks.visible) },
       { label: "Immersive mode", shortcut: "Alt+Enter", checked: !!this.immersive, onclick: () => this.toggleImmersive() },
+      { label: "Performance stats", shortcut: "Alt+I", checked: !!this.perf.el, onclick: () => this.perf.toggle() },
       { separator: true },
       { label: "Reset zoom", shortcut: "Alt+0", checked: false, disabled: (this.tabsArr[this.activeTabIndex]?.zoom ?? 1) === 1, onclick: () => this.setZoom(this.activeTabIndex, "reset") },
     ];
@@ -2731,7 +2894,7 @@ class Tab {
   moreMenuItems() {
     const pwa = window.shadowPwa;
     return [
-      { label: "Roblox", onclick: () => this.createTab(ROBLOX_HOME) }, // STomp (stomp-engine.js)
+      { label: "Roblox", onclick: () => this.createTab("shadow://roblox") },
       { label: "Store", onclick: () => this.createTab("shadow://store") },
       ...[...extraPages.values()].map((page) => ({ label: page.title, shortcut: lockTag(page.perk), onclick: () => this.createTab("shadow://" + page.name) })),
       { label: "Chat", onclick: () => toast("Coming in Shadow 3.1.1", { timeout: 2500 }) },
@@ -2820,6 +2983,7 @@ class Tab {
   }
 
   applyZoom(tab) {
+    tab.guest?.postMessage({ zoom: tab.zoom ?? 1 });
     try {
       const body = tab.iframe.contentDocument?.body;
       if (body) body.style.zoom = tab.zoom === 1 ? "" : String(tab.zoom);
@@ -2869,6 +3033,7 @@ class Tab {
       else if (key === "m") this.toggleMute();
       else if (key === "k") openCommandPalette(this);
       else if (key === "f") openFind(this);
+      else if (key === "i") this.perf.toggle();
       else if (key === "Enter") this.toggleImmersive();
       else if (key === "=" || key === "+") this.setZoom(this.activeTabIndex, "in");
       else if (key === "-" || key === "_") this.setZoom(this.activeTabIndex, "out");

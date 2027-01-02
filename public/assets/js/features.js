@@ -117,6 +117,7 @@ function actionsFor(tabs) {
     { label: "Reload", hint: "Alt+R", run: () => tabs.refresh() },
     { label: "Find in page", hint: "Alt+F", run: () => openFind(tabs) },
     { label: "Immersive mode", hint: "Alt+Enter", run: () => tabs.toggleImmersive() },
+    { label: "Performance stats", hint: "Alt+I", run: () => tabs.perf.toggle() },
     { label: "Zoom in", hint: "Alt +", run: () => tabs.setZoom(tabs.activeTabIndex, "in") },
     { label: "Zoom out", hint: "Alt −", run: () => tabs.setZoom(tabs.activeTabIndex, "out") },
     { label: "Reset zoom", hint: "Alt 0", run: () => tabs.setZoom(tabs.activeTabIndex, "reset") },
@@ -347,7 +348,14 @@ function clearMarks() {
   findState.marks = [];
 }
 
+/** The port to the active page when it runs in a process of its own: it does the finding (stomp-guest.js). */
+const guest = () => window.tabs.tabsArr[window.tabs.activeTabIndex]?.guest;
+export function showFound(text) {
+  if (findCount) findCount.textContent = text;
+}
+
 function search(query) {
+  if (guest()) return guest().postMessage({ find: { text: query.trim(), back: false } });
   const ctx = activeDoc(window.tabs);
   if (!ctx || !ctx.doc || !ctx.doc.body) return;
   clearMarks();
@@ -391,6 +399,7 @@ function search(query) {
 }
 
 function step(dir) {
+  if (guest()) return guest().postMessage({ find: { text: findInput.value.trim(), back: dir < 0 } });
   if (!findState || !findState.marks.length) return;
   if (findState.current >= 0) findState.marks[findState.current]?.classList.remove("current");
   findState.current = (findState.current + dir + findState.marks.length) % findState.marks.length;
@@ -411,6 +420,7 @@ export function openFind(tabs) {
 
 export function closeFind() {
   clearMarks();
+  guest()?.postMessage({ find: { text: "", back: false } });
   findState = null;
   findEl?.classList.remove("open");
 }

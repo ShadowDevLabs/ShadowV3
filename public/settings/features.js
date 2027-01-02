@@ -2,6 +2,7 @@
 // (The older sections are wired by the inline script in index.html.)
 import { SettingsManager } from "/assets/js/settings_manager.js";
 import { applyCustomizations } from "/assets/js/themes.js";
+import { bindDesktopJoin } from "/assets/js/roblox-risk.js";
 
 const settings = new SettingsManager();
 const $ = (id) => document.getElementById(id);
@@ -31,6 +32,18 @@ bindSwitch($("forceDarkSwitch"), "force-dark");
 bindSwitch($("downloadsAutosaveSwitch"), "downloads-autosave", { fallback: true });
 bindSwitch($("maskTextSwitch"), "mask-text", { fallback: true });
 bindSwitch($("webRtcGuardSwitch"), "webrtc-guard", { fallback: true });
+bindDesktopJoin($("robloxDesktopJoinSwitch"), settings, (() => {
+  try {
+    return window.top.shadowUI;
+  } catch {
+    return null;
+  }
+})());
+// The shell knows what the server can do once its proxy is up.
+shell?.tabs.ensureProxy().then(
+  () => ($("robloxDesktopJoinOff").hidden = shell.tabs.desktopJoinAvailable),
+  () => {},
+);
 // Fingerprint shield (fingerprint-shield.js): off unless switched on.
 bindSwitch($("fingerprintShieldSwitch"), "fingerprint-shield");
 {

@@ -222,7 +222,7 @@ export async function showWhatsNew() {
       h("div", { class: "sp-kicker" }, "What's new"),
       h("h2", {}, "Shadow just got a lot better"),
       h("ul", { class: "sp-features" }, features.map(([icon, title, text]) => h("li", {}, h("div", { class: "icon" }, svgIcon(icon, 20)), h("strong", {}, title), h("span", {}, text)))),
-      h("p", { class: "sp-soon" }, h("span", { class: "soon" }, "Coming soon"), "Roblox, playable right in Shadow."),
+      h("p", { class: "sp-soon" }, h("span", { class: "soon" }, "New"), "Roblox, playable right in Shadow."),
     );
   const tipsPage = (close) =>
     h(

@@ -11,11 +11,15 @@
 // node_modules, not held in memory: the dist is tens of MB.
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
+import { buildSync } from "esbuild";
 
 const require = createRequire(import.meta.url);
 const stompDist = require("@sysce/stomp/path").stompPath;
 const epoxyDist = dirname(require.resolve("stomp-epoxy"));
+const h3Dist = fileURLToPath(new URL("../../vendor/stomp/h3/", import.meta.url));
+const clientDir = fileURLToPath(new URL("../client/", import.meta.url));
 
 // STomp's init.assets keys and their dist files (StompController.DEFAULT_ASSETS). callPage is no
 // file: STomp's service worker answers it (dialing's call page).
@@ -42,15 +46,25 @@ const ASSETS = {
   omnibox: "omnibox.js",
   callPage: "k3v9.html",
 };
-// Files only Shadow's page asks for: the controller module and the transport STomp pins.
-const HOST_FILES = { controller: "controller.mjs", transport: "epoxy.mjs", epoxyWasm: "epoxy.wasm", epoxySimd: "epoxy-simd.wasm" };
+// STomp takes its WebTransport module from this path beside the transport.
+const H3_PATH = "h3/stomp_h3.js";
+// Files only Shadow's page asks for: the controller module and the transport. The transport and the
+// WebTransport module are Shadow's (src/client/), around the epoxy and stomp-h3 builds STomp pins.
+const HOST_FILES = {
+  controller: "controller.mjs", transport: "transport.mjs", epoxy: "epoxy.mjs", epoxyWasm: "epoxy.wasm", epoxySimd: "epoxy-simd.wasm",
+  h3: H3_PATH, h3Client: "h3/client.js", h3Wasm: "h3/stomp_h3_bg.wasm",
+};
 
 const TYPES = { js: "text/javascript", mjs: "text/javascript", wasm: "application/wasm", json: "application/json", html: "text/html", gz: "application/octet-stream" };
 const extOf = (name) => name.slice(name.lastIndexOf(".") + 1);
 
 const diskFile = (key) =>
   key === "controller" ? join(stompDist, "controller.mjs")
-  : key === "transport" ? join(epoxyDist, "index.mjs")
+  : key === "transport" ? join(clientDir, "stomp-transport.js")
+  : key === "h3" ? join(clientDir, "stomp-h3.js")
+  : key === "h3Client" ? join(h3Dist, "stomp_h3.js")
+  : key === "h3Wasm" ? join(h3Dist, "stomp_h3_bg.wasm")
+  : key === "epoxy" ? join(epoxyDist, "index.mjs")
   : key === "epoxyWasm" ? join(epoxyDist, "epoxy.wasm")
   : key === "epoxySimd" ? join(epoxyDist, "epoxy-simd.wasm")
   : join(stompDist, ASSETS[key]);
@@ -58,7 +72,7 @@ const diskFile = (key) =>
 let epoxySource;
 /** The pinned epoxy module, its two wasm files renamed (it loads them beside itself by name). */
 function epoxyModule(wasm, simd) {
-  epoxySource ??= readFileSync(diskFile("transport"), "utf8");
+  epoxySource ??= readFileSync(diskFile("epoxy"), "utf8");
   if (wasm === HOST_FILES.epoxyWasm && simd === HOST_FILES.epoxySimd) return epoxySource;
   let text = epoxySource;
   for (const [from, to] of [[`"${HOST_FILES.epoxyWasm}"`, `"${wasm}"`], [`"${HOST_FILES.epoxySimd}"`, `"${simd}"`], ["taking epoxy.wasm:", "taking the fallback:"]]) {
@@ -66,6 +80,36 @@ function epoxyModule(wasm, simd) {
     text = text.replace(from, () => to);
   }
   return text;
+}
+
+const bundles = new Map();
+/** One of Shadow's own modules (transport, h3), its "shadow:<file>" imports turned into `urls`. */
+function shadowModule(key, urls) {
+  if (!bundles.has(key)) {
+    const { outputFiles } = buildSync({ entryPoints: [diskFile(key)], bundle: true, write: false, format: "esm", minify: true, legalComments: "none", external: ["shadow:*"] });
+    bundles.set(key, outputFiles[0].text);
+  }
+  return bundles.get(key).replace(/"shadow:(\w+)"/g, (_, file) => JSON.stringify(urls[file]));
+}
+
+/** A STomp script that loads the WebTransport module by H3_PATH, with its name in this layout. */
+function withH3Name(text, name) {
+  if (name === H3_PATH) return text;
+  if (!text.includes(H3_PATH)) throw new Error(`[stomp] expected ${H3_PATH} in STomp's scripts; check it after updating vendor/stomp/`);
+  return text.replaceAll(H3_PATH, name);
+}
+let transportWorkerSource;
+/**
+ * STomp's transport worker, giving a session that runs in a thread of its own (src/client/stomp-h3.js) the
+ * page's port to serve. `gameThreads` tells that module so.
+ */
+function stompTransportWorker() {
+  if (transportWorkerSource) return transportWorkerSource;
+  const text = readFileSync(diskFile("transportWorker"), "utf8");
+  const serve = /,([\w$]+)\(([\w$]+),([\w$]+)\),(?=\[\{result:"success",protocol:\2\.protocol,maxDatagramSize:)/g;
+  const found = text.match(serve) ?? [];
+  if (found.length !== 1) throw new Error(`[stomp] transportWorker.js: expected one place that serves a session, found ${found.length}; check it after updating vendor/stomp/`);
+  return (transportWorkerSource = "self.gameThreads=1;" + text.replace(serve, (_, own, session, port) => `,${session}.serve?${session}.serve(${port}):${own}(${session},${port}),`));
 }
 
 // STomp's worker and controller as Shadow serves them: STomp's worker runs inside Shadow's own
@@ -138,17 +182,21 @@ export function stompLayout(name = null, taken = new Set()) {
     }
   } else Object.assign(names, ASSETS, HOST_FILES);
 
+  const urls = Object.fromEntries(Object.entries(names).map(([key, file]) => [key, directory + file]));
   const files = new Map();
   for (const key of [...Object.keys(ASSETS), ...Object.keys(HOST_FILES)]) {
     if (key === "callPage") continue; // the service worker's, never the server's
     const entry = { key, file: diskFile(key), type: TYPES[extOf(ASSETS[key] ?? HOST_FILES[key])] };
-    if (key === "transport") entry.body = () => epoxyModule(names.epoxyWasm, names.epoxySimd);
+    if (key === "epoxy") entry.body = () => epoxyModule(names.epoxyWasm, names.epoxySimd);
+    if (key === "transport" || key === "h3") entry.body = () => shadowModule(key, urls);
+    if (key === "transportWorker") entry.body = () => withH3Name(stompTransportWorker(), names.h3);
     if (key === "serviceWorker") entry.body = stompWorker;
-    if (key === "controller") entry.body = stompController;
+    if (key === "controller") entry.body = () => withH3Name(stompController(), names.h3);
     files.set(names[key], entry);
     // The dist names too, inside the same (seeded) directory: STomp falls back to them where a
     // code path has no init.assets at hand, and a 404 there would break a page.
-    if (ASSETS[key] && !files.has(ASSETS[key])) files.set(ASSETS[key], entry);
+    const known = ASSETS[key] ?? (key === "h3" ? H3_PATH : null);
+    if (known && !files.has(known)) files.set(known, entry);
   }
 
   const assets = {};

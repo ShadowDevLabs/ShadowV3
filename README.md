@@ -52,6 +52,7 @@
 | `Alt+D` / `Alt+P` | Duplicate / pin tab |
 | `Alt+K` | Command palette (tabs, actions, quick open) |
 | `Alt+F` | Find in page |
+| `Alt+I` | Performance stats (FPS and more) |
 | `Alt+Enter` | Immersive (hide chrome) |
 | `Alt +` / `Alt −` / `Alt 0` | Zoom in / out / reset |
 
@@ -193,7 +194,7 @@ Open **Shadow Settings → Shadow account**, create or sign in to your account, 
 | Permission | Initial access | What it controls |
 | --- | --- | --- |
 | No ads | Active server boosters and imported premium roles | Shadow's partner ad script |
-| Roblox player | Everyone | Shadow's Roblox launcher, player page, native join and Roblox relay sessions |
+| Roblox player | Everyone | Shadow's Roblox launcher (`shadow://roblox`) and the fallback relay for games not made for web |
 | Shadow AI | Everyone | The AI page and the server endpoint that calls WaveAI |
 | Invidious video | Everyone | Shadow's built-in video service under `/in/` |
 | Desktops | Shadow Premium and imported premium roles | Linking and using your own PCs at `shadow://desktops` |
@@ -242,7 +243,37 @@ Server B serves the games it already has from `public/books/files`; anything mis
 
 ## Roblox
 
-Roblox (roblox.com and its subdomains) goes through STomp instead of Scramjet: see `src/server/stomp.mjs` and `SHADOW_STOMP*` in `OBFUSCATION.md`. Everything rides the same Wisp connection as other sites; there is no separate relay or UDP port.
+Roblox (roblox.com and its subdomains) goes through STomp instead of Scramjet: see `src/server/stomp.mjs` and `SHADOW_STOMP*` in `OBFUSCATION.md`. Everything goes to the same Wisp server as other sites' traffic; a game's WebTransport has a connection of its own to it (see Performance). There is no separate UDP port.
+
+`shadow://roblox` lists games, searches them, and plays them in Roblox's own web player (`play.roblox.com`). Signing in happens on roblox.com's login page in a Shadow tab; the session stays in that browser. **Play** on a roblox.com game page opens the same player. The player needs a browser with `Document-Isolation-Policy` (Chrome or Edge 137+).
+
+The launcher's pictures, the player's engine (25 MB) and large game files come straight from Roblox's CDN (`rbxcdn.com`) into the browser's cache, and through Shadow only where a host is blocked (`public/assets/js/direct-cdn.js`). Once someone is signed in, the launcher downloads it ahead of the first **Play**.
+
+### Performance
+
+- **Compiled code that lasts.** Chrome compiles WebAssembly roughly at first and properly while it runs. It keeps the good code for the next visit only if the file came from an address, and Roblox's loader hands it over in a way that loses it: every launch started over. Shadow has the same, unmodified engine compiled by a small worker instead (`src/server/roblox-engine.mjs`, `public/assets/js/stomp-guest.js`), so from the second launch it starts with the good code.
+- **Main loop.** The engine means to run it up to 1,000 times a second, but its waits round down to none: 10,000 times, a whole core. Shadow puts the waits back, which leaves that core to the engine's own threads.
+- **No frame limit.** Roblox's web player aims for 60 FPS on any display, and after two late frames holds the next second to 30, 20 or 15. Shadow starts the next frame as soon as the last one is done, whatever the display's refresh rate (`public/assets/js/game-perf.js`). It only waits while the graphics card still has two frames to do, and while the tab is hidden.
+- **A connection and a thread of its own.** A game's live connection gets its own WebSocket to the Wisp server (`src/client/game-line.js`) and its own worker (`src/client/stomp-h3.js`), instead of a place in the ones every download uses, so other players keep moving while the map and skins load. What the game server sent goes into the engine before each frame.
+- **Resolution.** Three modes: Quality (always full), Balanced (full on most screens) and Performance. The automatic adjustment lowers it in small steps, only while the graphics card is what's slow (`public/assets/js/roblox-player.js`). Shadows, lighting, textures and effects are the engine's own business; Shadow never turns them down.
+- **roblox.com in its own process.** Browsing pages (charts, games, profiles and so on) can't freeze Shadow's interface. This needs Chrome or Edge 137+, and is off while extensions are installed or dark mode for every site is on, since both work inside the page. Login, account and payment pages are left as they were (`public/assets/js/roblox-isolate.js`).
+- **Stats.** `Alt+I` shows FPS, 1% low, frame time, CPU and GPU time, draw calls, memory and what holds the game back (`public/assets/js/perf.js`). What the browser won't tell says "Not available", and estimates are marked.
+- **Hardware simulator and tests.** Under Advanced in the same panel: run games as on slower hardware, and "Run test" compares this computer with that one in the open game or a fixed test scene (`public/assets/js/perf-lab.js`, `bench-scene.js`, `src/client/slow-network.js`). Processor, memory limit and loading speed are real limits; the graphics card's is an estimate, made with extra work. It's off again when Shadow reloads.
+
+Shadow can't reach into the player or those pages, so its shortcuts, zoom, find and frame counting run there as injected code that reports back (`public/assets/js/stomp-guest.js`).
+
+### Games not made for web
+
+Settings has an at-your-own-risk switch, **Roblox games not made for web** (off by default, also on the launcher page). With it on, a join Roblox refuses for web is sent again as the desktop app's, and the game's WebTransport then goes over Wisp like any other (`src/client/roblox-join.js`). The server needs nothing extra and sees only encrypted traffic.
+
+There is an optional fallback for when that connection fails: a Python process on the server that connects the way the desktop app does (`src/server/native-relay.mjs`, `vendor/rubikshead/`). The server handles that traffic decrypted, but never gets the account's cookies. It's used only if Python 3 with `aioquic` is installed (`pip install aioquic uvloop`; uvloop is optional):
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `PYTHON` | `python3` | The Python that has `aioquic` |
+| `SHADOW_NATIVE_JOIN` | on | `off` turns the fallback off |
+| `SHADOW_NATIVE_MAX` | `40` | Sessions at once; each is one Python process |
+| `SHADOW_NATIVE_DEBUG` | off | `1` shows the bridge's log, which names game servers |
 
 ## Building
 `npm install` builds `public/dist/` automatically (and `npm start` rebuilds it if it's missing). To rebuild by hand: `npm run build`.

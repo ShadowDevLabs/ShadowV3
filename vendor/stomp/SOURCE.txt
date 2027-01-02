@@ -14,5 +14,13 @@ epoxy-transport-3.0.2-fracital.1.tgz
   sha256:10e52b5a21a6899651fdef8642b021e3f445a06adc8ade90dd0f6f108f57f95a
   AGPL-3.0-only.
 
+h3/stomp_h3.js, h3/stomp_h3_bg.wasm
+  The WebTransport client STomp loads beside its transport (without it every WebTransport fails, so no Roblox game
+  connects). From the same Fracital/EpoxyTransport commit as the epoxy build above, unchanged.
+  sha256:1a9efa46c0540be35784e2094621d4124d882b8e6f7d8ee5f72ee88329eb6a2f  stomp_h3.js
+  sha256:b9e07a215d7e809b5f6ef31c394cc54720c38e21798adff1529300a32a7cd474  stomp_h3_bg.wasm
+  AGPL-3.0-only.
+
 Update: npm pack @sysce/stomp@<nightly>, then the epoxy commit from that nightly's
-devDependencies["@mercuryworkshop/epoxy-transport"]; run npm test (test/stomp*.test.mjs).
+devDependencies["@mercuryworkshop/epoxy-transport"] (h3/ comes from it too); take serveSession over again from
+src/transport/webTransportHost.ts into src/client/game-session.js; run npm test (test/stomp*.test.mjs).
